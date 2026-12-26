@@ -4,11 +4,15 @@ import { append, sessions, turns, type Turn } from './sessions.ts'
 import { schema } from './schema.ts'
 import { recall } from './recall.ts'
 import { changedDay, matchStatement, substitute } from './statements.ts'
+import { datedLine, selectVersions, startsOn } from './dates.ts'
+import { calculation, currencyFor, currencyOf, paymentMatch, withCurrency } from './money.ts'
+import { readOnly, stated } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
 export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
+export { readOnly } from './details.ts'
 
 const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
@@ -61,8 +65,50 @@ export class Memory {
   }
 
   facts(history = false): Fact[] {
-    return this.db.prepare('SELECT * FROM facts ' + (history ? '' : 'WHERE validUntil IS NULL ') +
-      'ORDER BY created DESC, rowid DESC').all() as unknown as Fact[]
+    const at = now(this.home)
+    const rows = this.db.prepare('SELECT * FROM facts ' + (history ? '' :
+      'WHERE validFrom <= ? AND (validUntil IS NULL OR validUntil > ?) ') + 'ORDER BY created DESC, rowid DESC')
+    return rows.all(...(history ? [] : [at, at])) as unknown as Fact[]
+  }
+
+  // Dismissing a Map suggestion keeps the independent fact. Once superseded,
+  // the rejected wording is not part of the member's approved change history.
+  visibleFacts() {
+    const dismissed = new Set(this.db.prepare("SELECT fact FROM suggestions WHERE status='rejected'").all().map(row => row.fact))
+    return this.facts(true).filter(f => !f.validUntil || !dismissed.has(f.id))
+  }
+
+  // A hand edit ends the previous approval or correction as evidence.
+  // Removing the whole Map must not erase the independent memory.
+  evidence(pages: Page[]) {
+    const changes = this.db.prepare("SELECT * FROM suggestions WHERE status IN ('accepted','pending')").all()
+    const stale = new Set(changes.filter(s => {
+      const page = pages.find(p => p.address === s.about)
+      const line = String(s.status === 'accepted' ? s.afterText : s.beforeText)
+      return page && line && !matchStatement(page.text, [line]) && !lines(page.text).includes(line)
+    }).map(s => s.fact))
+    return this.facts(true).filter(f => !stale.has(f.replacedBy ?? f.id))
+  }
+
+  details(message: string, at: string) {
+    const pages = this.mapPages()
+    const { facts, scoped, requested } = selectVersions(this.evidence(pages), at, readOnly(message) ? message : '')
+    const currency = currencyFor(facts, message)
+    const explicit = stated(message, at, pages, facts)
+    const total = calculation(message, at, facts, currency, scoped, requested)
+    const status = this.paymentStatus(message, at, facts, pages)
+    return { currency, explicit, total, status }
+  }
+
+  private paymentStatus(message: string, at: string, facts: Fact[], pages: Page[]) {
+    if (!/\b(?:log|saved?|record)\b/i.test(message) || !/\bincome\b/i.test(message)) return
+    const matches = facts.filter(f => f.kind === 'event' && f.about.endsWith('/income') && paymentMatch(f, message, at))
+    if (matches.length !== 1) return
+    const fact = matches[0]!
+    const page = pages.find(p => p.address === fact.about)
+    if (page && matchStatement(page.text, [fact.text])) return 'Your Income page lists this payment. “' + fact.text + '”'
+    if (this.suggestions().some(s => s.fact === fact.id)) return 'This payment is waiting for your OK.'
+    return 'This payment isn’t on your Income page.'
   }
 
   suggestions(): Suggestion[] {
@@ -129,9 +175,9 @@ export class Memory {
     transaction(this.db, () => {
       this.db.prepare('INSERT INTO summaries VALUES (?,?,?,?)').run(turn.id, turn.session, turn.at, notes.summary)
       for (const key of mentioned) this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE id=?').run(key)
-      const mention = this.db.prepare('INSERT OR IGNORE INTO mentions SELECT ?,id FROM facts WHERE id=? AND validUntil IS NULL')
+      const mention = this.db.prepare('INSERT OR IGNORE INTO mentions SELECT ?,id FROM facts WHERE id=?')
       for (const item of notes.facts) {
-        const key = this.observe(turn, item, context, map, warnings)
+        const key = this.observe(turn, item, context, map)
         if (key) mention.run(turn.id, key)
       }
       for (const f of context.facts) {
@@ -143,14 +189,11 @@ export class Memory {
     return warnings
   }
 
-  private observe(turn: Turn, item: Observation, context: Context, map: Page[], warnings: string[]) {
+  private observe(turn: Turn, item: Observation, context: Context, map: Page[]) {
     const about = mapPath(item.about)
     const change = item.action === 'change' || item.action === 'remove'
-    if (!quoted(turn.user, item.quote)) {
-      if (change || item.replaces) warnings.push(`Skipped a correction for ${label(about)}. Please restate the current value.`)
-      return
-    }
-    const current = this.facts().filter(f => f.about === about)
+    if (!quoted(turn.user, item.quote)) return
+    const current = this.facts(true).filter(f => f.about === about && !f.validUntil)
     const additional = item.action === 'add' && !item.replaces
     const slot = change && scheduleSlot(item)
     const target = current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id)) ??
@@ -167,18 +210,17 @@ export class Memory {
         .run(item.confidence, Number(localDay(prior.lastSeen) < localDay(at)), at, prior.id)
       return prior.id
     }
-    if (prior && at < prior.validFrom) {
-      if (change || item.replaces) warnings.push(`Skipped a correction for ${label(about)}. Please restate the current value.`)
-      return
-    }
+    const from = prior && item.kind !== 'event' && startsOn(item.quote, at)
+    const effective = from && from > at ? from : at
+    if (prior && effective < prior.validFrom) return
 
     const previous = prior && this.db.prepare(`SELECT action, status, beforeText, afterText FROM suggestions
       WHERE fact=? AND status IN ('accepted','pending')`).get(prior.id)
     const next = id('f')
-    if (prior) this.replace(prior.id, next, at)
+    if (prior) this.replace(prior.id, next, effective)
     this.db.prepare(`INSERT INTO facts(id,about,key,kind,text,source,turn,created,validFrom,confidence,lastSeen,explicit)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,1)`).run(next, about, key, item.kind, item.text, 'chat:' + turn.session,
-        turn.id, at, at, item.confidence, at)
+        turn.id, at, effective, item.confidence, at)
 
     const page = map.find(p => p.address === about)
     const body = page?.text ?? ''
@@ -191,15 +233,17 @@ export class Memory {
       (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
         ? changedDay(body, item.text) : undefined)
     const reason = item.reason.trim() || 'The member gave an updated detail.'
+    const dated = prior && effective !== at && item.action !== 'remove'
+      ? datedLine(withCurrency(prior.text, currencyOf(item.quote)), item.text, effective) : undefined
     if (change || (mapOnly && additional && old) ||
         (prior && (old || item.replaces || previous?.status === 'accepted' || previous?.action === 'change'))) {
       // A pending addition was never written, even if the page already has other notes.
       const waitingAdd = previous?.status === 'pending' && previous.action === 'add'
       if (item.action !== 'remove' && (!page || (!old && (waitingAdd || (!item.oldLine.trim() && !original))))) {
-        this.propose(next, 'add', '', reason, true)
+        this.propose(next, 'add', '', reason, true, dated)
       } else {
         this.propose(next, item.action === 'remove' ? 'remove' : 'change', old ?? '',
-          old ? reason : reason + ' No single statement matched. Edit this page by hand.', true)
+          old ? reason : reason + ' No single statement matched. Edit this page by hand.', true, dated)
       }
     } else if (item.action === 'add' || (previous?.status === 'pending' && previous.action === 'add')) {
       this.propose(next, 'add', '', reason, false)
@@ -212,10 +256,10 @@ export class Memory {
     this.db.prepare("UPDATE suggestions SET status='superseded' WHERE fact=? AND status='pending'").run(old)
   }
 
-  private propose(fact: string, action: Action, before: string, reason: string, correction: boolean) {
+  private propose(fact: string, action: Action, before: string, reason: string, correction: boolean, dated?: string) {
     this.db.prepare(`INSERT INTO suggestions(id,fact,about,action,beforeText,afterText,reason,source,turn,correction)
-      SELECT ?,id,about,?,?,CASE WHEN ?='remove' THEN '' ELSE text END,?,source,turn,? FROM facts WHERE id=?`)
-      .run(id('p'), action, before, action, reason, Number(correction), fact)
+      SELECT ?,id,about,?,?,CASE WHEN ?='remove' THEN '' ELSE coalesce(?,text) END,?,source,turn,? FROM facts WHERE id=?`)
+      .run(id('p'), action, before, action, dated ?? null, reason, Number(correction), fact)
   }
 
   decide(key: string, decision: 'accept' | 'reject', edited?: string) {

@@ -2,7 +2,9 @@ import { label, localDay, now, terms, type Page, type Related } from '@alrai/kit
 import type { Memory } from './index.ts'
 import type { Context, Fact } from './types.ts'
 import type { Turn } from './sessions.ts'
-import { locate, matchStatement, substitute } from './statements.ts'
+import { locate, substitute } from './statements.ts'
+import { calendarDate, selectVersions } from './dates.ts'
+import { category } from './money.ts'
 
 const filler = new Set('a an and are as at be by can do does for from has he her his how i in is it me my of on or our she that the their them they this to was we what when where which who with you'.split(' '))
 
@@ -48,25 +50,23 @@ export function recall(memory: Memory, question: string, budget: number, related
     }
   }
   const clock = Date.parse(now(memory.home))
-  const day = dateIn(question, clock)
+  const at = new Date(clock).toISOString()
+  const day = dateIn(question, clock) ?? calendarDate(question, at)?.day
+  const area = category(question) ?? (/\b(?:brand|clients?)\b/i.test(question) ? 'clients' : undefined)
+  const branch = (address: string) => area && address.split(/[:/]/).includes(area) ? 12 : 0
   const recent = /\b(lately|recently|recent|catch me up)\b/i.test(question)
   const freshness = (date: string) => 1 / (1 + Math.max(0, clock - Date.parse(date)) / (86400000 * 21))
   const score = (addr: string) => Number(hits.has(addr)) * 4 + Number(linked.has(addr)) * 2 + (recentHits.get(addr) ?? 0)
   const map = memory.mapPages()
   const pending = memory.suggestions().filter(s => s.correction)
-  const stale = new Set(pending.filter(s => s.beforeText &&
-    !locate(map.find(p => p.address === s.about)?.text ?? '', s.beforeText)).map(s => s.fact))
-  const suggestions = pending.filter(s => !stale.has(s.fact))
-  const facts = memory.facts().filter(f => Date.parse(f.validFrom) <= clock && !stale.has(f.id))
-  const edits = memory.db.prepare("SELECT fact,afterText FROM suggestions WHERE status='accepted'").all()
+  const { facts } = selectVersions(memory.evidence(map), at, question, day)
+  const suggestions = pending.filter(s => facts.some(f => f.id === s.fact))
   for (const f of facts) {
-    const edited = edits.find(e => e.fact === f.id)?.afterText
-    if (edited && matchStatement(map.find(p => p.address === f.about)?.text ?? '', [edited])) f.text = String(edited)
     if (f.profile) include(result.profile, label(f.about) + ': ' + f.text)
   }
 
   const ranked = facts.map(f => {
-    const relevance = score('memory:' + f.id) + score(f.about) + 3 * overlap(label(f.about)) +
+    const relevance = branch(f.about) + score('memory:' + f.id) + score(f.about) + 3 * overlap(label(f.about)) +
       overlap(f.key + ' ' + f.text) + (day === localDay(f.validFrom) ? 8 : 0)
     const used = f.lastUsed && f.lastUsed > f.lastSeen ? f.lastUsed : f.lastSeen
     return { f, used, rank: relevance + freshness(used) + f.confidence, relevance }
@@ -99,7 +99,7 @@ export function recall(memory: Memory, question: string, budget: number, related
   }
   const matches = ranked.filter(r => r.relevance).sort((a, b) => b.rank - a.rank)
   const areas = new Set(matches.map(r => r.f.about))
-  const priority = (p: Page) => score(p.address) + overlap(label(p.address)) + Number(areas.has(p.address))
+  const priority = (p: Page) => branch(p.address) + score(p.address) + overlap(label(p.address)) + Number(areas.has(p.address))
   addPairs(matches, map.filter(priority).sort((a, b) => priority(b) - priority(a)))
   const summaries = new Set<string>()
   const episodes = memory.episodes(true)
