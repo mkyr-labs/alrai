@@ -1,9 +1,9 @@
 import { existsSync, readFileSync } from "node:fs";
-import { localProvider, selectedProvider } from "@alrai/ai";
+import { installed, localProvider, selectedProvider } from "@alrai/ai";
 import { chat } from "@alrai/assistant";
-import { localDay, mapPath, now, pathIn, readPage, removeLeaf, save, writePage } from "@alrai/kit";
+import { headerLinks, id, localDay, mapPath, now, pathIn, readPage, removeLeaf, save, writePage } from "@alrai/kit";
 import { Memory, sessions, turns } from "@alrai/memory";
-import { providers, starters, type Settings } from "../shared.ts";
+import { providers, starters, type Settings, type Readiness, type Job, type ChatUpdate } from "../shared.ts";
 
 function string(value: unknown) {
   if (typeof value !== "string") throw new Error("Enter text.");
@@ -17,8 +17,9 @@ function name(value: string) {
 }
 
 function branch(title: string, parent?: string) {
-  if (!/^[\p{L}\p{N}_ -]+$/u.test(title)) throw new Error("Use letters, numbers, spaces, hyphens or underscores.");
-  return mapPath((parent ? parent + "/" : "map:") + title);
+  const slug = title.normalize("NFC").replace(/[^\p{L}\p{N}_-]+/gu, "-").replace(/^-+|-+$/g, "");
+  const safe = !slug || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(slug) ? id("page-") : slug;
+  return mapPath((parent ? parent + "/" : "map:") + safe);
 }
 
 function preferences(input: Settings): Settings {
@@ -40,7 +41,25 @@ function select(settings: Settings) {
   delete process.env.ALRAI_MEMORY_MODEL;
 }
 
-export function actions(memory: Memory) {
+async function providerStatus(input: Settings): Promise<Readiness> {
+  const { provider, server } = preferences(input);
+  if (provider !== "local") return installed(provider) ? "Ready" : "Not found";
+  try {
+    const response = await fetch(new URL("/health", server), {
+      redirect: "error", signal: AbortSignal.timeout(2500),
+    });
+    const body = response.ok && await response.json();
+    if (body?.status === "ok") return "Ready";
+  } catch { /* No local server, or not ready yet. */ }
+  return "Not running";
+}
+
+function unavailable(provider: Settings["provider"]) {
+  return provider === "local" ? "Not running. Start llama-server and check the server address."
+    : providers[provider] + " not found. Open Settings → AI providers for setup steps.";
+}
+
+export function actions(memory: Memory, notify: (event: ChatUpdate) => void = () => {}) {
   const home = memory.home;
   const config = pathIn(home, "hub/providers.json");
   let settings: Settings = {
@@ -49,6 +68,38 @@ export function actions(memory: Memory) {
     model: process.env.ALRAI_LOCAL_MODEL || "Qwen3.5-4B-Q4_K_M",
   };
   let needsChoice = false;
+  const jobs: Job[] = [];
+  let active: AbortController | undefined;
+
+  // Only provider calls are serialized. Map edits and reads stay available.
+  async function processQueue() {
+    if (active) return;
+    while (jobs.length) {
+      const job = jobs[0];
+      const controller = new AbortController();
+      active = controller;
+      const update: ChatUpdate = { jobs, finished: true };
+      try {
+        const result = await chat(memory, job.message, job.session, selectedProvider(), {
+          signal: controller.signal,
+          onReply(reply) {
+            job.reply = reply;
+            notify({ jobs });
+          },
+        });
+        if (controller.signal.aborted) update.notice = result.warning;
+        else update.error = result.warning;
+      } catch (error) {
+        if (!job.reply) update.restore = job;
+        if (controller.signal.aborted) update.notice = "Stopped. Your message is back in the draft.";
+        else update.error = error instanceof Error ? error.message : "Couldn’t reply. Try again.";
+      } finally {
+        jobs.shift();
+        active = undefined;
+        notify(update);
+      }
+    }
+  }
   try {
     if (existsSync(config)) {
       settings = preferences(JSON.parse(readFileSync(config, "utf8")));
@@ -73,10 +124,10 @@ export function actions(memory: Memory) {
       address, title, at: last.at, preview: last.answer.slice(0, 160),
     })).sort((a, b) => b.at.localeCompare(a.at));
     return {
-      at, weekStart: localDay(at, -6), settings, needsChoice, chats,
+      at, weekStart: localDay(at, -6), settings, needsChoice, chats, jobs,
       turns: session ? turns(home, string(session), () => {}) : [],
-      pages: memory.mapPages().map(({ address, title, modified, text }) => ({
-        address, title, modified, text,
+      pages: memory.mapPages().map(({ address, title, modified, text, header }) => ({
+        address, title, modified, text, headerLinks: headerLinks(header).filter(link => link.startsWith("map:")),
         related: memory.index.links(address).map(({ address, missing }) => ({ address, missing })),
       })),
       facts: memory.facts(true), episodes: memory.episodes(), suggestions: memory.suggestions(),
@@ -85,11 +136,23 @@ export function actions(memory: Memory) {
 
   return {
     overview,
-    async chat(session: string, message: string) {
+    providerStatus,
+    chat(session: string, message: string) {
       if (needsChoice) throw new Error("Check your AI provider in Settings before sending.");
       if (!string(session)) throw new Error("Start a new chat.");
-      const result = await chat(memory, string(message), session, selectedProvider());
-      return result.warning;
+      if (!string(message).trim()) throw new Error("Enter a message.");
+      if (settings.provider !== "local" && !installed(settings.provider)) throw new Error(unavailable(settings.provider));
+      jobs.push({ id: id("job"), session, message });
+      notify({ jobs });
+      void processQueue();
+    },
+    stop(key: string) {
+      const index = jobs.findIndex(job => job.id === string(key));
+      if (index === 0) active?.abort();
+      if (index > 0) {
+        const [restore] = jobs.splice(index, 1);
+        notify({ jobs, restore, notice: "Removed from queue. Your message is back in the draft." });
+      }
     },
     accept(id: string, edited?: string) {
       return memory.decide(string(id), "accept", edited === undefined ? undefined : string(edited));
@@ -114,9 +177,13 @@ export function actions(memory: Memory) {
       const page = current(address, modified);
       writePage(home, page.address, page.text, undefined, name(title));
     },
-    edit(address: string, modified: number, body: string) {
-      current(address, modified);
-      writePage(home, address, string(body));
+    edit(address: string, modified: number, body: string, links?: string[]) {
+      const page = current(address, modified);
+      if (links && (!Array.isArray(links) || links.some(link => mapPath(string(link)) !== link))) {
+        throw new Error("Choose a Map page to link.");
+      }
+      const other = headerLinks(page.header).filter(link => !link.startsWith("map:"));
+      writePage(home, address, string(body), links ? [...other, ...links] : undefined);
     },
     remove(address: string, modified: number) {
       current(address, modified);
@@ -127,8 +194,10 @@ export function actions(memory: Memory) {
         address, title, text: text.slice(0, 120),
       }));
     },
-    configure(input: Settings) {
+    async configure(input: Settings) {
       const next = preferences(input);
+      if (await providerStatus(next) !== "Ready") throw new Error(unavailable(next.provider));
+      if (active) throw new Error("Finish or stop the current chat before switching providers.");
       save(pathIn(home, "hub/providers.json"), JSON.stringify(next, null, 2));
       select(next);
       settings = next;

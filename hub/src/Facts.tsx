@@ -32,7 +32,8 @@ export function Facts({ hub }: { hub: Hub }) {
     </div>
     <div className="profile">
       <h2 className="caption">About you, in short</h2>
-      {profile.length ? profile.map(f => f.text).join(" ") : "Alrai builds your profile as it learns your habits and preferences."}
+      {profile.length ? profile.map(f => /[.!?…。！？]$/.test(f.text.trim()) ? f.text.trim() : f.text.trim() + ".").join(" ")
+        : "Alrai builds your profile as it learns your habits and preferences."}
     </div>
     <div className="links filters">
       {(Object.keys(filters) as (keyof typeof filters)[]).map(key =>

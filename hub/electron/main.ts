@@ -1,37 +1,40 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session } from "electron";
-import { join } from "node:path";
-import { pathToFileURL } from "node:url";
+import { isAbsolute, join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 import { dataHome, localDay, now } from "@alrai/kit";
 import { Memory } from "@alrai/memory";
 import { actions } from "./service.ts";
 
-const index = join(import.meta.dirname, "../dist/index.html");
-let busy = false;
+const dist = join(import.meta.dirname, "../dist");
+const index = join(dist, "index.html");
+
+function localFile(base: string, url: string) {
+  try { return relative(base, fileURLToPath(url)); }
+  catch { return undefined; }
+}
 
 function connect() {
   // The renderer only loads files from its own build. All other I/O belongs to the engine.
-  const allowed = pathToFileURL(join(import.meta.dirname, "../dist")).href + "/";
   session.defaultSession.webRequest.onBeforeRequest((request, done) => {
-    done({ cancel: !request.url.startsWith(allowed) });
+    const file = localFile(dist, request.url);
+    done({ cancel: !file || file.startsWith("..") || isAbsolute(file) });
   });
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, done) => done(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   const memory = new Memory(dataHome());
-  for (const [name, run] of Object.entries(actions(memory))) {
+  const service = actions(memory, update => {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:chat-update", update);
+  });
+  for (const [name, run] of Object.entries(service)) {
     ipcMain.handle("alrai:" + name, async (event, ...args) => {
-      if (event.senderFrame !== event.sender.mainFrame || event.senderFrame.url !== pathToFileURL(index).href) {
+      if (event.senderFrame !== event.sender.mainFrame || localFile(index, event.senderFrame.url) !== "") {
         throw new Error("Open Alrai to do this.");
       }
-      const read = name === "search" || name === "overview";
-      if (busy && !read) throw new Error("Wait for the current reply to finish.");
-      if (!read) busy = true;
       try {
         return { result: await Reflect.apply(run, undefined, args) };
       } catch (error) {
         // Electron logs rejected handlers, including user-entered names and file paths.
         return { error: error instanceof Error ? error.message : "Couldn’t finish that change." };
-      } finally {
-        if (!read) busy = false;
       }
     });
   }
@@ -40,7 +43,7 @@ function connect() {
   const timer = setInterval(() => {
     try {
       const today = localDay(now(memory.home));
-      if (!busy && today !== day) {
+      if (today !== day) {
         memory.refresh();
         day = today;
         for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:day");

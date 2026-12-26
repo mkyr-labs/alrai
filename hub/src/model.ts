@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { providers, type Snapshot } from "../shared";
+import { providers, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
 import { initialChat, initialPage, isSection, type Destination } from "./navigation";
 
 export function date(at: string | number) {
@@ -30,11 +30,24 @@ export function useModel() {
   const [focus, setFocus] = useState("");
   const [session, setSession] = useState<string>(() => crypto.randomUUID());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
-  const [sending, setSending] = useState("");
+  const [readiness, setReadiness] = useState<Readiness | "Checking…">("Checking…");
+  const [checkNo, setCheckNo] = useState(0);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
   const request = useRef(0);
   const input = useRef<HTMLTextAreaElement>(null);
+  const recheck = useCallback(() => setCheckNo(n => n + 1), []);
+  const config = data?.settings;
+  useEffect(() => {
+    if (!config) return;
+    let active = true;
+    setReadiness("Checking…");
+    window.alrai.providerStatus(config)
+      .then(value => { if (active) setReadiness(value); })
+      .catch(() => { if (active) setReadiness("Not running"); });
+    window.addEventListener("focus", recheck);
+    return () => { active = false; window.removeEventListener("focus", recheck); };
+  }, [config?.provider, config?.server, config?.model, checkNo, recheck]);
 
   const refresh = useCallback(async () => {
     const ticket = ++request.current;
@@ -44,6 +57,23 @@ export function useModel() {
       if (ticket === request.current) setData(next);
     } catch (e) { setError(errorText(e)); }
   }, [session]);
+
+  function restore(session: string, text: string) {
+    setDrafts(old => ({ ...old, [session]: [text, old[session]].filter(Boolean).join("\n") }));
+  }
+
+  useEffect(() => {
+    function update(event: Event) {
+      const { jobs, restore: draft, notice, error, finished } = (event as CustomEvent<ChatUpdate>).detail;
+      if (draft) restore(draft.session, draft.message);
+      if (error) { setError(errorText(error)); recheck(); }
+      if (notice) setNotice(notice);
+      if (finished) void refresh();
+      else setData(old => old && { ...old, jobs });
+    }
+    window.addEventListener("alrai-chat-update", update);
+    return () => window.removeEventListener("alrai-chat-update", update);
+  }, [refresh, recheck]);
 
   useEffect(() => {
     void refresh();
@@ -76,7 +106,6 @@ export function useModel() {
   }
 
   function showChat(next = session, full = true) {
-    if (busy && next !== session) return;
     setNotice("");
     if (next !== session) {
       setSession(next);
@@ -121,21 +150,27 @@ export function useModel() {
 
   async function send() {
     if (!draft.trim() || lock.current) return;
+    if (data?.needsChoice || readiness !== "Ready") {
+      navigate("providers");
+      return;
+    }
     ask("");
-    setSending(draft);
     write("");
-    let warning: string | undefined;
-    const sent = await change(async () => { warning = await window.alrai.chat(session, draft); });
-    if (!sent) write(draft);
-    if (warning) setError(warning);
-    setSending("");
-    requestAnimationFrame(() => input.current?.focus());
+    setError("");
+    try { await window.alrai.chat(session, draft); }
+    catch (e) { restore(session, draft); setError(errorText(e)); recheck(); }
   }
 
+  async function stop(id: string) {
+    try { await window.alrai.stop(id); }
+    catch (e) { setError(errorText(e)); }
+  }
+
+  const ready = readiness === "Ready" && !data?.needsChoice;
   const provider = data?.settings.provider;
   const status = !provider || data?.needsChoice ? "Choose an AI provider" :
-    provider === "local" ? "Local · Stays on this PC" :
-      providers[provider] + " · Sends chat and context online";
+    providers[provider] + " · " + readiness + (ready ?
+      (provider === "local" ? " · Stays on this PC" : " · Chat and context go online") : " · Set up");
 
   function path(address: string) {
     const parts = address.replace(/^map:/, "").split("/");
@@ -153,8 +188,8 @@ export function useModel() {
   }
 
   return { data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
-    busy, change, error, setError, notice, status, title, path, refresh, draft, write,
-    ask, session, showChat, input, sending, send };
+    busy, change, error, setError, notice, setNotice, status, title, path, refresh, draft, write,
+    ask, session, showChat, input, send, stop, readiness, ready, recheck };
 }
 
 export type Hub = ReturnType<typeof useModel> & { data: Snapshot };

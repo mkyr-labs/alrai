@@ -8,18 +8,8 @@ export const pages = {
 };
 
 export const sections = {
-  general: { title: "General", icon: "general", group: "", hint: "Language, startup and keyboard shortcuts" },
   appearance: { title: "Appearance", icon: "appearance", group: "", hint: "Theme, light and dark mode" },
   providers: { title: "AI providers", icon: "providers", group: "AI Assistant", hint: "Claude Code, Codex or a local model" },
-  voice: { title: "Voice", icon: "voice", group: "AI Assistant", hint: "Microphone and reading voice" },
-  "memory-settings": { title: "Memory", icon: "memory", group: "AI Assistant", hint: "What Alrai remembers" },
-  approvals: { title: "Approvals", icon: "approvals", group: "AI Assistant", hint: "Which changes need your OK" },
-  personality: { title: "Personality", icon: "chat", group: "AI Assistant", hint: "How Alrai talks to you" },
-  "planner-settings": { title: "Planner", icon: "planner", group: "Plugins", hint: "Calendar and reminder preferences" },
-  notes: { title: "Notes", icon: "note", group: "Plugins", hint: "Preferences for your notes" },
-  manage: { title: "Manage plugins", icon: "manage", group: "Plugins", hint: "Which plugins are active" },
-  privacy: { title: "Privacy & data", icon: "privacy", group: "System", hint: "Your files, backups and history" },
-  updates: { title: "Updates & about", icon: "updates", group: "System", hint: "Versions, updates and licences" },
 } satisfies Record<string, { title: string; icon: IconName; group: string; hint: string }>;
 
 export type Section = keyof typeof sections;

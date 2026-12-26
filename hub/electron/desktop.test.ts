@@ -1,7 +1,8 @@
 // Run separately from the headless checks. Both clients use the same local fake.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { setTimeout as delay } from "node:timers/promises";
 import { createServer } from "node:http";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -12,7 +13,10 @@ import { run } from "../../cli/run.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "alrai-desktop-"));
 const desktop = join(dir, "desktop");
+let saving = false;
 const server = createServer(async (req, res) => {
+  if (req.url === "/health") { res.end('{"status":"ok"}'); return; }
+  assert.equal(saving, false, "A new model call overtook the unfinished memory save");
   let body = "";
   for await (const chunk of req) body += chunk;
   const input = JSON.parse(body);
@@ -21,6 +25,12 @@ const server = createServer(async (req, res) => {
   const previous = context.facts[0];
   const day = message.match(/\d+(?:st|th)/)?.[0];
   const text = "Pit wants invoices on the " + day;
+  if (input.response_format && day === "15th") {
+    saving = true;
+    for (let n = 0; n < 200 && !existsSync(join(dir, "queued")); n++) await delay(30);
+    assert.ok(existsSync(join(dir, "queued")), "The reply was hidden until memory finished");
+    saving = false;
+  }
   const content = input.response_format ? JSON.stringify({
     summary: message, usedFacts: !day && previous ? [previous.id] : [],
     facts: day ? [{

@@ -2,13 +2,19 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { Proposal } from "../shared";
 import { errorText, type Hub } from "./model";
 
-export function Editor({ title, children, submit, close, save, danger, disabled }: {
+export function Editor({ title, children, submit, close, save, danger, disabled, dirty }: {
   title: string; children: ReactNode; submit: string; close: () => void;
-  save: () => Promise<void>; danger?: boolean; disabled?: boolean;
+  save: () => Promise<void>; danger?: boolean; disabled?: boolean; dirty?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [discard, setDiscard] = useState(false);
+  function cancel() {
+    if (busy) return;
+    if (dirty) setDiscard(!discard);
+    else close();
+  }
   useEffect(() => {
     const dialog = ref.current!;
     dialog.showModal();
@@ -16,8 +22,15 @@ export function Editor({ title, children, submit, close, save, danger, disabled 
     return () => dialog.close();
   }, []);
   return <dialog className="card editor" ref={ref} aria-label={title}
-    onCancel={e => { e.preventDefault(); if (!busy) close(); }}>
-    <form onSubmit={async event => {
+    onCancel={e => { e.preventDefault(); cancel(); }}>
+    {discard ? <div className="discard">
+      <h2>Discard your changes?</h2>
+      <p>Your edits haven’t been saved.</p>
+      <footer>
+        <button className="btn primary" autoFocus onClick={cancel}>Keep editing</button>
+        <button className="btn danger" onClick={close}>Discard</button>
+      </footer>
+    </div> : <form onSubmit={async event => {
       event.preventDefault();
       if (busy || disabled) return;
       setBusy(true);
@@ -28,16 +41,18 @@ export function Editor({ title, children, submit, close, save, danger, disabled 
       {children}
       {error && <p role="alert">{error}</p>}
       <footer>
-        <button type="button" className="btn" disabled={busy} onClick={close}>Cancel</button>
+        <button type="button" className="btn" disabled={busy} onClick={cancel}>Cancel</button>
         <button className={danger ? "btn danger" : "btn primary"} disabled={disabled || busy}>
           {busy ? "Saving…" : submit}
         </button>
       </footer>
-    </form>
+    </form>}
   </dialog>;
 }
 
-export function Review({ item, hub, detail = false }: { item: Proposal; hub: Hub; detail?: boolean }) {
+export function Review({ item, hub, detail = false, editPage }: {
+  item: Proposal; hub: Hub; detail?: boolean; editPage?: () => void;
+}) {
   const [editing, setEditing] = useState(false);
   const [line, setLine] = useState(item.afterText);
   const manual = item.action !== "add" && !item.beforeText;
@@ -55,7 +70,8 @@ export function Review({ item, hub, detail = false }: { item: Proposal; hub: Hub
     </p>
     {(detail || manual) && <p className="note">{item.reason}</p>}
     <div>
-      {manual ? exists && <button className="btn primary" onClick={() => hub.open(item.about)}>Review page</button>
+      {manual ? exists && <button className="btn primary" onClick={editPage ?? (() => hub.open(item.about))}>
+        {editPage ? "Edit page" : "Review page"}</button>
         : <>
           <button className="btn primary" disabled={hub.busy}
             onClick={() => hub.change(() => window.alrai.accept(item.id), "Saved to " + title)}>
@@ -67,9 +83,40 @@ export function Review({ item, hub, detail = false }: { item: Proposal; hub: Hub
         onClick={() => hub.change(() => window.alrai.dismiss(item.id), "Suggestion dismissed")}>Dismiss</button>
     </div>
     {editing && <Editor title={verb + " " + title} submit="Save to Map" close={() => setEditing(false)}
-      disabled={!line.trim()} save={async () => { await window.alrai.accept(item.id, line); await hub.refresh(); }}>
+      dirty={line !== item.afterText} disabled={!line.trim()} save={async () => {
+        await window.alrai.accept(item.id, line);
+        await hub.refresh();
+        hub.setNotice("Saved to " + title);
+      }}>
       {item.beforeText && <s>{item.beforeText}</s>}
       <input aria-label="Edited suggestion" value={line} onChange={event => setLine(event.target.value)} />
     </Editor>}
   </section>;
+}
+
+export function AddAll({ hub }: { hub: Hub }) {
+  const additions = hub.data.suggestions.filter(s => s.action === "add");
+  const [ids, setIds] = useState<string[]>([]);
+  if (additions.length < 2 && !ids.length) return null;
+  return <>
+    <button className="btn primary" disabled={hub.busy} onClick={() => setIds(additions.map(s => s.id))}>
+      Add all ({additions.length})
+    </button>
+    {ids.length > 0 && <Editor title={"Add " + ids.length + " suggestions to your Map?"}
+      submit={"Add " + ids.length + " suggestions"} close={() => setIds([])} save={async () => {
+        let added = 0;
+        try {
+          for (const id of ids) {
+            await window.alrai.accept(id);
+            added++;
+          }
+          hub.setNotice("Added " + added + " suggestions to your Map");
+        } catch (e) {
+          setIds([]);
+          hub.setError("Added " + added + " of " + ids.length + ". " + errorText(e));
+        } finally { await hub.refresh(); }
+      }}>
+      <p>This adds new notes only. You’ll still review changes and removals one at a time.</p>
+    </Editor>}
+  </>;
 }

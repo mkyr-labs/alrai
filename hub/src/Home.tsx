@@ -1,6 +1,7 @@
 import { Entry, Recent } from "./Chat";
 import { day, type Hub } from "./model";
 import { Review } from "./Review";
+import { plain } from "./Markdown";
 
 export function Home({ hub }: { hub: Hub }) {
   const { pages, facts, suggestions, chats, at, weekStart } = hub.data;
@@ -10,6 +11,14 @@ export function Home({ hub }: { hub: Hub }) {
   const today = chats.filter(c => day(c.at) === day(at));
   const count = suggestions.length;
   const roots = pages.filter(p => !p.address.includes("/"));
+  const topics = pages.map(p => p.address.split("/").at(-1));
+  const prompts = topics.includes("markets") || topics.includes("strategies")
+    ? ["Review my trading journal", "What did I learn this week?", "Compare my strategies"]
+    : topics.includes("content") || topics.includes("partnerships")
+    ? ["What did I promise?", "Catch me up on this week", "Ideas for Friday’s video"]
+    : topics.includes("projects") || topics.includes("finance")
+    ? ["Review my projects", "What did I promise clients?", "Catch me up on this week"]
+    : ["What did I promise?", "Catch me up on this week", "What do you remember about me?"];
   return <section className="card overview">
     <div className="ovhead">
       <div>
@@ -23,7 +32,7 @@ export function Home({ hub }: { hub: Hub }) {
       </div>}
     </div>
     <div className="chips">
-      {["Plan my day", "What did I promise?", "Catch me up on this week", "Ideas for Friday’s video"].map(prompt =>
+      {prompts.map(prompt =>
         <button className="btn" key={prompt} onClick={() => hub.ask(prompt)}>{prompt}</button>)}
     </div>
     <div className="grid3">
@@ -37,7 +46,7 @@ export function Home({ hub }: { hub: Hub }) {
         <h2 className="caption">Today<button onClick={() => hub.navigate("planner")}>Planner · Coming next</button></h2>
         {today.slice(0, 4).map(chat => <button key={chat.address} className="learn" onClick={() => hub.open(chat.address)}>
           <time>{new Date(chat.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</time>
-          <span>{chat.title}</span>
+          <span>{plain(chat.title)}</span>
         </button>)}
         {!today.length && <p className="hint">No chats yet today.</p>}
         <button className="subtle" disabled={hub.busy} onClick={() => hub.showChat(crypto.randomUUID())}>+ New chat</button>

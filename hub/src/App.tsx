@@ -49,7 +49,7 @@ export function App() {
   }
 
   return (
-    <div className="shell">
+    <div className="shell" data-ready={hub.ready}>
       <nav className="rail" aria-label="Alrai">
         <div className="brand" title="Alrai"><Icon name="star" /></div>
         {railButton("home")}
@@ -75,9 +75,6 @@ export function App() {
         <div className="tools">
           <button className="icon-button" aria-label={approvalLabel} title={approvalLabel} onClick={() => memory("suggestions")}>
             <Icon name="approvals" />{count > 0 && <span className="badge">{count}</span>}
-          </button>
-          <button className="icon-button" aria-label="Voice settings" title="Voice settings" onClick={() => navigate("voice")}>
-            <Icon name="voice" />
           </button>
           <button className="icon-button" aria-label={panelLabel} title={panelLabel} aria-expanded={!closed}
             onClick={() => setDisplay(closed ? "panel" : "closed")}><Icon name="panel" /></button>

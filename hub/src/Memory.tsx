@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { starters, type Page } from "../shared";
 import { date, tabs, type Hub } from "./model";
-import { Editor, Review } from "./Review";
+import { AddAll, Editor, Review } from "./Review";
 import { Facts } from "./Facts";
 
 function Setup({ hub }: { hub: Hub }) {
@@ -63,15 +63,26 @@ function Tree({ hub, selected }: { hub: Hub; selected: Page }) {
 type Edit = "add" | "rename" | "edit" | "remove";
 
 function MapEditor({ hub, page, action, close }: { hub: Hub; page: Page; action: Edit; close: () => void }) {
-  const [text, setText] = useState(action === "edit" ? page.text : action === "rename" ? page.title : "");
+  const initial = action === "rename" ? page.title : "";
+  const [text, setText] = useState(initial);
+  // Keep inline links exactly where a hand-written Markdown page placed them.
+  const [parts, setParts] = useState(() => page.text.split(/(\[\[map:[^\]\r\n]+\]\])/gu));
+  const [links, setLinks] = useState(page.headerLinks);
+  const linksChanged = links.join("\n") !== page.headerLinks.join("\n");
   const [parent, setParent] = useState(page.address.split("/").length < 4 ? page.address : page.address.slice(0, page.address.lastIndexOf("/")));
   const editable = action === "edit";
   const remove = action === "remove";
+  function chip(key: string, unlink: () => void) {
+    return <button className="unlink" type="button" onClick={unlink} title="Remove link">
+      {hub.title(key)} <span aria-hidden="true">×</span>
+    </button>;
+  }
   const titles = { edit: "Edit " + page.title, rename: "Rename " + page.title, remove: "Remove " + page.title + "?", add: "Add to memory" };
   return <Editor title={titles[action]} close={close} submit={remove ? "Remove" : action === "add" ? "Add page" : "Save"}
+    dirty={editable ? parts.join("") !== page.text || linksChanged : text !== initial}
     disabled={!editable && !remove && !text.trim()} danger={remove} save={async () => {
       const { address, modified } = page;
-      if (editable) await window.alrai.edit(address, modified, text);
+      if (editable) await window.alrai.edit(address, modified, parts.join(""), linksChanged ? links : undefined);
       if (action === "rename") await window.alrai.rename(address, modified, text);
       if (action === "add") hub.open(await window.alrai.add(parent, text));
       if (remove) {
@@ -79,6 +90,7 @@ function MapEditor({ hub, page, action, close }: { hub: Hub; page: Page; action:
         hub.memory("map", address.includes("/") ? address.slice(0, address.lastIndexOf("/")) : "");
       }
       await hub.refresh();
+      if (editable) hub.setNotice("Saved to " + hub.title(page.address));
     }}>
     {action === "add" && <label>Under
       <select value={parent} onChange={event => setParent(event.target.value)}>
@@ -88,11 +100,22 @@ function MapEditor({ hub, page, action, close }: { hub: Hub; page: Page; action:
       </select>
     </label>}
     {editable ? <>
-      <label>Page text<textarea rows={10} value={text} onChange={event => setText(event.target.value)} /></label>
+      <div className="pageText">Page text
+        <div className="parts">{parts.map((part, i) => <div key={i}>
+          {i % 2 === 0 ? <textarea aria-label="Page text" rows={parts.length === 1 ? 9 : 1}
+            value={part} onChange={event => setParts(parts.map((value, j) => i === j ? event.target.value : value))} />
+            : chip(part.slice(2, -2), () => setParts([
+                ...parts.slice(0, i - 1), parts[i - 1] + parts[i + 1], ...parts.slice(i + 2),
+              ]))}
+        </div>)}</div>
+      </div>
+      {links.length > 0 && <div className="attached">{links.map((key, index) =>
+        <span key={index}>{chip(key, () => setLinks(links.filter((_, i) => i !== index)))}</span>)}</div>}
       <label>Link another page
-        <select value="" onChange={event => setText(text + (text && !text.endsWith("\n") ? "\n" : "") + "[[" + event.target.value + "]]")}>
+        <select value="" onChange={event => setLinks([...links, event.target.value])}>
           <option disabled value="">Choose a page…</option>
-          {hub.data.pages.filter(p => p.address !== page.address).map(p =>
+          {hub.data.pages.filter(p => p.address !== page.address && !links.includes(p.address)
+            && !parts.includes("[[" + p.address + "]]")).map(p =>
             <option value={p.address} key={p.address}>{hub.title(p.address)}</option>)}
         </select>
       </label>
@@ -138,7 +161,7 @@ function MapPage({ hub, page, edit }: { hub: Hub; page: Page; edit: (action: Edi
     </section>
     <aside className="mapRight">
       <h3>Suggestions for {page.title} {items.length > 0 && <span className="count">{items.length}</span>}</h3>
-      {items.map(item => <Review key={item.id} item={item} hub={hub} />)}
+      {items.map(item => <Review key={item.id} item={item} hub={hub} editPage={() => edit("edit")} />)}
       {!items.length && <p className="hint">Nothing waiting for this page.</p>}
       <p className="note">Alrai only suggests. Nothing here changes until you say yes. You can edit or remove any line yourself.</p>
     </aside>
@@ -165,7 +188,7 @@ export function Memory({ hub }: { hub: Hub }) {
     {tab === "facts" && <Facts hub={hub} key={hub.focus} />}
     {tab === "suggestions" && <div className="scroll">
       <section className="reviews">
-        <h2>Needs your OK</h2>
+        <div className="reviewHead"><h2>Needs your OK</h2><AddAll hub={hub} /></div>
         <p className="hint">Only approved changes go on your Map. Dismissing a suggestion keeps the fact in Alrai’s memory.</p>
         {data.suggestions.map(item => <Review key={item.id} item={item} hub={hub} detail />)}
         {!data.suggestions.length && <div className="empty"><strong>You’re all caught up</strong>No changes waiting for your OK.</div>}

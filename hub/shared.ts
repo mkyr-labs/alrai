@@ -14,6 +14,15 @@ export type Settings = {
 };
 
 export const providers = { claude: "Claude Code", codex: "Codex", local: "Local" };
+export type Readiness = "Ready" | "Not found" | "Not running";
+export type Job = { id: string; session: string; message: string; reply?: string };
+export type ChatUpdate = {
+  jobs: Job[];
+  finished?: boolean;
+  restore?: Job;
+  error?: string;
+  notice?: string;
+};
 
 export type Snapshot = ReturnType<Actions["overview"]>;
 export type Page = Snapshot["pages"][number];

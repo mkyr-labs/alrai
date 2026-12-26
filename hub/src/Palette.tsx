@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
+import { plain } from "./Markdown";
 import type { Result } from "../shared";
 import { date, errorText, type Hub } from "./model";
 import { pages, pageIds, sections, sectionIds, type Destination } from "./navigation";
 
 const shortcuts = [
+  { id: "chat", title: "Chat", icon: "chat" as const, group: "Go to" },
   ...pageIds.map(id => ({ id, title: pages[id].title, icon: id, group: "Go to" })),
   ...sectionIds.map(id => ({ id, ...sections[id], group: "Settings" })),
 ];
@@ -23,16 +25,25 @@ export function Palette({ close, navigate, hub }: Props) {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const term = query.trim();
+  const matchedFacts = hub.data.facts.filter(f => results.some(r => r.address === "memory:" + f.id));
+  function sourceFor(address: string) {
+    return matchedFacts.find(f => f.source === address && f.text.startsWith(hub.title(address)));
+  }
+  function heading(address: string) {
+    if (!address.startsWith("chat:")) return hub.title(address);
+    const source = sourceFor(address);
+    return source ? "Chat · " + hub.title(source.about) : plain(hub.title(address));
+  }
   function preview({ address, text }: Result) {
     const fact = hub.data.facts.find(f => "memory:" + f.id === address);
     if (fact) return fact.validUntil ? "Replaced " + date(fact.validUntil) : "Remembered " + date(fact.created);
     const chat = hub.data.chats.find(c => c.address === address);
-    if (chat) return date(chat.at) + " · " + chat.preview;
+    if (chat) return date(chat.at) + " · " + (sourceFor(address) ? "Open original chat" : plain(chat.preview));
     return text.replace(/^\d{4}-\d\d-\d\d /gm, "");
   }
   const matches = [
     ...results.map(({ address }) => ({
-      id: address, title: hub.title(address), group: "In your files",
+      id: address, title: heading(address), group: "In your files",
       icon: address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
     })),
     ...shortcuts.filter(({ title, group }) =>
@@ -46,7 +57,18 @@ export function Palette({ close, navigate, hub }: Props) {
     const timer = setTimeout(async () => {
       try {
         const found = await window.alrai.search(term);
-        if (active) setResults(found);
+        if (active) {
+          // Day and session summaries can repeat the same turn word for word.
+          const seen = new Set(found.filter(item => item.address.startsWith("chat:") || item.address.startsWith("memory:f"))
+            .map(item => (item.address.startsWith("chat:") ? item.title : item.text).trim().toLowerCase()));
+          setResults(found.filter(item => {
+            if (!/^memory:(day|session)-/.test(item.address)) return true;
+            const key = item.text.replace(/^\d{4}-\d\d-\d\d /gm, "").trim().toLowerCase();
+            if (seen.has(key)) return false;
+            seen.add(key);
+            return true;
+          }));
+        }
       } catch (e) { if (active) setError(errorText(e)); }
       finally { if (active) setLoading(false); }
     }, 100);
@@ -66,6 +88,7 @@ export function Palette({ close, navigate, hub }: Props) {
   function open(id?: string) {
     close();
     if (!id) hub.ask(term);
+    else if (id === "chat") hub.showChat();
     else if (id.includes(":")) hub.open(id);
     else navigate(id as Destination);
   }

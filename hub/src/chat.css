@@ -78,3 +78,18 @@
 .messages .empty .subtle { display: block; margin-inline: auto; }
 .mismatch { border-left: 3px solid var(--cord); padding-left: 12px; font-size: 13px; white-space: pre-wrap; }
 .review { border-left: 3px solid var(--cord); align-self: flex-start; }
+.reply { white-space: normal; }
+.reply p { white-space: pre-wrap; }
+.reply > * + * { margin-top: 8px; }
+.reply h3 { font: 600 16px var(--display); margin-top: 14px; }
+.reply h3:first-child { margin-top: 0; }
+.reply ul, .reply ol { padding-left: 22px; }
+.reply li + li { margin-top: 3px; }
+.reply blockquote { color: var(--muted); border-left: 2px solid var(--line); padding-left: 12px; }
+.reply code { background: var(--chip); font-size: .94em; padding: 1px 4px; }
+.reply pre { background: var(--chip); padding: 12px; overflow-x: auto; }
+.reply pre code { padding: 0; }
+.progress { color: var(--muted); font-size: 12px; display: flex; align-items: center; gap: 12px; }
+.progress button { padding: 3px 9px; }
+.assistant .running { border-left: 2px solid var(--steel); }
+.chat-status { text-align: left; }

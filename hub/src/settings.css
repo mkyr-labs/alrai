@@ -136,3 +136,12 @@
   .preference { padding: 12px; }
   .segments label { padding: 5px 8px; }
 }
+.providers { max-width: 760px; }
+.providers .preference + .preference { border-top: 1px solid var(--line); }
+.providers .provider:has(:checked) { background: var(--chip); }
+.providers .connection { font-size: 12px; }
+.providers .tag { margin-left: 8px; font-size: 11px; color: var(--blue); background: var(--bluesoft); padding: 2px 6px; border-radius: 2px; }
+.providers .steps ol { padding: 6px 20px 14px 36px; line-height: 1.7; color: var(--muted); font-size: 13px; }
+.providers .server { padding-top: 0; grid-template-columns: repeat(auto-fit,minmax(min(224px,100%),1fr)); }
+.providerActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.shell[data-ready=false] :is(.ai-status,.chat-status) .diamond, .connection[data-ready=false] .diamond { background: var(--amber); }
