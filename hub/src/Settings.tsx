@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { modes, type Mode, type useAppearance } from "./appearance";
-import { available, providers, type Readiness } from "../shared";
+import { available, providers, unavailable, type Readiness } from "../shared";
 import { errorText, type Hub } from "./model";
 import { Icon } from "./Icon";
 import { sections, sectionIds, type Section } from "./navigation";
@@ -54,8 +54,10 @@ function Providers({ hub }: { hub: Hub }) {
     const handle = setTimeout(async () => {
       try {
         const status = await window.alrai.providerStatus(settings);
-        if (active) setState(status);
-      } catch { if (active) setState("Not running"); }
+        if (!active) return;
+        setState(status);
+        if (available(status)) hub.setError(old => old === unavailable(provider) ? "" : old);
+      } catch { if (active) setState(local ? "Not running" : "Not found"); }
     }, 250);
     return () => { active = false; clearTimeout(handle); };
   }, [provider, server, model, hub.readiness]);
@@ -110,6 +112,8 @@ function Providers({ hub }: { hub: Hub }) {
             <li>Open Terminal, type <code>{provider}</code> and press Enter.</li>
             <li>{provider === "claude" ? "Sign in when prompted." : "Choose “Sign in with ChatGPT”."} Return here and save your choice.</li>
           </ol>
+          {state === "Not found" && hub.error !== unavailable(provider) &&
+            <p className="restartHint">Just installed it? Restart Alrai.</p>}
         </>}
         {local && <div className="server">
           <label>Server address<input required value={server} placeholder="http://127.0.0.1:9931"

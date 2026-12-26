@@ -3,6 +3,11 @@ import { day, type Hub } from "./model";
 import { Review } from "./Review";
 import { plain } from "./Markdown";
 
+function todayTitle(title: string) {
+  const text = plain(title);
+  return text.length > 54 ? text.slice(0, 54).replace(/\s+\S*$/, "") + "…" : text;
+}
+
 export function Home({ hub }: { hub: Hub }) {
   const { pages, facts, suggestions, chats, at, weekStart } = hub.data;
   const now = new Date(at);
@@ -46,7 +51,7 @@ export function Home({ hub }: { hub: Hub }) {
         <h2 className="caption">Today<button onClick={() => hub.navigate("planner")}>Planner · Coming next</button></h2>
         {today.slice(0, 4).map(chat => <button key={chat.address} className="learn" onClick={() => hub.open(chat.address)}>
           <time>{new Date(chat.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</time>
-          <span>{plain(chat.title)}</span>
+          <span>{todayTitle(chat.title)}</span>
         </button>)}
         {!today.length && <p className="hint">No chats yet today.</p>}
         <button className="subtle" disabled={hub.busy} onClick={() => hub.showChat(crypto.randomUUID())}>+ New chat</button>

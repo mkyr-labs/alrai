@@ -10,7 +10,7 @@
     "alrai": "node cli/alrai.ts",
     "smoke": "node cli/smoke.ts",
     "typecheck": "tsc --noEmit",
-    "test": "node --test --test-concurrency=1 engines/memory/*.test.ts",
+    "test": "node --test --test-concurrency=1 engines/ai/*.test.ts engines/memory/*.test.ts",
     "separation": "node scripts/separation.ts",
     "check": "npm run typecheck && npm test && npm run separation && npm run build -w hub",
     "start": "npm start -w hub"

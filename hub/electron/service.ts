@@ -3,7 +3,7 @@ import { installed, localProvider, selectedProvider } from "@alrai/ai";
 import { chat } from "@alrai/assistant";
 import { headerLinks, id, localDay, mapPath, now, pathIn, readPage, removeLeaf, save, writePage } from "@alrai/kit";
 import { Memory, sessions, turns } from "@alrai/memory";
-import { available, providers, starters, type Settings, type Readiness, type Job, type ChatUpdate } from "../shared.ts";
+import { available, providers, starters, unavailable, type Settings, type Readiness, type Job, type ChatUpdate } from "../shared.ts";
 
 function string(value: unknown) {
   if (typeof value !== "string") throw new Error("Enter text.");
@@ -43,7 +43,7 @@ function select(settings: Settings) {
 
 async function providerStatus(input: Settings): Promise<Readiness> {
   const { provider, server } = preferences(input);
-  if (provider !== "local") return installed(provider) ? "Found" : "Not found";
+  if (provider !== "local") return await installed(provider) ? "Found" : "Not found";
   try {
     const response = await fetch(new URL("/health", server), {
       redirect: "error", signal: AbortSignal.timeout(2500),
@@ -52,11 +52,6 @@ async function providerStatus(input: Settings): Promise<Readiness> {
     if (body?.status === "ok") return "Ready";
   } catch { /* No local server, or not ready yet. */ }
   return "Not running";
-}
-
-function unavailable(provider: Settings["provider"]) {
-  return provider === "local" ? "Not running. Start llama-server and check the server address."
-    : providers[provider] + " not found. Open Settings → AI providers for setup steps.";
 }
 
 export function actions(memory: Memory, notify: (event: ChatUpdate) => void = () => {}) {
@@ -80,6 +75,9 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       active = controller;
       const update: ChatUpdate = { jobs, finished: true };
       try {
+        // Claude resolves its executable at launch. Codex uses the SDK after member sign-in.
+        if (settings.provider === "codex" && !await installed("codex")) throw new Error(unavailable("codex"));
+        controller.signal.throwIfAborted();
         const result = await chat(memory, job.message, job.session, selectedProvider(), {
           signal: controller.signal,
           onReply(reply) {
@@ -141,7 +139,6 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       if (needsChoice) throw new Error("Check your AI provider in Settings before sending.");
       if (!string(session)) throw new Error("Start a new chat.");
       if (!string(message).trim()) throw new Error("Enter a message.");
-      if (settings.provider !== "local" && !installed(settings.provider)) throw new Error(unavailable(settings.provider));
       jobs.push({ id: id("job"), session, message });
       notify({ jobs });
       void processQueue();

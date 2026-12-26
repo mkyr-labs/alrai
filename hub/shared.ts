@@ -16,6 +16,10 @@ export type Settings = {
 export const providers = { claude: "Claude Code", codex: "Codex", local: "Local" };
 export type Readiness = "Ready" | "Found" | "Not found" | "Not running";
 export const available = (status: string) => status === "Ready" || status === "Found";
+export function unavailable(provider: Settings["provider"]) {
+  return provider === "local" ? "Not running. Start llama-server and check the server address."
+    : providers[provider] + " not found. Just installed it? Restart Alrai.";
+}
 export type Job = { id: string; session: string; message: string; reply?: string };
 export type ChatUpdate = {
   jobs: Job[];

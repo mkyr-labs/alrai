@@ -4,7 +4,6 @@ import { fileURLToPath } from "node:url";
 import { dataHome, localDay, now } from "@alrai/kit";
 import { Memory } from "@alrai/memory";
 import { actions } from "./service.ts";
-import { providers } from "../shared.ts";
 
 const dist = join(import.meta.dirname, "../dist");
 const index = join(dist, "index.html");
@@ -18,11 +17,7 @@ function localFile(base: string, url: string) {
 async function openInstall(provider: "claude" | "codex") {
   if (provider !== "claude" && provider !== "codex") throw new Error("Choose Claude Code or Codex.");
   const url = provider === "claude" ? "https://code.claude.com/docs/en/quickstart" : "https://learn.chatgpt.com/docs/codex/cli";
-  const { response } = await dialog.showMessageBox(BrowserWindow.getAllWindows()[0]!, {
-    type: "question", message: "Open the " + providers[provider] + " install page in your browser?",
-    detail: url, buttons: ["Cancel", "Open in browser"], defaultId: 0, cancelId: 0,
-  });
-  if (response === 1) await shell.openExternal(url);
+  await shell.openExternal(url);
 }
 
 function connect() {

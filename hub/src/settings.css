@@ -141,6 +141,7 @@
 .stepHeading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding: 14px 18px 4px; }
 .stepHeading h2 { padding: 0; }
 .providers .steps p { padding: 4px 18px; font-size: 13px; }
+.providers .steps .restartHint { padding: 0 18px 14px; color: var(--muted); }
 .providers .steps code { color: var(--text); background: var(--chip); padding: 1px 4px; }
 .providers .preference + .preference { border-top: 1px solid var(--line); }
 .providers .provider:has(:checked) { background: var(--chip); }
