@@ -7,6 +7,7 @@
   "workspaces": ["kit", "engines/*", "plugins/*", "hub", "cli"],
   "scripts": {
     "alrai": "node cli/alrai.ts",
+    "smoke": "node cli/smoke.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 engines/memory/*.test.ts",
     "separation": "node scripts/separation.ts",

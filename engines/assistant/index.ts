@@ -1,5 +1,5 @@
 import { id, label, now } from '@alrai/kit'
-import { codexProvider, type Provider } from '@alrai/ai'
+import { selectedProvider, type Provider } from '@alrai/ai'
 import { Memory, type Notes, type Turn } from '@alrai/memory'
 import { instruction, parseNotes, schema } from './notes.ts'
 
@@ -18,24 +18,25 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const recent = memory.recent(name)
   const context = memory.recall(message)
   const input = JSON.stringify({ at, context, recent, message })
-  const ai = provider ?? codexProvider()
-  const [reply, analysis] = await Promise.allSettled([
-    ai.complete('chat', answer + input),
-    ai.complete('memory', instruction + input, schema).then(parseNotes)
-  ])
-  if (reply.status === 'rejected') throw reply.reason
-
-  const notes: Notes = analysis.status === 'fulfilled' ? analysis.value : { summary: '', facts: [] }
+  const ai = provider ?? selectedProvider()
+  const reply = await ai.complete('chat', answer + input)
+  let notes: Notes = { summary: '', facts: [] }
+  let warning: string | undefined
+  try {
+    notes = parseNotes(await ai.complete('memory', instruction + input, schema))
+  } catch (error) {
+    warning = 'Chat saved, but memory extraction failed. ' +
+      (error instanceof SyntaxError ? 'Invalid structured response.' : String(error))
+  }
   const pending = memory.suggestions().filter(s => !s.mentioned &&
     context.corrections.some(c => c.id === s.id) && !notes.facts.some(f => f.replaces === s.fact))
   const notices = pending.map(s => `Your ${label(s.about)} page still says “${s.beforeText}”. A change is waiting for review.`)
   const turn: Turn = {
-    id: id('t'), session: name, at, user: message, answer: [reply.value, ...notices].join('\n'),
+    id: id('t'), session: name, at, user: message, answer: reply,
+    ...(notices.length ? { notice: notices.join('\n') } : {}),
     links: [...new Set([...notes.facts.map(f => f.about), ...context.facts.map(f => f.about),
       ...context.pages.map(p => p.address)])]
   }
   memory.remember(turn, notes, context, pending.map(s => s.id))
-  const warning = analysis.status === 'rejected' ? 'Chat saved, but memory extraction failed. ' +
-    (analysis.reason instanceof SyntaxError ? 'Invalid structured response.' : String(analysis.reason)) : undefined
-  return { ...turn, warning }
+  return { ...turn, answer: [turn.answer, ...notices].join('\n'), warning }
 }

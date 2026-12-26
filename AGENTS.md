@@ -24,7 +24,7 @@ Alrai is a free, open-source AI assistant hub (MIT) for content creators, influe
 - **TypeScript everywhere:** kit, engines, plugins, CLI, connectors and hub. Each command is written once.
 - **Hub:** Electron, screens in React. Each plugin's `screen/` is a React part the hub loads.
 - **Connectors:** the official MCP TypeScript SDK (`@modelcontextprotocol/sdk`, MIT).
-- **AI:** `engines/ai/` wraps the Codex SDK directly behind our own small interface. Nothing outside `engines/ai/` imports the Codex SDK or pi (`@earendil-works/pi-ai` and `pi-agent-core`, MIT).
+- **AI:** `engines/ai/` wraps installed Claude Code and the Codex SDK directly behind our own small interface. Nothing outside `engines/ai/` imports the Codex SDK or pi (`@earendil-works/pi-ai` and `pi-agent-core`, MIT).
 - **Claude Code:** only launch the copy the user installed. Never bundle the Claude Agent SDK (not an open licence) or reuse its login. Codex may use `@openai/codex-sdk` (Apache-2.0).
 - **Local models:** the official llama.cpp (MIT), unchanged, run as one background helper all plugins share. No fork of our own. The model is a setting. The user's own Ollama or LM Studio may be used instead.
 - **Models are downloaded on the user's request, never kept in this repo.** Their licence must allow free use and sharing. Dory 2 (NVIDIA, OpenMDW-1.1) is the intended free entry model once the official llama.cpp supports it.

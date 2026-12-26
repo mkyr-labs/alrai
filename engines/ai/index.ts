@@ -2,6 +2,7 @@ import { mkdtempSync, rmdirSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Codex } from '@openai/codex-sdk'
+import { execFile } from 'node:child_process'
 
 export type Task = 'chat' | 'memory'
 
@@ -9,15 +10,65 @@ export interface Provider {
   complete(task: Task, prompt: string, schema?: object): Promise<string>
 }
 
+// Pass only the active login location and normal OS paths. No project API keys.
+function environment(config: string) {
+  return Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined &&
+    (key.toUpperCase() === config ||
+     /^(path|systemroot|windir|comspec|pathext|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang)$/i.test(key)))) as Record<string, string>
+}
+
+export function selectedProvider(): Provider {
+  switch (process.env.ALRAI_PROVIDER || 'claude') {
+    case 'claude': return claudeProvider()
+    case 'codex': return codexProvider()
+    default: throw new Error('Choose claude or codex for ALRAI_PROVIDER.')
+  }
+}
+
+export function claudeProvider(models = {
+  chat: process.env.ALRAI_CHAT_MODEL || 'claude-sonnet-5-6',
+  memory: process.env.ALRAI_MEMORY_MODEL || 'claude-haiku-5-5'
+}): Provider {
+  return {
+    async complete(task, prompt, schema) {
+      const args = ['--print', '--model', models[task], '--output-format', 'json',
+        '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']
+      if (schema) args.push('--json-schema', JSON.stringify(schema))
+      const dir = mkdtempSync(join(tmpdir(), 'alrai-'))
+      try {
+        return await new Promise<string>((resolve, reject) => {
+          const child = execFile('claude', args, {
+            cwd: dir, env: environment('CLAUDE_CONFIG_DIR'), windowsHide: true, shell: false,
+            timeout: 90_000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8'
+          }, (error, stdout, stderr) => {
+            if (error?.code === 'ENOENT') return reject(new Error('Install Claude Code and put claude on PATH.'))
+            if (error?.killed) return reject(new Error('Claude Code timed out after 90 seconds.'))
+            if (error && /not logged in|please (?:run .*login|sign in|log in)|authentication (?:failed|required)|unauthorized|invalid api key/i.test(stdout + stderr)) {
+              return reject(new Error('Claude Code is not signed in. Sign in to Claude Code and try again.'))
+            }
+            try {
+              const response = JSON.parse(stdout)
+              const value = schema ? JSON.stringify(response.structured_output) : response.result
+              if (!error && !response.is_error && typeof value === 'string' && value.trim()) return resolve(value.trim())
+            } catch { /* Do not echo raw provider output or private context into logs. */ }
+            reject(new Error(`Claude Code ${task} (${models[task]}) failed. Check sign-in, model access and CLI version.`))
+          })
+          // A failed launch can close stdin before the write. The callback reports the failure.
+          child.stdin?.on('error', () => {}).end(prompt)
+        })
+      } finally {
+        rmdirSync(dir)
+      }
+    }
+  }
+}
+
 export function codexProvider(models = {
   chat: process.env.ALRAI_CHAT_MODEL || 'gpt-6.1-terra',
   memory: process.env.ALRAI_MEMORY_MODEL || 'gpt-6-luna'
 }): Provider {
-  // Use the installed login in place. Do not pass through arbitrary project secrets.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([key, value]) => value !== undefined &&
-    /^(path|systemroot|windir|comspec|pathext|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|codex_home|lang)$/i.test(key))) as Record<string, string>
   const client = new Codex({
-    env,
+    env: environment('CODEX_HOME'),
     configOverrides: ['mcp_servers={}', 'features.shell_tool=false', 'features.apps=false',
       'features.multi_agent=false', 'history.persistence="none"', 'project_doc_max_bytes=0']
   })
