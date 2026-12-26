@@ -1,0 +1,20 @@
+{
+  "name": "alrai",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "engines": { "node": ">=24" },
+  "workspaces": ["kit", "engines/*", "plugins/*", "hub", "cli"],
+  "scripts": {
+    "alrai": "node cli/alrai.ts",
+    "smoke": "node cli/smoke.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --test-concurrency=1 engines/memory/*.test.ts",
+    "separation": "node scripts/separation.ts",
+    "check": "npm run typecheck && npm test && npm run separation"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "typescript": "6.0.3"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@alrai/cli",
+  "private": true,
+  "type": "module",
+  "bin": { "alrai": "./alrai.ts" },
+  "dependencies": {
+    "@alrai/ai": "*",
+    "@alrai/kit": "*",
+    "@alrai/assistant": "*",
+    "@alrai/memory": "*"
+  }
+}

@@ -1,0 +1,83 @@
+# Alrai data and memory
+
+Alrai uses Node 24 or later. Run `npm ci`, then `npm run check`. The workspace installs the local `alrai` command in `node_modules/.bin`. From the project root, `npm run alrai -- help` also works. Append `--json` for structured output.
+
+## Start a separate simulation
+
+For a short **live** check, run `npm run smoke` manually. This uses the selected provider for four chat turns and four extractions in sequence. It approves a synthetic suggestion inside a temporary home, checks recall ten days later, verifies a correction and rebuilds the index. It prints the average time and removes that temporary home. The normal project checks never call a live provider.
+
+The normal home is `Documents/Alrai` under the user's home directory. Set `ALRAI_HOME` to an independent folder for each test or simulated member. Never point a simulation at a real member's files. For example, in PowerShell:
+
+```powershell
+$env:ALRAI_HOME = Join-Path ([System.IO.Path]::GetTempPath()) ([guid]::NewGuid().ToString())
+npm run alrai -- clock set 2026-01-01
+npm run alrai -- chat "My client Pit wants invoices on the 1st" --session start
+npm run alrai -- memory suggestions
+$pending = npm run --silent alrai -- memory suggestions --json | ConvertFrom-Json
+npm run alrai -- memory accept $pending[0].id
+npm run alrai -- clock set 2026-01-11
+npm run alrai -- chat "When does Pit want invoices?" --session later
+npm run alrai -- chat "Pit now wants them on the 15th" --session later
+npm run alrai -- memory show
+npm run alrai -- memory suggestions
+```
+
+Only accept a suggestion after checking its text. Each chat uses the selected AI provider. Other commands run locally. Without `--session`, chat uses one session per local day. Session names use lower-case letters, digits, hyphens and underscores.
+
+All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the home's saved `.clock`, then the computer clock. Use an ISO date (local midnight) or a timestamp with a zone. Records keep UTC instants. `kit.localDay()` uses the computer's time zone for calendar days. Unset the override before using `clock set` or `clock reset`. A clock change advances a simulation. It does not roll back data. Use a fresh home to replay a block.
+
+## What owns each record
+
+- **Your memory** lives in `map/`. Every branch is a Markdown page. The main field may have up to three more levels. `map:business/clients/pit` belongs to `map/business/clients/pit.md`. Parent pages are created when a member saves a new branch. Reading, recalling and chatting never create Map pages.
+- **Chat** owns `chat/<session>.jsonl`. Each line is a complete exchange with a turn ID, session, UTC timestamp, user input, answer, linked addresses and any separate one-time notice. A fact's source points to a session and turn.
+- **Alrai's memory** owns `memory/memory.sqlite`. It stores facts, proposals and their status, turn summaries, references, profile selections and the last reflection day. Session and day episodes group the newest dated summaries up to 1,200 characters. Original exchanges remain in their logs.
+- **Plugin tables** belong in one SQLite file per data owner. A row has a stable address, a type, a Map area and optional links. CSV is the interchange format for spreadsheet exports. Each plugin supplies its own records through its commands. It never opens another plugin's database. Adding structure to existing pages is a later member-approved operation.
+- **The shared lookup** in `.index/lookup.sqlite` can be removed while Alrai is closed. It contains searchable copies of titles, text, addresses, relative source paths and edges, including previous facts marked as replaced. It is never the only copy. Back up the source folders together while Alrai is closed.
+
+## Addresses and links
+
+Addresses start with their owner, for example `map:business/clients/pit`, `memory:f123` or `chat:s45`. Use lower-case Map filenames with hyphens between words. A short Markdown header has a plain title and a JSON array of addresses. The filename determines the address. A page may also use inline links.
+
+```markdown
+---
+title: Pit
+links: ["chat:s45"]
+---
+Invoices on the 1st
+See [[map:business/finance]].
+```
+
+Use `alrai map list`, `map show <address>` or `map set <address> "complete page body" [links...]`. Setting a page replaces the body. Hand edits are read again on the next command. Use `links <address>` for links in both directions. Each child links to its parent. A removed target shows as missing and the originating data stays intact.
+
+`search "words"` uses SQLite FTS5. Each refresh reads source files and updates changed lookup entries. `index rebuild` repopulates the index from all current sources. Alrai replaces a corrupt lookup database automatically. It skips malformed pages and chat lines with a warning and leaves the originals in place. The lookup includes Map pages, chats, memory facts and episodes. New plugins can supply the same `Item` shape to the shared indexing step.
+
+## Two owners, one answer
+
+1. The assistant may suggest an **add**, **change** or **remove** with a reason and a source. `memory suggestions` lists pending changes. Use `memory accept <id>`, `memory accept <id> "edited line"` or `memory reject <id>`. Alrai ignores bullets and spacing when locating a statement. To approve a change or removal, the original statement must still occur exactly once. Other sentences in the paragraph stay intact. If Alrai cannot identify one statement safely, the suggestion asks for a hand edit.
+2. The Map wins over Alrai's guesses. An explicit correction from the member in chat takes effect in answers immediately. If the Map still says “1st” and the member says “15th”, use the 15th and mention the discrepancy once. Approval updates the page. A hand edit that replaces the old statement also ends the override. If the page does not exist yet, the correction becomes a proposed addition. Inferred facts cannot supersede explicit facts.
+3. **Remember** records a short summary and extracted facts after the turn. Each fact carries its own ID, subject address, property key, kind, text, source, creation time, validity interval, successor, confidence and last-use time. A new value for the same property closes the old interval and links it to the successor. A repeated observation reinforces the existing fact.
+4. **Recall** ranks current facts with the question, recent turns, Map area, direct links, recency and confidence. It includes a short profile, relevant pages and dated episodes, then fills spare space with recent facts and pages. Summaries tied to superseded facts stay out of current answers. The default estimated memory budget is 2,000 tokens at three UTF-8 bytes per token. The last six exchanges in the session remain available as dated history. A `Related` function may contribute address matches later for meaning search.
+5. Schedule changes are checked when the member states a correction. For otherwise matching statements with one ordinal day, weekday or time, Alrai can replace an older value even when the property keys differ. Additional days can coexist. **Reflect** runs locally on the first command of a new local day, including after missed nights. It consolidates duplicates. Up to six preferences or patterns seen on two or more days, with confidence at least 0.8 and seen in the last 60 days, can enter the profile. Repeated patterns can produce suggestions. Older details lose ranking weight. Use `memory reflect` to run it now.
+6. Inspect `memory show`, `memory profile` or `memory episodes`. A turn links to facts it stated or used for the answer. `memory forget <fact-id>` removes that fact, its proposals, its links and every associated summary, including shared summaries. Other facts survive. Earlier versions stay closed. The original transcript remains visible to the member. Linked turns are excluded from future prompts. The member's independently approved Map pages remain available.
+
+## Assistant boundary
+
+The CLI and hub can call `chat(memory, message, session, provider)` in `@alrai/assistant`. Open a `Memory` with the selected home and close it after use. A long-running caller should refresh it on day changes and after external file edits.
+
+Select the provider with `ALRAI_PROVIDER`. Override either model with `ALRAI_CHAT_MODEL` and `ALRAI_MEMORY_MODEL`. Clear those overrides when switching providers.
+
+- `claude` (default) uses the member's installed `claude` on PATH. Chat uses `claude-sonnet-5-6` and extraction uses `claude-haiku-5-5`. The provider pipes the prompt to [Claude Code print mode](https://code.claude.com/docs/en/cli-reference) with built-in tools and session persistence disabled. Extraction reads the [structured response](https://code.claude.com/docs/en/headless). No Claude SDK is bundled.
+- `codex` uses `gpt-6.1-terra` and `gpt-6-luna` through the Codex SDK. Only `engines/ai/` imports it. It starts fresh read-only threads.
+- `local` uses the official llama.cpp `llama-server` through its OpenAI-compatible HTTP endpoint. Start the server separately with the chosen model loaded. Alrai never downloads or starts it. For the memory trials, set these values in PowerShell before starting Alrai.
+
+```powershell
+$env:ALRAI_PROVIDER = 'local'
+$env:ALRAI_LOCAL_URL = 'http://127.0.0.1:9931'
+$env:ALRAI_LOCAL_MODEL = 'Qwen3.5-4B-Q4_K_M'
+```
+
+The address and model shown are the local defaults. Match the port to your server and the model name to its alias. Chat and memory use the same local model unless overridden. The provider sends both requests to `/v1/chat/completions`, disables thinking for Qwen, and supplies a JSON schema for extraction. It accepts only HTTP on `127.0.0.1`, refuses redirects and reports a stopped server without switching providers.
+
+Alrai never reads or copies login files. The selected provider receives the message, recent turns and recalled context. Its account usage and retention settings apply.
+
+Chat runs first, followed by extraction. A failed answer is reported. If only extraction fails, the answer and exchange are saved and the caller receives a warning. A model suggests structured observations. Local code validates them and handles storage and member approval. Tests inject a provider and use temporary homes.

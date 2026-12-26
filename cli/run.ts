@@ -1,0 +1,110 @@
+import type { Provider } from '@alrai/ai'
+import { chat } from '@alrai/assistant'
+import { Memory } from '@alrai/memory'
+import { dataHome, label, localDay, now, readPage, setClock, writePage } from '@alrai/kit'
+
+const help = `alrai chat "message" [--session name]
+alrai memory suggestions | show | profile | episodes | reflect
+alrai memory accept ID ["edited line"] | reject ID | forget ID
+alrai map list | show address | set address "page body" [links...]
+alrai search "words" | links address | index rebuild
+alrai clock [set ISO|reset]
+Use --json for structured results. Simulations require a separate ALRAI_HOME.`
+
+function required(value: string | undefined, what: string) {
+  if (!value) throw new Error('Provide ' + what + '.')
+  return value
+}
+
+export async function run(args: string[], provider?: Provider) {
+  const json = args.includes('--json')
+  const [command, sub, arg, value, ...other] = args.filter(v => v !== '--json')
+  if (!command || command === '--help' || command === 'help') return help
+  const home = dataHome()
+  if (command === 'clock' && sub === 'set') setClock(home, required(arg, 'an ISO date or time'))
+  if (command === 'clock' && sub === 'reset') setClock(home, 'reset')
+  const memory = new Memory(home)
+  function output<T>(data: T, text: string) {
+    return json ? JSON.stringify(data) : text || 'Nothing here yet.'
+  }
+  try {
+    switch (command) {
+      case 'chat': {
+        if (arg && (arg !== '--session' || !value || other.length)) throw new Error(help)
+        const result = await chat(memory, required(sub, 'a message'), value, provider)
+        if (result.warning) console.error(result.warning)
+        return output(result, result.answer)
+      }
+      case 'memory': {
+        switch (sub) {
+          case 'suggestions': {
+            const rows = memory.suggestions()
+            return output(rows, rows.map(s => {
+              const what = s.action === 'add' ? 'add to' : s.action === 'change' ? 'change in' : 'remove from'
+              const line = [s.beforeText, s.afterText].filter(Boolean).join(' → ')
+              return `${s.id}  ${what} ${label(s.about)}: ${line}\n  ${s.reason} (${s.source}, ${s.turn})`
+            }).join('\n'))
+          }
+          case 'accept':
+          case 'reject': {
+            const about = memory.decide(required(arg, 'a suggestion ID'), sub, value)
+            return output({ about }, (sub === 'accept' ? 'Saved to ' : 'Rejected change to ') + label(about))
+          }
+          case 'show':
+          case 'profile': {
+            const rows = memory.facts(true).filter(f => sub === 'show' || f.profile)
+            return output(rows, rows.map(f => `${f.id}  ${label(f.about)}: ${f.text} (${localDay(f.validFrom)}, ${f.source})` +
+              (f.validUntil ? ` [replaced ${localDay(f.validUntil)}${f.replacedBy ? ' by ' + f.replacedBy : ''}]` : '')).join('\n'))
+          }
+          case 'episodes': {
+            const rows = memory.episodes()
+            return output(rows, rows.map(e => e.scope + ' ' + e.name + '\n' + e.summary).join('\n'))
+          }
+          case 'forget': {
+            memory.forget(required(arg, 'a fact ID'))
+            return output({ forgotten: arg }, 'Fact forgotten. Original chats and Map pages are unchanged.')
+          }
+          case 'reflect':
+            memory.reflect()
+            memory.refresh()
+            return output({ reflected: true }, 'Memory reviewed.')
+        }
+        break
+      }
+      case 'map': {
+        if (sub === 'list') {
+          const rows = memory.mapPages()
+          return output(rows, rows.map(p => p.address + '  ' + p.title).join('\n'))
+        }
+        if (sub === 'set' && value !== undefined) {
+          const page = writePage(home, required(arg, 'an address'), value, other.length ? other : undefined)
+          memory.refresh()
+          return output(page, 'Saved ' + label(page.address))
+        }
+        if (sub === 'show') {
+          const page = readPage(home, required(arg, 'an address'))
+          if (!page) throw new Error('Page missing.')
+          return output(page, page.header + page.text)
+        }
+        break
+      }
+      case 'links': {
+        const links = memory.index.links(required(sub, 'an address'))
+        return output(links, links.map(l => l.address + '  ' + l.title).join('\n'))
+      }
+      case 'search': {
+        const rows = memory.index.search(required(sub, 'search words'))
+        return output(rows, rows.map(r => r.address + '  ' + r.title + '  ' + r.file).join('\n'))
+      }
+      case 'index':
+        if (sub !== 'rebuild') break
+        memory.refresh(true)
+        return output({ rebuilt: true }, 'Lookup index rebuilt.')
+      case 'clock':
+        if (!sub || sub === 'set' || sub === 'reset') return output({ now: now(home) }, now(home))
+    }
+    throw new Error(help)
+  } finally {
+    memory.close()
+  }
+}
