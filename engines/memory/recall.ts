@@ -3,22 +3,12 @@ import type { Memory } from './index.ts'
 import type { Context, Fact } from './types.ts'
 import type { Turn } from './sessions.ts'
 import { locate, substitute } from './statements.ts'
-import { calendarDate, selectVersions } from './dates.ts'
-import { category } from './money.ts'
+import { selectVersions } from './dates.ts'
+import { currencyFor, measureText } from './money.ts'
 
 const filler = new Set('a an and are as at be by can do does for from has he her his how i in is it me my of on or our she that the their them they this to was we what when where which who with you'.split(' '))
 
-function dateIn(question: string, clock: number) {
-  const date = question.match(/\b\d{4}-\d\d-\d\d\b/)?.[0]
-  if (date) return date
-  const last = question.toLowerCase().match(/\blast (sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/)?.[1]
-  const weekday = last && ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'].indexOf(last)
-  const days = typeof weekday === 'number' ? (new Date(clock).getDay() - weekday + 7) % 7 || 7
-    : /\byesterday\b/i.test(question) ? 1 : /\btoday\b/i.test(question) ? 0 : undefined
-  return days === undefined ? undefined : localDay(clock, -days)
-}
-
-export function recall(memory: Memory, question: string, budget: number, related?: Related, history: Pick<Turn, 'user' | 'answer'>[] = []) {
+export function recall(memory: Memory, question: string, budget: number, related?: Related, history: Pick<Turn, 'user' | 'answer'>[] = [], day?: string) {
   const result: Context = { profile: [], pages: [], facts: [], episodes: [], corrections: [] }
   // Estimate three UTF-8 bytes per token, including JSON and references.
   const fits = () => Buffer.byteLength(JSON.stringify(result)) <= budget * 3
@@ -51,32 +41,32 @@ export function recall(memory: Memory, question: string, budget: number, related
   }
   const clock = Date.parse(now(memory.home))
   const at = new Date(clock).toISOString()
-  const day = dateIn(question, clock) ?? calendarDate(question, at)?.day
-  const area = category(question) ?? (/\b(?:brand|clients?)\b/i.test(question) ? 'clients' : undefined)
-  const branch = (address: string) => area && address.split(/[:/]/).includes(area) ? 12 : 0
-  const recent = /\b(lately|recently|recent|catch me up)\b/i.test(question)
   const freshness = (date: string) => 1 / (1 + Math.max(0, clock - Date.parse(date)) / (86400000 * 21))
   const score = (addr: string) => Number(hits.has(addr)) * 4 + Number(linked.has(addr)) * 2 + (recentHits.get(addr) ?? 0)
   const map = memory.mapPages()
   const pending = memory.suggestions().filter(s => s.correction)
-  const { facts } = selectVersions(memory.evidence(map), at, question, day)
+  const facts = selectVersions(memory.evidence(map), at, day)
+  const currency = currencyFor(facts)
   const suggestions = pending.filter(s => facts.some(f => f.id === s.fact))
   for (const f of facts) {
     if (f.profile) include(result.profile, label(f.about) + ': ' + f.text)
   }
 
   const ranked = facts.map(f => {
-    const relevance = branch(f.about) + score('memory:' + f.id) + score(f.about) + 3 * overlap(label(f.about)) +
-      overlap(f.key + ' ' + f.text) + (day === localDay(f.validFrom) ? 8 : 0)
+    const direct = overlap([f.person, f.role, f.text, f.key, label(f.about)].join(' ')) +
+      (day === localDay(f.validFrom) ? 2 : 0)
+    const relevance = score('memory:' + f.id) + score(f.about) + 5 * direct
     const used = f.lastUsed && f.lastUsed > f.lastSeen ? f.lastUsed : f.lastSeen
-    return { f, used, rank: relevance + freshness(used) + f.confidence, relevance }
+    return { f, direct, used, rank: relevance + freshness(used) + f.confidence, relevance }
   })
 
   function addFact(f: Fact) {
     const pending = suggestions.find(s => s.fact === f.id)
     if (pending) include(result.corrections, { id: pending.id, about: f.about, text: f.text })
-    const { id, about, key, text, validFrom } = f
-    include(result.facts, { id, about, key, text, validFrom })
+    const { id, about, key, kind, validFrom, validUntil, amount, flow, person, role } = f
+    const text = measureText(f, currency)
+    include(result.facts, { id, about, key, kind, text, validFrom, validUntil,
+      ...(amount && { amount, currency: f.currency, flow }), ...(person && { person, role }) })
   }
 
   function addPage(page: Page) {
@@ -97,22 +87,23 @@ export function recall(memory: Memory, question: string, budget: number, related
       if (page) addPage(page)
     }
   }
-  const matches = ranked.filter(r => r.relevance).sort((a, b) => b.rank - a.rank)
+  // Leave space for the actual statements before following indirect links.
+  const matches = ranked.filter(r => r.direct).sort((a, b) => b.rank - a.rank)
   const areas = new Set(matches.map(r => r.f.about))
-  const priority = (p: Page) => branch(p.address) + score(p.address) + overlap(label(p.address)) + Number(areas.has(p.address))
+  const priority = (p: Page) => 4 * overlap(label(p.address)) + overlap(p.text) + Number(areas.has(p.address))
   addPairs(matches, map.filter(priority).sort((a, b) => priority(b) - priority(a)))
   const summaries = new Set<string>()
   const episodes = memory.episodes(true)
-  const latest = new Set(recent ? episodes.filter(e => e.scope === 'day').slice(0, 5) : [])
   const weight = (e: typeof episodes[number]) => (e.scope === 'day' && e.name === day ? 20 : 0)
-    + (latest.has(e) ? 10 : 0) + score('memory:' + e.id) + overlap(e.summary)
+    + score('memory:' + e.id) + 5 * overlap(e.summary)
   for (const e of episodes.sort((a, b) => weight(b) - weight(a))) {
     if (summaries.has(e.summary) || Date.parse(e.at) > clock || !weight(e)) continue
     summaries.add(e.summary)
     include(result.episodes, { at: e.at, summary: e.summary.slice(0, 500) })
+    if (result.episodes.length >= 5) break
   }
   // Leave search hits first, then use otherwise empty space for general planning questions.
-  addPairs(ranked.filter(r => !r.relevance).sort((a, b) => b.used.localeCompare(a.used)),
-    map.filter(p => !priority(p) && p.text.trim()).sort((a, b) => b.modified - a.modified))
+  addPairs(ranked.filter(r => !r.direct).sort((a, b) => b.rank - a.rank || b.used.localeCompare(a.used)),
+    map.filter(p => !priority(p) && p.text.trim()).sort((a, b) => score(b.address) - score(a.address) || b.modified - a.modified))
   return result
 }

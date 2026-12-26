@@ -1,157 +1,100 @@
 import { localDay } from '@alrai/kit'
-import { calendarDate, dateLabel } from './dates.ts'
-import type { Fact } from './types.ts'
+import { selectVersions } from './dates.ts'
+import type { Fact, Query } from './types.ts'
 
-const units = /[£€$]|\b(?:gbp|pounds?|quid|eur|euros?|usd|dollars?)\b/gi
-export function currencyOf(text: string) {
-  const values = text.match(units)?.map(u => /^(?:£|gbp|pounds?|quid)$/i.test(u) ? '£'
-    : /^(?:€|eur|euros?)$/i.test(u) ? '€' : '$')
-  return values && new Set(values).size === 1 ? values[0]! : ''
+const units: Record<string, string> = { '£': 'GBP', '€': 'EUR', '$': 'USD' }
+const codes = new Set(Intl.supportedValuesOf('currency'))
+
+export function currencies(text: string) {
+  return [...new Set((text.match(/[£€$]|\b[A-Z]{3}\b/g) ?? []).map(u => units[u] ?? u).filter(u => codes.has(u)))]
 }
 
-export function currencyFor(facts: Fact[], message = '') {
-  const preference = facts.find(f => f.key === 'currency')
-  return currencyOf(message.split(/\bnot\b/i)[0]!) || currencyOf(preference?.text ?? '') ||
-    currencyOf(facts.map(f => f.text).join(' '))
+export function currencyFor(facts: Fact[]) {
+  const preference = facts.find(f => f.kind === 'currency' && f.currency)
+  if (preference) return preference.currency!
+  const known = new Set(facts.map(f => f.currency).filter(Boolean))
+  return known.size === 1 ? [...known][0]! : ''
 }
 
-const number = /(?<![\d.\p{L}-])(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{1,2})?(?!\d|\.\d|,\d|\s*%|\p{L})/gu
-export function amounts(text: string) {
-  // Remove calendar dates and times first. Never turn 7 Jan, a percentage
-  // or a lens measurement into a payment.
-  return [...text.matchAll(number)].filter(m => {
-    const before = text.slice(0, m.index)
-    const after = text.slice(m.index + m[0].length)
-    if (/[£€$]\s*$/.test(before)) return true
-    return !/(?:\d{1,2}:|\bnet |\bon |(?:\d(?:st|nd|rd|th)? (?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*|[a-z] \d{1,2}),? $)/i.test(before)
-      && !/^\s*(?:mm|cm|kg|days?|videos?|reels?|hours?|am|pm|(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*)\b|^:\d/i.test(after)
-      && !/^\d{4}-\d\d-\d\d/.test(m.input.slice(m.index))
+// Parse punctuation, never the meaning of the surrounding sentence. Canonical
+// integer strings survive both SQLite and JSON without any precision loss.
+export function minor(input: string) {
+  const value = input.replace(/[£€$\s]/g, '')
+  if (!/^(?:\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,]\d{1,2})?$/.test(value) || value.length > 30) return
+  const fraction = value.match(/[.,](\d{1,2})$/)?.[1] ?? ''
+  const whole = (fraction ? value.slice(0, -fraction.length - 1) : value).replace(/[.,]/g, '')
+  return BigInt(whole + fraction.padEnd(2, '0')).toString()
+}
+
+export function numbers(text: string) {
+  return [...text.matchAll(/\d+(?:[.,]\d+)*/g)].map(m => {
+    const suffix = text.slice(m.index + m[0].length)
+    const unit = suffix.match(/^(?:\s*(%|(?:mm|cm|km|kg|mg|ml|gb|mb|pm|am)\b)|([\p{L}]+))/iu)
+    return { raw: m[0], amount: minor(m[0]), unit: (unit?.[1] ?? unit?.[2] ?? '').toLowerCase() }
   })
 }
 
-function minor(value: string) {
-  const [whole, fraction = ''] = value.replaceAll(',', '').split('.')
-  return BigInt(whole!) * 100n + BigInt(fraction.padEnd(2, '0'))
+export function display(amount: string | bigint, currency = '') {
+  const symbol = Object.keys(units).find(u => units[u] === currency) ?? (currency ? currency + ' ' : '')
+  const cents = BigInt(amount)
+  return symbol + (cents / 100n).toLocaleString('en-GB') + (cents % 100n ? '.' + String(cents % 100n).padStart(2, '0') : '')
 }
 
-function display(value: bigint, currency: string) {
-  const cents = value % 100n
-  return currency + (value / 100n).toLocaleString('en-GB') + (cents ? '.' + String(cents).padStart(2, '0') : '')
+export function measureText(f: Pick<Fact, 'text' | 'amount' | 'currency'>, fallback: string) {
+  const currency = f.currency || fallback
+  if (!f.amount || !currency || currencies(f.text).length) return f.text
+  const value = numbers(f.text).find(v => v.amount === f.amount && !v.unit)
+  return value ? f.text.replace(value.raw, display(f.amount, currency)) : f.text
 }
 
-// Only format an amount already present. No conversion or exchange rates.
-export function withCurrency(text: string, currency: string) {
-  const value = amounts(text)[0]
-  if (!currency || currencyOf(text) || !value) return text
-  return text.slice(0, value.index) + display(minor(value[0]), currency) + text.slice(value.index + value[0].length)
+// Free-form chat has no authority to calculate new monetary amounts.
+export function supportedAmounts(sentence: string, evidence: string) {
+  if (!currencies(sentence).length && !sentence.includes('%')) return true
+  const values = numbers(evidence)
+  return numbers(sentence).every(n => values.some(v => n.amount === v.amount))
 }
 
-export function paymentDay(text: string, at: string) {
-  const date = calendarDate(text, at)
-  if (date && !date.monthOnly) return date.day
-  return localDay(at, /\byesterday\b/i.test(text) ? -1 : 0)
-}
-
-export function direction(text: string) {
-  if (/\b(?:not paid|unpaid|haven't|didn't|gifted|owe[ds]?|should|will|would|if|might|never|per (?:month|year)|every (?:month|week))\b/i.test(text)) return
-  if (/\b(?:not|didn['’]?t|haven['’]?t|hasn['’]?t|could|expect|suppose|due|normally|usually)\b/i.test(text.split(', ')[0]!)) return
-  if (/\b(?:(?:paid|sent) me|(?:got|been|was) paid|received|earned|income from)\b/i.test(text)) return 'income'
-  if (/\b(?:bought|purchased|spent|paid)\b/i.test(text) && !/\bpaid (?:by|in|on|net)\b/i.test(text)) return 'spending'
-}
-
-export function category(text: string) {
-  if (/\b(?:spend(?:ing)?|spent|expenses?|purchases?|buy|bought)\b/i.test(text)) return 'spending'
-  if (/\b(?:income|earn(?:ed|ings)?|been paid|payments? received|brand money|received)\b/i.test(text)) return 'income'
-}
-
-function inPeriod(day: string, question: string, at: string) {
-  const today = localDay(at)
-  if (day > today) return false
-  if (/\btoday\b/i.test(question)) return day === today
-  if (/\byesterday\b/i.test(question)) return day === localDay(at, -1)
-  if (/\bthis week\b/i.test(question)) return day >= localDay(at, -((new Date(at).getDay() + 6) % 7))
-  const date = calendarDate(question, at)
-  if (date) return day.startsWith(date.day.slice(0, date.monthOnly ? 7 : 10))
-  if (/\b(?:this|last) month\b/i.test(question)) {
-    const start = new Date(at)
-    start.setDate(1)
-    if (/last month/i.test(question)) start.setMonth(start.getMonth() - 1)
-    return day.startsWith(localDay(+start).slice(0, 7))
-  }
-  if (/\b(?:this|last) year\b/i.test(question)) return Number(day.slice(0, 4)) === new Date(at).getFullYear() - Number(/last year/i.test(question))
-  const year = question.match(/\b20\d\d\b/)?.[0]
-  return !year || day.startsWith(year)
-}
-
-// An amount alone cannot identify a payment. Require the same payer,
-// currency and any stated date before saying it is already on the Map.
-export function paymentMatch(f: Fact, message: string, at: string) {
-  const payer = f.text.match(/^(.+?) paid me\b/i)?.[1] ??
-    f.text.match(/\b(?:by|from) ([\p{L}'-]+)/iu)?.[1]
-  if (!payer || !message.toLowerCase().split(/[^\p{L}]+/u).includes(payer.toLowerCase().split(' ')[0]!)) return false
-  if (currencyOf(message) && currencyOf(f.text) && currencyOf(message) !== currencyOf(f.text)) return false
-  const date = calendarDate(message, at)
-  const day = paymentDay(f.text, f.validFrom)
-  if (date && !day.startsWith(date.day.slice(0, date.monthOnly ? 7 : 10))) return false
-  const ordinal = message.match(/\bthe (\d{1,2})(?:th|st|nd|rd)\b/i)
-  if (ordinal && day !== localDay(at).slice(0, 8) + ordinal[1]!.padStart(2, '0')) return false
-  if (/\b(?:today|yesterday)\b/i.test(message) && paymentDay(message, at) !== day) return false
-  const amount = amounts(f.text)[0]
-  return amount && amounts(message).some(m => minor(m[0]) === minor(amount[0]))
-}
-
-export function calculation(question: string, at: string, facts: Fact[], currency: string,
-  scoped: (f: Fact) => boolean, requested: string) {
-  if (!/^(?:please )?(?:how much|total|what|list|show|give me)\b/i.test(question.trim())) return
-  const words = question.toLowerCase().split(/[^\p{L}]+/u)
-  const named = (f: Fact) => /\bper\b/i.test(f.text) && words.includes(f.text.split(' ')[0]!.toLowerCase())
-  if (/\b(?:rate|pay|paying|charge)\b/i.test(question)) {
-    const rates = facts.filter(f => scoped(f) && named(f))
-    const rate = rates.length === 1 && rates[0]
-    const value = rate && amounts(rate.text)[0]?.[0]
-    if (rate && value) {
-      const text = withCurrency(rate.text, currency)
-      return { answer: dateLabel(requested + 'T12:00:00') + ' — ' + text, ids: [rate.id] }
+export function calculation(query: Query, versions: Fact[], at: string, message: string, currency: string) {
+  const facts = selectVersions(versions, at, query.from)
+  if (query.operation === 'recall' && query.from) {
+    const prices = facts.filter(f => f.kind === 'rate' && f.amount && f.person &&
+      message.toLowerCase().includes(f.person.toLowerCase()) &&
+      (f.validUntil || f.validFrom > f.created))
+    if (prices.length === 1) {
+      const rate = prices[0]!
+      return { answer: query.from + ' — ' + measureText(rate, currency), ids: [rate.id] }
     }
   }
-  if (/\bset aside\b/i.test(question) && /how much/i.test(question)) {
-    const rates = facts.filter(named)
-    const rate = rates.length === 1 && rates[0]
-    const tax = facts.find(f => f.key === 'tax-set-aside')
-    const percent = tax?.text.match(/(\d+(?:\.\d{1,2})?)%/)?.[1]
-    const value = rate && amounts(rate.text)[0]?.[0]
-    if (value && tax && percent && rate) {
-      const unit = currencyOf(rate.text) || currency
-      const result = (minor(value) * minor(percent) + 5000n) / 10000n
-      return { answer: display(result, unit) + ' (' + percent + '% of ' + display(minor(value), unit) + ').', ids: [rate.id, tax.id] }
-    }
-    return
+  if (query.operation === 'percent') {
+    const selected = facts.filter(f => f.amount && (f.kind === 'percent' ||
+      f.kind === 'rate' && query.subject && f.person?.toLowerCase().includes(query.subject.toLowerCase())))
+    const prices = selected.filter(f => f.kind === 'rate')
+    const percentages = selected.filter(f => f.kind === 'percent')
+    if (percentages.length !== 1 || prices.length > 1) return
+    const rate = prices[0]
+    const percent = percentages[0]
+    if (percent?.amount && !query.subject) return { answer: display(percent.amount) + '%', ids: [percent.id] }
+    if (!rate?.amount || !percent?.amount) return
+    const result = (BigInt(rate.amount) * BigInt(percent.amount) + 5000n) / 10000n
+    const unit = rate.currency || currency
+    return { answer: display(result, unit) + ' (' + display(percent.amount) + '% × ' + display(rate.amount, unit) + ').',
+      ids: [rate.id, percent.id] }
   }
-  const area = category(question)
-  if (!area || /\b(?:taxable|should|could|would|budget|expect|forecast|when|why did|price|cost)\b/i.test(question)) return
-  if (/\b(?:on|for|at|to)\s+(?!\d|(?:this|last|my|the) (?:week|month|year)\b)/i.test(question)) return
-  const source = question.match(/\bfrom ([\p{L}'-]+)/iu)?.[1]?.toLowerCase()
-  const items = []
+  if (query.operation !== 'income' && query.operation !== 'expense') return
+  const subject = query.subject?.toLowerCase()
+  const items = facts.filter(f => {
+    const day = localDay(f.validFrom)
+    return f.kind === 'payment' && f.flow === query.operation && f.amount &&
+      (!subject || f.person?.toLowerCase() === subject || f.person?.toLowerCase().startsWith(subject + ' ')) &&
+      (!query.from || query.from <= day) && (!query.until || query.until >= day)
+  })
+  if (subject && !items.length && facts.some(f => f.kind === 'rate' && f.person?.toLowerCase() === subject)) return
   const totals = new Map<string, bigint>()
-  const clients = facts.filter(f => /\bclients?\b/.test(f.about)).map(f => f.text.toLowerCase().split(' ')[0]!)
-  for (const f of facts) {
-    if (!f.about.split(/[:/]/).includes(area)) continue
-    const tokens = f.text.toLowerCase().split(/[^\p{L}]+/u)
-    if (source && !tokens.includes(source)) continue
-    if (direction(f.text) !== area) continue
-    if (/\b(?:bought|received|purchased|sent me)\b/i.test(f.text) &&
-        !currencyOf(f.text) && !/\b(?:for|cost|income|spending|payment|money)\b/i.test(f.text)) continue
-    const values = amounts(f.text)
-    if (values.length !== 1) continue
-    if (/\bbrand\b/i.test(question) && !tokens.includes('brand') && !clients.some(c => tokens.includes(c))) continue
-    const day = paymentDay(f.text, f.validFrom)
-    if (!inPeriod(day, question, at)) continue
-    const unit = currencyOf(f.text) || currency
-    totals.set(unit, (totals.get(unit) ?? 0n) + minor(values[0]![0]))
-    items.push({ id: f.id, line: f.text.includes(day) ? f.text : day + ' — ' + f.text })
+  for (const f of items) {
+    const unit = f.currency || currency
+    totals.set(unit, (totals.get(unit) ?? 0n) + BigInt(f.amount!))
   }
-  const total = [...totals].map(([unit, amount]) => display(amount, unit)).join(' + ')
-  const answer = total ? 'Known ' + area + ' totals ' + total + '.\n' + items.map(i => '• ' + i.line).join('\n')
-    : 'I don’t have any matching ' + area + ' payments to total.'
-  return { answer, ids: items.map(i => i.id) }
+  const total = [...totals].map(([unit, amount]) => display(amount, unit)).join(' / ')
+  const lines = items.map(f => '• ' + localDay(f.validFrom) + ' — ' + measureText(f, currency))
+  return { answer: total ? [total, ...lines].join('\n') : 'I don’t have any matching payments to total.', ids: items.map(f => f.id) }
 }
