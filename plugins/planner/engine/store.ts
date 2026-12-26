@@ -1,5 +1,6 @@
+import { isDeepStrictEqual } from 'node:util'
 import { database, id, transaction } from '@alrai/kit'
-import { date, fields, nextDay, shift, type Change, type Entry, type Fields, type Request, type Target } from '../calendar.ts'
+import { date, fields, latestDue, nextDay, shift, type Change, type Entry, type Fields, type Request, type Target } from '../calendar.ts'
 
 type Row = Fields & { id: string, version: number }
 
@@ -49,9 +50,9 @@ export class Store {
     return result.sort(order)
   }
 
-  // One outstanding date per repeating task. A missed task stays visible until checked.
+  // Missed repeats count as one outstanding task. Once done, advance to the next date.
   private next(row: Row, today: string) {
-    let day = row.kind === 'todo' ? row.day : nextDay(row, today) ?? row.day
+    let day = row.kind === 'todo' ? latestDue(row, today) : nextDay(row, today) ?? row.day
     while (day) {
       const item = this.occurrence(row, day)
       if (item && (!item.done || row.repeat === 'none')) return item
@@ -98,8 +99,10 @@ export class Store {
       case 'move':
         return { change: { ...change, ...target }, before,
           after: fields({ ...before, day: change.day, time: change.time ?? before.time, repeat: 'none' }) }
-      case 'edit':
-        return { change: { ...change, ...target }, before, after: fields({ ...before, day: before.start, ...change.fields }) }
+      case 'edit': {
+        const day = change.fields.repeat === 'none' ? before.day : before.start
+        return { change: { ...change, ...target }, before, after: fields({ ...before, day, ...change.fields }) }
+      }
       default: throw new Error('Unknown Planner change.')
     }
   }
@@ -151,7 +154,14 @@ export class Store {
   }
 
   propose(change: Change, today: string, session = '', turn = '') {
-    const request = { ...this.preview(change, today), session, turn, id: id('r') }
+    // A client may retry after losing an approval form. Compare the same JSON
+    // representation we persist, under the write lock, including the target version.
+    const preview = this.preview(change, today)
+    const normalized = JSON.parse(JSON.stringify(preview.change))
+    const existing = this.pending().find(r => r.session === session && r.turn === turn &&
+      isDeepStrictEqual(r.change, normalized))
+    if (existing) return { ...existing, reused: true }
+    const request = { ...preview, session, turn, id: id('r') }
     this.db.prepare('INSERT INTO requests VALUES (?,?)').run(request.id, JSON.stringify(request))
     return request
   }

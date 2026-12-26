@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { Fields, Request } from "@alrai/planner";
+import { scope, summary, type Fields, type Request } from "@alrai/planner/calendar";
 import type { Hub } from "./model";
 import { Editor } from "./Review";
 
@@ -17,23 +17,23 @@ export function PlanReview({ item, hub }: { item: Request; hub: Hub }) {
   const [time, setTime] = useState(after?.time ?? "");
   const year = new Date(hub.data.at).getFullYear();
   const move = change.command === "move";
+  const extent = scope(item);
   const verb = { move: "Move", add: "Add", edit: "Edit", done: "Complete", delete: "Delete" }[change.command];
   const approve = () => window.alrai.plan({ command: "approve", id, day, time });
   return <section className="card approval plan-review">
     <h3 className="caption">Needs your OK</h3>
-    <p>{verb} <b>{before?.title ?? after?.title}</b><br />
-      {change.command === "edit" && <><b>New title · {after?.title}</b><br /></>}
+    {change.command === "edit" ? <p>{summary(item)}</p> : <p>{verb} <b>{before?.title ?? after?.title}</b><br />
       {before && (after ? <s>{when(before, year)}</s> : when(before, year))}
       {before && after && " → "}{after && when({ ...after, day, time }, year)}
       {!move && after?.kind === "event" && <small> · {after.minutes} min</small>}
-      {after && after.repeat !== "none" && <small> · {after.repeat}{change.command === "edit" && " · Whole series"}</small>}
-      {before && before.repeat !== "none" && (move || !after) && <small> · This date only</small>}
+      {after && after.repeat !== "none" && <small> · {after.repeat}</small>}
+      {extent && <small> · {extent}</small>}
       {after?.reminder != null && <small> · Reminder {after.reminder ? after.reminder + " min before" : "at start"}</small>}
       {!move && after?.detail && <><br />{after.detail}</>}
-    </p>
+    </p>}
     <div>
       <button className="btn primary" disabled={hub.busy}
-        onClick={() => hub.change(approve, "Planner updated.")}>{move ? "Move it" : change.command === "done" ? "Mark done" : verb + " it"}</button>
+        onClick={() => hub.change(approve, "Planner updated.")}>{move ? "Move it" : change.command === "done" ? "Mark done" : change.command === "edit" ? "Apply edit" : verb + " it"}</button>
       {move && <button className="btn" onClick={() => setEditing(true)}>Other time</button>}
       <button className="btn" disabled={hub.busy}
         onClick={() => hub.change(() => window.alrai.plan({ command: "cancel", id }), "Cancelled. Your plan hasn’t changed.")}>Cancel</button>
@@ -41,7 +41,7 @@ export function PlanReview({ item, hub }: { item: Request; hub: Hub }) {
     {editing && after && <Editor title={"Move " + after.title} submit="Move it" close={() => {
       setEditing(false); setDay(after.day); setTime(after.time);
     }} save={async () => { await approve(); await hub.refresh(); hub.setNotice("Planner updated."); }}>
-      <label>Date<input type="date" required value={day} onChange={event => setDay(event.target.value)} /></label>
+      <label>Date<input type="date" min="1000-01-01" max="2999-12-31" required value={day} onChange={event => setDay(event.target.value)} /></label>
       <label>Time<input type="time" required={after.kind === "event" || after.reminder !== null}
         value={time} onChange={event => setTime(event.target.value)} /></label>
     </Editor>}

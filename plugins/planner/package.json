@@ -6,6 +6,7 @@
   "license": "MIT",
   "exports": {
     ".": "./index.ts",
+    "./calendar": "./calendar.ts",
     "./manifest": "./plugin.json",
     "./cli": "./cli/index.ts",
     "./screen": "./screen/index.tsx"

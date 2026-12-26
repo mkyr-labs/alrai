@@ -25,6 +25,7 @@ export function useModel() {
   const [data, setData] = useState<Snapshot>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [reminders, setReminders] = useState<string[]>([]);
   const [planDay, setPlanDay] = useState("");
   const [planView, setPlanView] = useState<"Day" | "Week" | "Month" | "To-dos">("Day");
   const [planFocus, setPlanFocus] = useState<Entry>();
@@ -91,7 +92,7 @@ export function useModel() {
   useEffect(() => {
     void refresh();
     window.addEventListener("focus", refresh);
-    const remind = (event: Event) => setNotice("Reminder · " + (event as CustomEvent<string>).detail);
+    const remind = (event: Event) => setReminders(list => [...list, (event as CustomEvent<string>).detail]);
     window.addEventListener("alrai-reminder", remind);
     window.addEventListener("alrai-day", refresh);
     return () => {
@@ -234,7 +235,8 @@ export function useModel() {
     return data?.facts.find(f => "memory:" + f.id === address)?.text ?? "Missing link";
   }
 
-  return { planDay, setPlanDay, planView, setPlanView, planFocus, setPlanFocus, openPlan,
+  return { reminders, dismissReminder: () => setReminders(list => list.slice(1)),
+    planDay, setPlanDay, planView, setPlanView, planFocus, setPlanFocus, openPlan,
     data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
     busy, change, error, setError, notice, setNotice, status, title, path, refresh, draft, write,
     ask, session, showChat, input, send, stop, readiness, ready, recheck, checking, setupNeeded };

@@ -13,6 +13,7 @@ export function Edit({ item, day, todo, Editor, close, save }: {
   const [mode, setMode] = useState<"edit" | "move" | "delete">("edit");
   const [series, setSeries] = useState(false);
   const [dirty, setDirty] = useState(false);
+  const [datePicked, setDatePicked] = useState(false);
   const [draft, setDraft] = useState<Fields>(item ? { ...item, day: item.start } : {
     title: "", day, kind: todo ? "todo" : "event", time: todo ? "" : "09:00", minutes: 60,
     detail: "", colour: "steel", repeat: "none", reminder: null,
@@ -20,6 +21,7 @@ export function Edit({ item, day, todo, Editor, close, save }: {
   const patch = (change: Partial<Fields>) => { setDirty(true); setDraft({ ...draft, ...change }); };
   const recurring = item && item.repeat !== "none";
   const moving = mode === "move";
+  const single = recurring && draft.repeat === "none";
   const deleting = mode === "delete";
   const event = draft.kind === "event";
   const target = item && { id: item.id, version: item.version, occurrence: item.day };
@@ -45,7 +47,7 @@ export function Edit({ item, day, todo, Editor, close, save }: {
           <button type="button" aria-pressed={!event} onClick={() => patch({ kind: "todo", time: "", reminder: null })}>To-do</button>
         </div>}
         {recurring && <div className="plan-scope">
-          <span>Changes apply to the whole series.</span>
+          <span>{single ? "Only the selected date will remain." : "Changes apply to the whole series."}</span>
           <button type="button" className="btn" disabled={dirty} onClick={() => {
             setDraft({ ...item, day: item.day }); setMode("move");
           }}>Move just {item.day}</button>
@@ -55,8 +57,9 @@ export function Edit({ item, day, todo, Editor, close, save }: {
         <label>Details or location<input maxLength={500} value={draft.detail} onChange={e => patch({ detail: e.target.value })} /></label>
       </>}
       <div className="plan-fields">
-        <label>{recurring && !moving ? "First date" : event ? "Date" : "Due date"}
-          <input type="date" min="1000-01-01" max="9999-12-31" required value={draft.day} onChange={e => patch({ day: e.target.value })} />
+        <label>{recurring && !moving && !single ? "First date" : event || single ? "Date" : "Due date"}
+          <input type="date" min="1000-01-01" max="2999-12-31" required value={draft.day}
+            onChange={e => { setDatePicked(true); patch({ day: e.target.value }); }} />
         </label>
         <label>{event ? "Start" : "Time (optional)"}
           <input type="time" required={event || draft.reminder !== null} value={draft.time}
@@ -69,7 +72,10 @@ export function Edit({ item, day, todo, Editor, close, save }: {
         "Ends at " + clock(minute(draft.time) + draft.minutes) : "Choose an end by midnight."}</p>}
       {!moving && <>
         <div className="plan-fields">
-          <label>Repeat<select value={draft.repeat} onChange={e => patch({ repeat: e.target.value as Fields["repeat"] })}>
+          <label>Repeat<select value={draft.repeat} onChange={e => {
+            const repeat = e.target.value as Fields["repeat"];
+            patch({ repeat, day: recurring && !datePicked ? repeat === "none" ? item.day : item.start : draft.day });
+          }}>
             {repeats.map(value => <option key={value} value={value}>{value === "none" ? "Doesn’t repeat" : value[0].toUpperCase() + value.slice(1)}</option>)}
           </select></label>
           <label>Remind me<select value={draft.reminder ?? ""} onChange={e => patch({
@@ -86,7 +92,7 @@ export function Edit({ item, day, todo, Editor, close, save }: {
           {colours.map(colour => <button key={colour} type="button" aria-pressed={draft.colour === colour}
             className={"plan-colour " + colour} onClick={() => patch({ colour })}>{colour}</button>)}
         </div>}
-        {item && <button type="button" className="btn danger plan-remove" onClick={() => setMode("delete")}>Delete…</button>}
+        {item && <button type="button" className="btn plan-remove" onClick={() => setMode("delete")}>Delete…</button>}
       </>}
     </>}
   </Editor>;

@@ -6,6 +6,8 @@ import { planner } from "@alrai/planner";
 import { Memory } from "@alrai/memory";
 import { actions } from "./service.ts";
 
+if (process.platform === "win32") app.setAppUserModelId("Alrai");
+
 const dist = join(import.meta.dirname, "../dist");
 const index = join(dist, "index.html");
 

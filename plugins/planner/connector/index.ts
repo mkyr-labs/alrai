@@ -2,7 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import { dataHome, localDay, now } from '@alrai/kit'
-import { describe, type Add, type Change } from '../calendar.ts'
+import { summary as describeRequest, type Add, type Change } from '../calendar.ts'
 import { manifest, planner } from '../index.ts'
 
 const home = dataHome()
@@ -23,17 +23,17 @@ function text(value: unknown) {
 
 async function propose(change: Change) {
   const request = planner(home, { command: 'propose', change })
-  const { id, before, after } = request
-  const summary = change.command + ': ' + [before, after].map(item => item && describe(item)).filter(Boolean).join(' → ')
+  const { id } = request
+  const summary = change.command + ': ' + describeRequest(request)
+  const pending = () => text({ pending: id, summary, message: 'No change made. The member can approve or cancel in Alrai or the Planner CLI.' })
   const elicitation = server.getClientCapabilities()?.elicitation
-  if (!elicitation || ('url' in elicitation && !('form' in elicitation))) {
-    return text({ pending: id, summary, message: 'No change made. The member can approve or cancel in Alrai or the Planner CLI.' })
-  }
+  if (request.reused || !elicitation || ('url' in elicitation && !('form' in elicitation))) return pending()
   // Approval belongs to the member. Never expose an approve tool to the model.
   const reply = await server.elicitInput({
     message: 'Approve this Planner change? ' + summary,
     requestedSchema: { type: 'object', properties: { confirm: { type: 'boolean', title: 'Apply this change' } }, required: ['confirm'] },
-  })
+  }, { timeout: 15 * 60_000 }).catch(() => undefined)
+  if (!reply) return pending()
   if (reply.action === 'accept' && reply.content?.confirm === true)
     return text({ applied: planner(home, { command: 'approve', id }) })
   planner(home, { command: 'cancel', id })

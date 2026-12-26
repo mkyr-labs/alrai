@@ -33,12 +33,36 @@ export function describe(item: Fields) {
     item.detail].filter(Boolean).join(' · ')
 }
 
+export function scope({ before, change }: Request) {
+  if (!before || before.repeat === 'none') return ''
+  return change.command === 'edit' || (change.command === 'delete' && change.series)
+    ? 'Whole series' : 'This date only'
+}
+
+// Edits refer to the series anchor. A move refers to the selected occurrence.
+export function summary(request: Request) {
+  const { before, after, change } = request
+  if (change.command === 'edit' && before && after) {
+    const original = { ...before, day: before.start }
+    const labels: Record<keyof Fields, string> = {
+      title: 'Title', day: 'Date', time: 'Time', kind: 'Type', repeat: 'Repeat', detail: 'Details',
+      minutes: 'Minutes', colour: 'Colour', reminder: 'Reminder (min before)',
+    }
+    const value = (v: Fields[keyof Fields]) => v === null || v === '' ? 'none' : String(v)
+    const changes = (Object.keys(labels) as (keyof Fields)[]).filter(key => original[key] !== after[key])
+      .map(key => labels[key] + ' · ' + value(original[key]) + ' → ' + value(after[key]))
+    return [original.title === after.title && original.title, ...changes, scope(request)].filter(Boolean).join(' · ')
+  }
+  const details = [before, after].map(item => item && describe(item)).filter(Boolean).join(' → ')
+  return [details, scope(request)].filter(Boolean).join(' · ')
+}
+
 export type Decision = { command: 'approve', id: string, day?: string, time?: string } | { command: 'cancel', id: string }
 
 export function date(day: string) {
   const d = new Date(day + 'T12:00:00')
-  if (typeof day !== 'string' || !/^[1-9]\d{3}-\d\d-\d\d$/.test(day) || localDay(+d) !== day)
-    throw new Error('Choose a valid date (YYYY-MM-DD).')
+  if (typeof day !== 'string' || !/^[12]\d{3}-\d\d-\d\d$/.test(day) || localDay(+d) !== day)
+    throw new Error('Choose a valid date from 1000 to 2999 (YYYY-MM-DD).')
   return d
 }
 
@@ -55,15 +79,30 @@ export function month(day: string, n: number) {
   return localDay(+last)
 }
 
+// Use the original anchor even when the previous month was shorter.
+export function latestDue(item: Fields, today: string) {
+  if (item.day >= today || item.repeat === 'none') return item.day
+  if (item.repeat === 'daily') return today
+  if (item.repeat === 'weekly')
+    return shift(today, -((date(today).getDay() - date(item.day).getDay() + 7) % 7))
+  const n = monthsBetween(item.day, today)
+  const current = month(item.day, n)
+  return current <= today ? current : month(item.day, n - 1)
+}
+
+function monthsBetween(from: string, to: string) {
+  const start = date(from)
+  const end = date(to)
+  return (end.getFullYear() - start.getFullYear()) * 12 + end.getMonth() - start.getMonth()
+}
+
 // Always count from the original date. Jan 31 → Feb 28 → Mar 31.
 export function nextDay(item: Fields, from: string) {
   if (from <= item.day) return item.day
   if (item.repeat === 'none') return
   if (item.repeat === 'daily') return from
-  const start = date(item.day)
-  const current = date(from)
-  if (item.repeat === 'weekly') return shift(from, (start.getDay() - current.getDay() + 7) % 7)
-  const n = (current.getFullYear() - start.getFullYear()) * 12 + current.getMonth() - start.getMonth()
+  if (item.repeat === 'weekly') return shift(from, (date(item.day).getDay() - date(from).getDay() + 7) % 7)
+  const n = monthsBetween(item.day, from)
   const day = month(item.day, n)
   return day >= from ? day : month(item.day, n + 1)
 }

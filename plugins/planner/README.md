@@ -16,10 +16,10 @@ alrai planner move ID 2026-12-29 10:00
 alrai planner done ID --on 2026-12-28
 ```
 
-Use IDs returned by add, list or search. For repeats, `--on` selects a single occurrence. The default is the next event or earliest outstanding to-do. A moved occurrence becomes an independent item. The editor labels changes that apply to the whole series. Use `alrai planner pending` to review proposals, then `alrai planner approve ID` or `alrai planner cancel ID`. A stale proposal cannot overwrite a newer edit.
+Use IDs returned by add, list or search. For repeats, `--on` selects a single occurrence. The default is the next event or the most recent due date for a repeating to-do. Checking that date advances the task to its next future date, even after several missed repeats. A moved occurrence becomes an independent item. The editor labels changes that apply to the whole series. Use `alrai planner pending` to review proposals, then `alrai planner approve ID` or `alrai planner cancel ID`. A stale proposal cannot overwrite a newer edit.
 
 ## Claude Code or Codex
 
 Register a local stdio MCP server named `planner` with command `node` and one argument, the absolute path to `plugins/planner/connector/index.ts`. Install [the skill](connector/SKILL.md) as `alrai-planner/SKILL.md` in your client's skills directory. Use the same `ALRAI_HOME` environment variable for all clients if you override the default. The connector starts no HTTP listener.
 
-The connector reads immediately. It asks for approval through the client's form when supported. Otherwise the proposal waits in the hub and CLI. The model has no approval command. Hub chat does not read or change Planner. On Home, **Plan my day** opens today’s schedule directly.
+The connector reads immediately. It asks for approval through the client's form when supported. If the form is unavailable or times out, the proposal waits in the hub and CLI. Retrying an identical pending proposal returns its existing ID. The model has no approval command. Hub chat does not read or change Planner. On Home, **Plan my day** opens today’s schedule directly.

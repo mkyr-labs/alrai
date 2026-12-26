@@ -140,6 +140,8 @@
 .toast[role=status] { pointer-events: none; }
 .workspace.panel ~ .toast { max-width: min(560px, calc(100vw - 510px)); }
 .workspace.full ~ .toast { bottom: 120px; }
+.workspace ~ .toast.reminder { inset: 64px 22px auto auto; max-width: min(440px, 85vw); white-space: pre-line; }
+.toast.reminder b { color: var(--amber); }
 .toast svg { color: var(--green); }
 .toast .btn { flex: none; }
 .toast[role=alert] { border-left: 3px solid var(--cord); }

@@ -63,6 +63,32 @@ test('repeats and reminders use the local day across midnight, shorter months an
   assert.deepEqual(march.filter(e => e.repeat === 'monthly').map(e => e.day), ['2026-03-31'])
 })
 
+test('a repeating to-do catches up to the latest due date in one tick', t => {
+  const home = fixture(t)
+  for (const [repeat, due, next] of [
+    ['daily', '2026-12-28', '2026-12-29'],
+    ['weekly', '2026-12-24', '2026-12-31'],
+    ['monthly', '2026-11-30', '2026-12-31'],
+  ] as const) {
+    const day = repeat === 'monthly' ? '2026-10-31' : '2026-12-10'
+    const { id } = planner(home, { command: 'add', fields: { title: repeat, day, repeat } })
+    const dates = () => planner(home, { command: 'view' }).todos.filter(item => item.id === id).map(item => item.day)
+    assert.deepEqual(dates(), [due])
+    planner(home, { command: 'done', id })
+    assert.deepEqual(dates(), [next])
+  }
+})
+
+test('turning off a repeat keeps the opened occurrence unless the member selects another date', t => {
+  const home = fixture(t)
+  for (const day of [undefined, '2026-12-30']) {
+    const { id } = planner(home, { command: 'add', fields: { title: 'Review', day: '2026-12-10', time: '10:00', repeat: 'daily' } })
+    planner(home, { command: 'edit', id, occurrence: '2026-12-28', fields: { repeat: 'none', ...(day && { day }) } })
+    const items = planner(home, { command: 'list', from: '2026-12-10', to: '2027-01-02' })
+    assert.deepEqual(items.filter(e => e.id === id).map(e => e.day), [day ?? '2026-12-28'])
+  }
+})
+
 test('deleting Planner leaves the Map, memory and chat intact', async t => {
   const home = fixture(t)
   const ask = (message: string) => run(['chat', message], {

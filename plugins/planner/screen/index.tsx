@@ -44,7 +44,7 @@ export default function Planner({ plan, at, selected, select, mode, switchMode, 
       {mode !== "To-dos" && <div className="plan-jump">
         {day !== today && <button className="btn" onClick={() => select("")}>Today</button>}
         <button aria-label={"Previous " + mode} onClick={() => offset(-1)}>‹</button>
-        <label>{title}<input type="date" aria-label="Go to date" value={day} min="1000-01-01" max="9999-12-31"
+        <label>{title}<input type="date" aria-label="Go to date" value={day} min="1000-01-01" max="2999-12-31"
           onClick={e => e.currentTarget.showPicker()} onChange={e => e.target.value && select(e.target.value)} /></label>
         <button aria-label={"Next " + mode} onClick={() => offset(1)}>›</button>
       </div>}
