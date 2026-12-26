@@ -1,0 +1,30 @@
+{
+  "name": "alrai-hub",
+  "productName": "Alrai",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "out/main.js",
+  "scripts": {
+    "check": "tsc --noEmit",
+    "build": "npm run check && tsc -p electron && vite build --base ./",
+    "start": "npm run build && electron .",
+    "dev": "vite --host 127.0.0.1",
+    "preview": "vite preview --host 127.0.0.1 --strictPort"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "overrides": {
+    "graceful-fs": "4.2.11"
+  },
+  "devDependencies": {
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "electron": "45.8.2",
+    "typescript": "7.1.2",
+    "vite": "7.3.8"
+  }
+}
