@@ -21,7 +21,7 @@ export function planner(home: string, input: { command: 'view', day?: string }):
 export function planner(home: string, input: { command: 'pending' }): Request[]
 export function planner(home: string, input: { command: 'propose', change: Change }): Request
 export function planner(home: string, input: Input) {
-  if (!manifest.commands.includes(input.command)) throw new Error('Unknown Planner command.')
+  if (!Object.hasOwn(manifest.commands, input.command)) throw new Error('Unknown Planner command.')
   const at = now(home)
   const today = localDay(at)
   return withPlan(home, store => {

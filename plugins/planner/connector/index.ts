@@ -2,33 +2,19 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import { dataHome, localDay, now } from '@alrai/kit'
-import { colours, describe, repeats, type Add, type Change } from '../calendar.ts'
+import { describe, type Add, type Change } from '../calendar.ts'
 import { manifest, planner } from '../index.ts'
 
 const home = dataHome()
 const server = new Server({ name: manifest.id, version: manifest.version }, { capabilities: { tools: {} } })
-const day = { type: 'string', description: 'Local YYYY-MM-DD' }
-const time = { type: 'string', description: 'Local HH:MM (24 hour)' }
-const target = { id: { type: 'string' }, occurrence: day }
-const details = {
-  title: { type: 'string' }, day, time, minutes: { type: 'integer', minimum: 1 },
-  detail: { type: 'string' }, colour: { enum: colours }, repeat: { enum: repeats },
-  reminder: { type: ['integer', 'null'], minimum: 0, maximum: 1440, description: 'Minutes before, or null for off' },
-}
 
-function tool(name: string, description: string, properties: Record<string, object>, required: string[] = []): Tool {
-  return { name, description, inputSchema: { type: 'object', properties, required, additionalProperties: false } }
-}
-const tools = [
-  tool('today', 'Read today’s local date, events and to-dos.', {}),
-  tool('list', 'Read events and to-dos over a date range, inclusive.', { from: day, to: day }, ['from']),
-  tool('search', 'Find items by title or detail. Includes IDs for changes.', { query: { type: 'string' } }, ['query']),
-  tool('add', 'Propose an event (time required) or to-do.', { ...details, kind: { enum: ['event','todo'] } }, ['title','kind','day']),
-  tool('edit', 'Propose renaming an item. A rename affects the whole series.', { id: target.id, title: details.title }, ['id','title']),
-  tool('move', 'Propose moving one occurrence. Omit time to preserve it.', { ...target, day, time }, ['id','day']),
-  tool('done', 'Propose completing one to-do.', target, ['id']),
-  tool('delete', 'Propose deleting one occurrence.', target, ['id']),
-]
+// Only publish the tool subset. The member's approve and cancel commands stay private.
+const tools: Tool[] = Object.entries(manifest.commands).filter(([, spec]) => spec.tool)
+  .map(([name, spec]) => ({
+    name, description: spec.description,
+    inputSchema: { type: 'object', properties: spec.arguments, required: spec.required, additionalProperties: false },
+    annotations: { readOnlyHint: !spec.requiresApproval },
+  }))
 server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }))
 
 function text(value: unknown) {

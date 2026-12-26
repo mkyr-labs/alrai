@@ -3,10 +3,120 @@
   "id": "planner",
   "version": "0.1.0",
   "screen": "@alrai/planner/screen",
-  "commands": [
-    "today", "list", "view", "search", "reminders",
-    "add", "edit", "move", "done", "delete",
-    "propose", "pending", "approve", "cancel"
-  ],
-  "reads": []
+  "reads": [],
+  "commands": {
+    "today": {
+      "description": "Read today's local date, events and to-dos.",
+      "tool": true, "requiresApproval": false,
+      "arguments": {}, "required": []
+    },
+    "list": {
+      "description": "Read events and to-dos for one local day or up to 366 days inclusive.",
+      "tool": true, "requiresApproval": false,
+      "arguments": {
+        "from": { "type": "string", "format": "date", "description": "First local day, YYYY-MM-DD" },
+        "to": { "type": "string", "format": "date", "description": "Last local day, defaults to from" }
+      },
+      "required": ["from"]
+    },
+    "search": {
+      "description": "Find items by title or detail. Returns IDs for changes.",
+      "tool": true, "requiresApproval": false,
+      "arguments": { "query": { "type": "string" } },
+      "required": ["query"]
+    },
+    "add": {
+      "description": "Propose an event or to-do. A time is required for events and reminders.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "kind": { "type": "string", "enum": ["event", "todo"] },
+        "day": { "type": "string", "format": "date", "description": "Local YYYY-MM-DD" },
+        "time": { "type": "string", "description": "Local HH:MM, 24-hour clock" },
+        "minutes": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "Event duration, normally 60. End by midnight." },
+        "detail": { "type": "string", "maxLength": 500 },
+        "colour": { "type": "string", "enum": ["steel", "matcha", "brass", "indigo"] },
+        "repeat": { "type": "string", "enum": ["none", "daily", "weekly", "monthly"] },
+        "reminder": { "type": ["integer", "null"], "minimum": 0, "maximum": 1440, "description": "Minutes before start, 0 at start, null for off" }
+      },
+      "required": ["title", "kind", "day"]
+    },
+    "edit": {
+      "description": "Propose a new title. A rename affects the entire series.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string", "description": "Item ID from Planner" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 }
+      },
+      "required": ["id", "title"]
+    },
+    "move": {
+      "description": "Propose moving one occurrence. Omit time to preserve it.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string", "description": "Item ID from Planner" },
+        "occurrence": { "type": "string", "format": "date", "description": "Original local date for a repeating item" },
+        "day": { "type": "string", "format": "date", "description": "New local date, YYYY-MM-DD" },
+        "time": { "type": "string", "description": "New local time, HH:MM" }
+      },
+      "required": ["id", "day"]
+    },
+    "done": {
+      "description": "Propose completing one to-do.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string", "description": "To-do ID from Planner" },
+        "occurrence": { "type": "string", "format": "date", "description": "Local date for a repeating to-do" }
+      },
+      "required": ["id"]
+    },
+    "delete": {
+      "description": "Propose deleting one occurrence.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string", "description": "Item ID from Planner" },
+        "occurrence": { "type": "string", "format": "date", "description": "Local date for a repeating item" }
+      },
+      "required": ["id"]
+    },
+    "view": {
+      "description": "Read the calendar grid, today, to-dos and pending changes for the desktop.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "day": { "type": "string", "format": "date" } },
+      "required": []
+    },
+    "reminders": {
+      "description": "Read due reminders while the desktop is open.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "since": { "type": "string", "format": "date-time" } },
+      "required": []
+    },
+    "propose": {
+      "description": "Queue one validated change for review without applying it.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "change": { "type": "object", "description": "A Planner add, edit, move, done or delete change" } },
+      "required": ["change"]
+    },
+    "pending": {
+      "description": "Read pending requests for member review.",
+      "tool": false, "requiresApproval": false,
+      "arguments": {}, "required": []
+    },
+    "approve": {
+      "description": "Apply the member's chosen request once. Only a move can have an alternate date or time.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string", "description": "Pending request ID" },
+        "day": { "type": "string", "format": "date" },
+        "time": { "type": "string", "description": "Local HH:MM" }
+      },
+      "required": ["id"]
+    },
+    "cancel": {
+      "description": "Discard the member's chosen request without applying it.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "id": { "type": "string", "description": "Pending request ID" } },
+      "required": ["id"]
+    }
+  }
 }
