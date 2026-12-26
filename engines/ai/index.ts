@@ -3,6 +3,9 @@ import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Codex } from '@openai/codex-sdk'
 import { execFile } from 'node:child_process'
+import { localProvider } from './local.ts'
+
+export { localProvider }
 
 export type Task = 'chat' | 'memory'
 
@@ -21,7 +24,8 @@ export function selectedProvider(): Provider {
   switch (process.env.ALRAI_PROVIDER || 'claude') {
     case 'claude': return claudeProvider()
     case 'codex': return codexProvider()
-    default: throw new Error('Choose claude or codex for ALRAI_PROVIDER.')
+    case 'local': return localProvider()
+    default: throw new Error('Choose claude, codex or local for ALRAI_PROVIDER.')
   }
 }
 

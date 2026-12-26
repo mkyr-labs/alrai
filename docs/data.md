@@ -4,7 +4,7 @@ Alrai uses Node 24 or later. Run `npm ci`, then `npm run check`. The workspace i
 
 ## Start a separate simulation
 
-For a short **live** check, run `npm run smoke` manually. This uses the selected account for four chat turns and four extractions in sequence. It approves a synthetic suggestion inside a temporary home, checks recall ten days later, verifies a correction and rebuilds the index. It prints the average time and removes that temporary home. The normal project checks never call a live provider.
+For a short **live** check, run `npm run smoke` manually. This uses the selected provider for four chat turns and four extractions in sequence. It approves a synthetic suggestion inside a temporary home, checks recall ten days later, verifies a correction and rebuilds the index. It prints the average time and removes that temporary home. The normal project checks never call a live provider.
 
 The normal home is `Documents/Alrai` under the user's home directory. Set `ALRAI_HOME` to an independent folder for each test or simulated member. Never point a simulation at a real member's files. For example, in PowerShell:
 
@@ -68,6 +68,15 @@ Select the provider with `ALRAI_PROVIDER`. Override either model with `ALRAI_CHA
 
 - `claude` (default) uses the member's installed `claude` on PATH. Chat uses `claude-sonnet-5-6` and extraction uses `claude-haiku-5-5`. The provider pipes the prompt to [Claude Code print mode](https://code.claude.com/docs/en/cli-reference) with built-in tools and session persistence disabled. Extraction reads the [structured response](https://code.claude.com/docs/en/headless). No Claude SDK is bundled.
 - `codex` uses `gpt-6.1-terra` and `gpt-6-luna` through the Codex SDK. Only `engines/ai/` imports it. It starts fresh read-only threads.
+- `local` uses the official llama.cpp `llama-server` through its OpenAI-compatible HTTP endpoint. Start the server separately with the chosen model loaded. Alrai never downloads or starts it. For the memory trials, set these values in PowerShell before starting Alrai.
+
+```powershell
+$env:ALRAI_PROVIDER = 'local'
+$env:ALRAI_LOCAL_URL = 'http://127.0.0.1:9931'
+$env:ALRAI_LOCAL_MODEL = 'Qwen3.5-4B-Q4_K_M'
+```
+
+The address and model shown are the local defaults. Match the port to your server and the model name to its alias. Chat and memory use the same local model unless overridden. The provider sends both requests to `/v1/chat/completions`, disables thinking for Qwen, and supplies a JSON schema for extraction. It accepts only HTTP on `127.0.0.1`, refuses redirects and reports a stopped server without switching providers.
 
 Alrai never reads or copies login files. The selected provider receives the message, recent turns and recalled context. Its account usage and retention settings apply.
 
