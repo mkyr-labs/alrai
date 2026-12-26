@@ -1,0 +1,24 @@
+import type { Bridge } from "../shared.ts";
+import { contextBridge, ipcRenderer } from "electron";
+
+// Only these methods cross the isolated world boundary. No IPC handle or path API.
+function invoke<K extends keyof Bridge>(key: K): Bridge[K] {
+  return ((...args: unknown[]) => ipcRenderer.invoke("alrai:" + key, ...args)) as Bridge[K];
+}
+
+const bridge: Bridge = {
+  overview: invoke("overview"),
+  chat: invoke("chat"),
+  setup: invoke("setup"),
+  add: invoke("add"),
+  edit: invoke("edit"),
+  rename: invoke("rename"),
+  remove: invoke("remove"),
+  search: invoke("search"),
+  accept: invoke("accept"),
+  dismiss: invoke("dismiss"),
+  forget: invoke("forget"),
+  configure: invoke("configure"),
+};
+contextBridge.exposeInMainWorld("alrai", bridge);
+ipcRenderer.on("alrai:day", () => window.dispatchEvent(new Event("alrai-day")));

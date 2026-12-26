@@ -53,7 +53,7 @@ export function append(home: string, turn: Turn) {
   }
 }
 
-export function sessions(home: string, warn = console.warn): Item[] {
+export function sessions(home: string, warn = console.warn): (Item & { last: Turn })[] {
   const dir = pathIn(home, 'chat')
   if (!existsSync(dir)) return []
   return readdirSync(dir, { withFileTypes: true })
@@ -69,7 +69,7 @@ export function sessions(home: string, warn = console.warn): Item[] {
       }
       if (!log.length) return []
       return {
-        address: 'chat:' + session, title: log[0]?.user.slice(0, 80) || session, file: file(session),
+        address: 'chat:' + session, title: log[0]?.user.slice(0, 80) || session, file: file(session), last: log.at(-1)!,
         text: log.map(t => [t.at, t.user, t.answer].join('\n')).join('\n'),
         links: [...new Set(log.flatMap(t => t.links))]
       }

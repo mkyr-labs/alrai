@@ -7,5 +7,5 @@
     "rootDir": "../..",
     "allowImportingTsExtensions": true
   },
-  "include": ["*.ts", "*.cts"]
+  "include": ["*.ts"]
 }

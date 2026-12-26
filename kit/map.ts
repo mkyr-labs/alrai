@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { address, pathIn, save } from './files.ts'
 import type { Item } from './lookup.ts'
 
@@ -74,13 +74,20 @@ export function pages(home: string, warn = console.warn): Page[] {
 }
 
 // Only the user's Map commands and explicit suggestion acceptance call this.
-export function writePage(home: string, input: string, text: string, links?: string[]) {
+export function writePage(home: string, input: string, text: string, links?: string[], title?: string) {
   const addr = mapPath(input)
   const parts = addr.slice(4).split('/')
   const file = pageFile(addr)
   const path = pathIn(home, file)
   const old = existsSync(path) ? headerOf(readFileSync(path, 'utf8'), file) : ''
   let header = old || `---\ntitle: ${label(parts.at(-1)!)}\nlinks: []\n---\n`
+  // Titles can change without moving the file or breaking links and fact addresses.
+  if (title !== undefined) {
+    if (!title.trim() || /[\r\n]/.test(title)) throw new Error('Use a name on one line.')
+    const line = 'title: ' + title.trim()
+    header = /^title:/m.test(header) ? header.replace(/^title:.*$/m, () => line)
+      : header.replace(/^(\uFEFF?---\r?\n)/, start => start + line + '\n')
+  }
   if (links) {
     const line = 'links: ' + JSON.stringify(links.map(address))
     header = /^links:/m.test(header) ? header.replace(/^links:.*$/m, line) : header.replace(/^---\r?\n/, '---\n' + line + '\n')
@@ -93,4 +100,16 @@ export function writePage(home: string, input: string, text: string, links?: str
   }
   save(path, raw)
   return { ...parsed, modified: statSync(path).mtimeMs }
+}
+
+export function removeLeaf(home: string, input: string) {
+  const file = pageFile(input)
+  const dir = pathIn(home, file.slice(0, -3))
+  // Even an unreadable or malformed child must prevent removal of its parent.
+  function hasFiles(folder: string): boolean {
+    return readdirSync(pathIn(home, folder), { withFileTypes: true })
+      .some(entry => !entry.isDirectory() || hasFiles(folder + '/' + entry.name))
+  }
+  if (existsSync(dir) && hasFiles(file.slice(0, -3))) throw new Error('Remove the branches inside this page first.')
+  unlinkSync(pathIn(home, file))
 }
