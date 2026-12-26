@@ -61,7 +61,7 @@ export function recall(memory: Memory, question: string, budget: number, related
   for (const { f, relevance } of ranked) {
     if (!relevance) continue
     const pending = suggestions.find(s => s.fact === f.id)
-    if (pending && map.find(p => p.address === f.about)?.text.split(/\r?\n/).includes(pending.beforeText)) {
+    if (pending) {
       include(result.corrections, { id: pending.id, about: f.about, text: f.text })
     }
     areas.add(f.about)

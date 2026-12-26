@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -19,10 +19,13 @@ function fixture(t: TestContext) {
   })
   return {
     home, get memory() { return memory },
-    remove(folder: string) {
+    reopen(change: () => void) {
       memory.close()
-      rmSync(join(home, folder), { recursive: true, force: true })
+      change()
       memory = new Memory(home)
+    },
+    remove(folder: string) {
+      this.reopen(() => rmSync(join(home, folder), { recursive: true, force: true }))
     }
   }
 }
@@ -43,6 +46,61 @@ async function say(memory: Memory, message: string, session: string) {
     }
   })
 }
+
+test('a correction survives a missing bullet, extra spaces and a full stop in the quote', async t => {
+  const { memory, home } = fixture(t)
+  writePage(home, pit, '- Invoices   on the 1st\nKeep this line')
+  await chat(memory, 'Pit now wants invoices on the 20th', 'first', {
+    async complete(task) {
+      return task === 'chat' ? 'Understood' : JSON.stringify({ summary: 'New date', facts: [{
+        about: pit, key: 'invoice-day', kind: 'detail', text: 'Invoices on the 20th',
+        quote: 'Pit now wants invoices on the 20th.', confidence: 1, action: 'change',
+        reason: 'Client request', replaces: '', oldLine: 'Invoices on the 1st'
+      }] })
+    }
+  })
+  const change = memory.suggestions()[0]!
+  assert.equal(change?.beforeText, '- Invoices   on the 1st')
+  assert.equal(memory.recall('Pit').corrections[0]?.id, change.id)
+  memory.decide(change.id, 'accept')
+  assert.equal(readPage(home, pit)!.text, '- Invoices on the 20th\nKeep this line')
+})
+
+test('forget removes only the targeted fact and its links, preserving unrelated summaries and recent turns', async t => {
+  const { memory } = fixture(t)
+  await say(memory, 'Pit wants invoices on the 1st', 'first')
+  const fact = memory.facts()[0]!
+  for (const message of ['Pit needs a logo', 'Pit asked for samples']) {
+    await chat(memory, message, 'first', {
+      async complete(task) {
+        return task === 'chat' ? 'Understood' : JSON.stringify({ summary: message, facts: [], usedFacts: [] })
+      }
+    })
+  }
+  memory.forget(fact.id)
+  assert.equal(memory.facts(true).length, 0)
+  assert.equal(memory.suggestions().length, 0)
+  assert.deepEqual(memory.index.links('memory:' + fact.id), [])
+  assert.match(memory.episodes()[0]?.summary ?? '', /samples[\s\S]+logo/)
+  assert.equal(memory.recent('first').length, 3)
+})
+
+test('rebuild skips malformed pages and partial chat lines and recreates a damaged index', async t => {
+  const f = fixture(t)
+  writePage(f.home, 'business', 'Handwritten')
+  await say(f.memory, 'First exchange', 'first')
+  f.reopen(() => {
+    writeFileSync(join(f.home, 'map', 'broken.md'), '---\nlinks: unquoted\n---\ninvalid')
+    appendFileSync(join(f.home, 'chat', 'first.jsonl'), '{"user":')
+    writeFileSync(join(f.home, '.index', 'lookup.sqlite'), 'broken')
+  })
+  f.memory.refresh(true)
+  assert.equal(f.memory.index.search('Handwritten')[0]?.address, 'map:business')
+  assert.throws(() => writePage(f.home, 'business', 'Invalid [[map:business/]]'))
+  assert.equal(readPage(f.home, 'business')!.text, 'Handwritten')
+  await say(f.memory, 'Next exchange', 'first')
+  assert.deepEqual(f.memory.recent('first').map(t => t.user), ['First exchange', 'Next exchange'])
+})
 
 test('rebuilding from source restores the same results, hand edits and backlinks', async t => {
   const f = fixture(t)

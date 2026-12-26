@@ -16,6 +16,8 @@ export interface Observation {
 export interface Notes {
   summary: string
   facts: Observation[]
+  usedFacts?: string[]
+  usedPages?: string[]
 }
 
 export interface Fact {

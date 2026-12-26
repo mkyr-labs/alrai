@@ -12,6 +12,17 @@ export { turns, sessions } from './sessions.ts'
 const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
 const lines = (text: string) => text.split(/\r?\n/)
+const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
+const prefix = /^\s*(?:[-*+•]\s+)?/
+const lineText = (line: string) => normalize(line.replace(prefix, ''))
+
+function findLine(body: string[], candidates: unknown[]) {
+  for (const candidate of candidates) {
+    if (typeof candidate !== 'string' || !lineText(candidate)) continue
+    const matches = body.filter(line => lineText(line) === lineText(candidate))
+    if (matches.length === 1) return matches[0]
+  }
+}
 
 export class Memory {
   readonly home: string
@@ -103,24 +114,29 @@ export class Memory {
   // A single, immutable log record contains both messages. Models cannot write files.
   remember(turn: Turn, notes: Notes, context: Context, mentioned: string[] = []) {
     const map = this.mapPages()
+    const warnings: string[] = []
     append(this.home, turn)
     transaction(this.db, () => {
       this.db.prepare('INSERT INTO summaries VALUES (?,?,?,?)').run(turn.id, turn.session, turn.at, notes.summary)
-      for (const fact of context.facts) this.db.prepare('UPDATE facts SET lastUsed=? WHERE id=?').run(turn.at, fact.id)
       for (const key of mentioned) this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE id=?').run(key)
       const mention = this.db.prepare('INSERT OR IGNORE INTO mentions SELECT ?,id FROM facts WHERE id=? AND validUntil IS NULL')
       for (const item of notes.facts) {
-        const key = this.observe(turn, item, context, map)
+        const key = this.observe(turn, item, context, map, warnings)
         if (key) mention.run(turn.id, key)
       }
-      for (const f of context.facts) mention.run(turn.id, f.id)
+      for (const f of context.facts) {
+        if (!notes.usedFacts?.includes(f.id)) continue
+        if (mention.run(turn.id, f.id).changes) this.db.prepare('UPDATE facts SET lastUsed=? WHERE id=?').run(turn.at, f.id)
+      }
     })
     this.refresh()
+    return warnings
   }
 
-  private observe(turn: Turn, item: Observation, context: Context, map: Page[]) {
+  private observe(turn: Turn, item: Observation, context: Context, map: Page[], warnings: string[]) {
     const about = mapPath(item.about)
-    const explicit = !!item.quote.trim() && normalize(turn.user).includes(normalize(item.quote))
+    const quote = words(item.quote)
+    const explicit = !!quote && (' ' + words(turn.user) + ' ').includes(' ' + quote + ' ')
     const current = this.facts().filter(f => f.about === about)
     const target = current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id))
     const key = target?.key ?? normalize(item.key)
@@ -132,7 +148,12 @@ export class Memory {
         .run(item.confidence, Number(explicit), Number(localDay(prior.lastSeen) < localDay(at)), at, prior.id)
       return prior.id
     }
-    if (prior && (at < prior.validFrom || (!explicit && (prior.explicit || prior.confidence > item.confidence)))) return
+    const change = item.action === 'change' || item.action === 'remove'
+    if ((!explicit && (change || item.replaces || prior?.explicit || (prior && prior.confidence > item.confidence)))
+        || (prior && at < prior.validFrom)) {
+      warnings.push(`Skipped a correction for ${label(about)}. Please restate the current value.`)
+      return
+    }
 
     const previous = prior && this.db.prepare(`SELECT action, status, beforeText, afterText FROM suggestions
       WHERE fact=? AND status IN ('accepted','pending')`).get(prior.id)
@@ -145,11 +166,12 @@ export class Memory {
     const page = map.find(p => p.address === about)
     const body = lines(page?.text ?? '')
     const original = previous?.status === 'accepted' ? previous.afterText : previous?.beforeText
-    const old = [original, prior?.text, item.oldLine].find(v => v && body.includes(String(v)))
-    if (!explicit || body.includes(item.text)) return next
+    const old = findLine(body, [original, prior?.text, item.oldLine])
+    if (!explicit || findLine(body, [item.text])) return next
     const reason = item.reason.trim() || 'The member gave an updated detail.'
-    if (old && (prior || item.action === 'change' || item.action === 'remove')) {
-      this.propose(next, item.action === 'remove' ? 'remove' : 'change', String(old), reason, true)
+    if (change || (prior && (old || previous?.status === 'accepted' || previous?.action === 'change'))) {
+      // An unresolved line still needs review. Never guess which text to overwrite.
+      this.propose(next, item.action === 'remove' ? 'remove' : 'change', old ?? '', reason, true)
     } else if (item.action !== 'remove' && (item.action === 'add' || (previous?.status === 'pending' && previous.action === 'add'))) {
       this.propose(next, 'add', '', reason, false)
     }
@@ -177,14 +199,16 @@ export class Memory {
       }
       const page = readPage(this.home, s.about)
       const old = page?.text ?? ''
-      const after = edited?.trim() ?? s.afterText
+      let after = edited?.trim() ?? s.afterText
       if ((!after && s.action !== 'remove') || /[\r\n]/.test(after)) throw new Error('Use one nonempty line.')
       let text: string
       if (s.action === 'add') {
         text = lines(old).includes(after) ? old : old + (old && !old.endsWith('\n') ? '\n' : '') + after + '\n'
       } else {
+        if (!s.beforeText) throw new Error('No matching line. Review the page and edit it by hand.')
         const matches = lines(old).filter(line => line === s.beforeText)
         if (matches.length !== 1) throw new Error('Page changed or line is ambiguous. Review the page before editing.')
+        if (after && !/^[-*+•]\s+/.test(after)) after = (s.beforeText.match(prefix)?.[0] ?? '') + after
         text = old.split(/(?<=\n)/).map(line => {
           if (line.replace(/\r?\n$/, '') !== s.beforeText) return line
           return after ? after + line.slice(s.beforeText.length) : ''
@@ -202,7 +226,9 @@ export class Memory {
     transaction(this.db, () => {
       const fact = this.facts(true).find(f => f.id === key)
       if (!fact) throw new Error('Unknown fact.')
-      this.db.prepare('DELETE FROM summaries WHERE turn IN (SELECT turn FROM mentions WHERE fact=?)').run(key)
+      this.db.prepare(`DELETE FROM summaries WHERE turn IN (
+        SELECT turn FROM mentions GROUP BY turn HAVING COUNT(*)=1 AND MAX(fact)=?
+      )`).run(key)
       this.db.prepare('DELETE FROM facts WHERE id=?').run(key)
       this.db.prepare('UPDATE facts SET replacedBy=NULL WHERE replacedBy=?').run(key)
     })

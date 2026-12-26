@@ -18,26 +18,31 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const name = session || 's' + today
   const recent = memory.recent(name)
   const context = memory.recall(message)
-  const input = JSON.stringify({ at, today, context, recent, message })
+  const input = { at, today, context, recent, message }
   const ai = provider ?? selectedProvider()
-  const reply = await ai.complete('chat', answer + input)
+  const reply = await ai.complete('chat', answer + JSON.stringify(input))
   let notes: Notes = { summary: '', facts: [] }
-  let warning: string | undefined
+  const warnings: string[] = []
   try {
-    notes = parseNotes(await ai.complete('memory', instruction + input, schema))
+    const raw = await ai.complete('memory', instruction + JSON.stringify({ ...input, reply }), schema)
+    notes = parseNotes(raw, message => warnings.push(message))
   } catch (error) {
-    warning = 'Chat saved, but memory extraction failed. ' +
-      (error instanceof SyntaxError ? 'Invalid structured response.' : String(error))
+    warnings.push('Chat saved, but memory extraction failed. ' +
+      (error instanceof SyntaxError ? 'Invalid structured response.' : String(error)))
   }
   const pending = memory.suggestions().filter(s => !s.mentioned &&
     context.corrections.some(c => c.id === s.id) && !notes.facts.some(f => f.replaces === s.fact))
-  const notices = pending.map(s => `Your ${label(s.about)} page still says “${s.beforeText}”. A change is waiting for review.`)
+  const notices = pending.map(s => s.beforeText
+    ? `Your ${label(s.about)} page still says “${s.beforeText}”. A change is waiting for review.`
+    : `Your ${label(s.about)} page may disagree. I couldn't match the old line. Please review the page.`)
   const turn: Turn = {
     id: id('t'), session: name, at, user: message, answer: reply,
     ...(notices.length ? { notice: notices.join('\n') } : {}),
-    links: [...new Set([...notes.facts.map(f => f.about), ...context.facts.map(f => f.about),
-      ...context.pages.map(p => p.address)])]
+    links: [...new Set([...notes.facts.map(f => f.about),
+      ...context.facts.filter(f => notes.usedFacts?.includes(f.id)).map(f => f.about),
+      ...context.pages.filter(p => notes.usedPages?.includes(p.address)).map(p => p.address)])]
   }
-  memory.remember(turn, notes, context, pending.map(s => s.id))
+  warnings.push(...memory.remember(turn, notes, context, pending.map(s => s.id)))
+  const warning = warnings.length ? [...new Set(warnings)].join(' ') : undefined
   return { ...turn, answer: [turn.answer, ...notices].join('\n'), warning }
 }
