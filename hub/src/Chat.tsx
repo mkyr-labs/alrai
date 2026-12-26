@@ -1,115 +1,95 @@
-import { useEffect, useRef, useState, type RefObject } from "react";
-import type { useDemoChat } from "./demo";
+import { Fragment, useEffect, useRef } from "react";
 import { Icon } from "./Icon";
+import { date, type Hub } from "./model";
 
-type Conversation = ReturnType<typeof useDemoChat>;
-
-function Approval({ change, decide }: {
-  change: NonNullable<Conversation["pending"]>;
-  decide: Conversation["decide"];
-}) {
-  const [editing, setEditing] = useState(false);
-  const [time, setTime] = useState(change.times[0]);
-  return (
-    <section className="card approval" aria-label="Needs your OK" tabIndex={-1}>
-      <h3>Needs your OK</h3>
-      <p>Move <b>{change.title}</b><br />
-        <s>{change.before}</s> → {change.date} · {editing
-          ? <select autoFocus aria-label="Other time" value={time} onChange={event => setTime(event.target.value)}>
-            {change.times.map(option => <option key={option}>{option}</option>)}
-          </select>
-          : time}
-      </p>
-      <div>
-        <button className="btn primary" onClick={() => decide(time)}>Move it</button>
-        {!editing && <button className="btn" onClick={() => setEditing(true)}>Other time</button>}
-        <button className="btn" onClick={() => decide()}>Cancel</button>
-      </div>
-    </section>
-  );
+export function Recent({ hub, all = false }: { hub: Hub; all?: boolean }) {
+  return <>{hub.data.chats.slice(0, all ? undefined : 3).map(chat =>
+    <button className="recent" key={chat.address} aria-current={chat.address === "chat:" + hub.session || undefined}
+      disabled={hub.busy} onClick={() => hub.open(chat.address)}>
+      <span>{chat.title}<small>{chat.preview}</small></span>
+      <time title={date(chat.at)}>{new Date(chat.at).toLocaleString("en-US", {
+        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
+      })}</time>
+    </button>)}</>;
 }
 
-type ChatProps = {
-  chat: Conversation;
-  display: "closed" | "panel" | "full";
-  context: string;
-  toggleSize: () => void;
-  voice: () => void;
-  input: RefObject<HTMLTextAreaElement | null>;
-  draft: string;
-  onDraft: (value: string) => void;
-};
+export function Entry({ hub, quick = false }: { hub: Hub; quick?: boolean }) {
+  const label = quick ? "Ask Alrai or tell it what to do…" : "Reply or ask…";
+  return <div className="entry">
+    <textarea ref={quick ? undefined : hub.input} rows={1} placeholder={label} aria-label={label}
+      value={hub.draft} disabled={!!hub.sending} onChange={event => hub.write(event.target.value)}
+      onKeyDown={event => {
+        if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+          event.preventDefault();
+          void hub.send();
+        }
+      }} />
+    <button className="icon-button" aria-label="Voice settings" title="Voice settings" onClick={() => hub.navigate("voice")}>
+      <Icon name="voice" />
+    </button>
+    <button className="icon-button primary" aria-label="Send" title="Send" onClick={hub.send} disabled={hub.busy || !hub.draft.trim()}>
+      <Icon name="send" />
+    </button>
+  </div>;
+}
 
-export function Chat({ chat, display, context, toggleSize, voice, input, draft, onDraft }: ChatProps) {
-  const [showContext, setShowContext] = useState(true);
+export function Chat({ hub }: { hub: Hub }) {
+  const { data, display, setDisplay, showChat, sending } = hub;
   const log = useRef<HTMLDivElement>(null);
-  const expanded = display === "full";
-  const sizeAction = expanded ? "Return to panel" : "Expand chat";
+  const full = display === "full";
+  const sizeAction = full ? "Return to panel" : "Expand chat";
+  const newChat = () => showChat(crypto.randomUUID(), full);
+  const pending = data.suggestions.filter(s => s.source === "chat:" + hub.session);
 
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [chat.messages, display]);
-
-  function submit() {
-    if (!draft.trim()) return;
-    chat.send(draft.trim());
-    onDraft("");
-    input.current?.focus();
-  }
-
-  function newChat() {
-    chat.start();
-    onDraft("");
-    input.current?.focus();
-  }
+  }, [data.turns.length, display, sending, hub.session]);
 
   return (
     <aside className="card assistant" aria-label="Assistant" hidden={display === "closed"}>
-      <header>
-        <h2>{expanded ? "Chat" : "Assistant"}</h2>
-        <button className="icon-button" aria-label="New chat" title="New chat" onClick={newChat}>
-          <Icon name="add" />
-        </button>
-        <button className="icon-button" aria-label={sizeAction} title={sizeAction} onClick={toggleSize}>
-          <Icon name={expanded ? "shrink" : "expand"} />
-        </button>
-      </header>
-      <div className="messages" role="log" ref={log}>
-        <div className="thread">
-          {!chat.messages.length && <div className="empty"><strong>New chat</strong>Ask Alrai a question.</div>}
-          {chat.messages.map((message, index) => (
-            <div className={message.from === "me" ? "me" : "reply"} key={index}>
-              {message.text}
-              {message.used && <div className="used" aria-label="Used">
-                {message.used.map(chip => <span key={chip}>{chip}</span>)}
-              </div>}
-            </div>
-          ))}
-          {chat.pending && <Approval change={chat.pending} decide={chat.decide} />}
-        </div>
-      </div>
-      <div className="composer">
-        {showContext && <button className="context" title="Remove context" onClick={() => setShowContext(false)}>
-          <Icon name="eye" />Looking at: {context}<Icon name="close" />
-        </button>}
-        <div className="entry">
-          <textarea ref={input} rows={1} placeholder="Reply or ask…" aria-label="Reply or ask"
-            value={draft} onChange={event => onDraft(event.target.value)}
-            onKeyDown={event => {
-              if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                submit();
-              }
-            }} />
-          <button className="icon-button" aria-label="Voice settings" title="Voice settings" onClick={voice}>
-            <Icon name="voice" />
+      {full && <nav aria-label="Recent chats">
+        <h2>Recent chats</h2>
+        <button className="btn primary" disabled={hub.busy} onClick={newChat}>+ New chat</button>
+        <Recent hub={hub} all />
+      </nav>}
+      <section className="conversation">
+        <header>
+          <h2>{full ? "Chat" : "Assistant"}</h2>
+          {!full && <button className="icon-button" aria-label="New chat" title="New chat" disabled={hub.busy} onClick={newChat}>
+            <Icon name="add" />
+          </button>}
+          <button className="icon-button" aria-label={sizeAction} title={sizeAction} onClick={() => setDisplay(full ? "panel" : "full")}>
+            <Icon name={full ? "shrink" : "expand"} />
           </button>
-          <button className="icon-button primary" aria-label="Send" title="Send" onClick={submit} disabled={!draft.trim()}>
-            <Icon name="send" />
+        </header>
+        <div className="messages" role="log" ref={log}>
+          <div className="thread">
+            {!data.turns.length && !sending && <div className="empty"><strong>New chat</strong>
+              Ask Alrai a question or tell it something to remember.
+              <button className="subtle" onClick={() => hub.navigate("providers")}>Choose an AI provider</button>
+            </div>}
+            {data.turns.map((turn, i) => (
+              <Fragment key={turn.id ?? i}>
+                <div className="me" title={date(turn.at)}>{turn.user}</div>
+                <div className="reply">{turn.answer}</div>
+                {typeof turn.notice === "string" && <div className="mismatch">{turn.notice}</div>}
+                <div className="links">{turn.links.filter(link => data.pages.some(p => p.address === link))
+                  .map(link => <button key={link} onClick={() => hub.open(link)}>{hub.title(link)}</button>)}</div>
+              </Fragment>
+            ))}
+            {sending && <><div className="me">{sending}</div><div role="status">Thinking…</div></>}
+            {!!pending.length && <button className="btn review" onClick={() => hub.memory("suggestions")}>
+              Review {pending.length} memory {pending.length === 1 ? "suggestion" : "suggestions"} →
+            </button>}
+          </div>
+        </div>
+        <div className="composer">
+          <Entry hub={hub} />
+          <button className="chat-status" onClick={() => hub.navigate("providers")}>
+            <i className="diamond" />{hub.status}
           </button>
         </div>
-        <div className="chat-status"><i className="diamond" />{chat.provider.name} · {chat.provider.detail}</div>
-      </div>
+      </section>
     </aside>
   );
 }

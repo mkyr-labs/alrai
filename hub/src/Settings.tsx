@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { modes, type Mode, type useAppearance } from "./appearance";
-import { provider } from "./demo";
+import { providers } from "../shared";
+import type { Hub } from "./model";
 import { Icon } from "./Icon";
 import { sections, sectionIds, type Section } from "./navigation";
 
@@ -41,32 +42,49 @@ function AppearancePage({ mode, choose, saveError }: Appearance) {
   );
 }
 
-function Providers() {
+function Providers({ hub }: { hub: Hub }) {
+  const [settings, setSettings] = useState(hub.data.settings);
+  const local = settings.provider === "local";
+  const descriptions = {
+    claude: "Use your installed, signed-in copy of Claude Code.",
+    codex: "Use Codex with your OpenAI login.",
+    local: "Use a model already running on this PC.",
+  };
   return (
-    <>
-      <p className="lead">This preview uses sample replies. No account is connected.</p>
+    <form onSubmit={event => {
+      event.preventDefault();
+      void hub.change(() => window.alrai.configure(settings), "Provider saved");
+    }}>
+      <p className="lead">{hub.data.needsChoice ? "Check your provider and save it before sending a message." : hub.status}</p>
       <section className="card">
-        <h2>Your AI accounts</h2>
-        <div className="preference">
-          <span className="provider-icon"><Icon name="code" /></span>
-          <div>
-            <strong>{provider.name}</strong>
-            <small>Use your ChatGPT plan through Codex</small>
-          </div>
-          <span className="connection"><i className="diamond" />{provider.status}</span>
-        </div>
+        <h2>Choose who answers</h2>
+        {(Object.keys(providers) as (keyof typeof providers)[]).map(provider =>
+          <label key={provider} className="preference provider">
+            <input type="radio" name="provider" checked={settings.provider === provider}
+              onChange={() => setSettings({ ...settings, provider })} />
+            <div><strong>{providers[provider]}</strong><small>{descriptions[provider]}</small></div>
+            {!hub.data.needsChoice && provider === hub.data.settings.provider && <span className="connection">In use</span>}
+          </label>)}
       </section>
-    </>
+      {local && <section className="card server">
+        <label>Server address<input required value={settings.server} onChange={event => setSettings({ ...settings, server: event.target.value })} /></label>
+        <label>Model name<input required value={settings.model} onChange={event => setSettings({ ...settings, model: event.target.value })} /></label>
+      </section>}
+      <p className="lead">{local ? "Start llama-server separately. Chat and memory stay on this PC."
+        : "Your message, recent replies and relevant memories go to " + (settings.provider === "codex" ? "OpenAI" : "Anthropic") + ". Your plan’s usage limits apply."}</p>
+      <button className="btn primary" disabled={hub.busy}>Save provider</button>
+    </form>
   );
 }
 
 type SettingsProps = {
+  hub: Hub;
   section: Section;
   navigate: (id: Section) => void;
   appearance: Appearance;
 };
 
-export function Settings({ section, navigate, appearance }: SettingsProps) {
+export function Settings({ section, navigate, appearance, hub }: SettingsProps) {
   const [search, setSearch] = useState("");
   const matches = sectionIds.filter(id => {
     const { group, title, hint } = sections[id];
@@ -100,7 +118,7 @@ export function Settings({ section, navigate, appearance }: SettingsProps) {
         </select>
         <h1 className="page-title">{current.title}</h1>
         {section === "appearance" ? <AppearancePage {...appearance} />
-          : section === "providers" ? <Providers />
+          : section === "providers" ? <Providers hub={hub} />
           : <div className="empty"><Icon name={current.icon} /><strong>Coming later</strong>{current.hint}</div>}
       </div>
     </section>

@@ -10,7 +10,7 @@ export const pages = {
 export const sections = {
   general: { title: "General", icon: "general", group: "", hint: "Language, startup and keyboard shortcuts" },
   appearance: { title: "Appearance", icon: "appearance", group: "", hint: "Theme, light and dark mode" },
-  providers: { title: "AI providers", icon: "providers", group: "AI Assistant", hint: "Codex connection" },
+  providers: { title: "AI providers", icon: "providers", group: "AI Assistant", hint: "Claude Code, Codex or a local model" },
   voice: { title: "Voice", icon: "voice", group: "AI Assistant", hint: "Microphone and reading voice" },
   "memory-settings": { title: "Memory", icon: "memory", group: "AI Assistant", hint: "What Alrai remembers" },
   approvals: { title: "Approvals", icon: "approvals", group: "AI Assistant", hint: "Which changes need your OK" },
@@ -39,5 +39,5 @@ export const initialPage: Destination = target && isSection(target)
   ? target : pageIds.find(id => id === target) ?? "home";
 export const initialChat = view === "chat" ? "full"
   : query.has("panel") ? (query.get("panel") === "closed" ? "closed" : "panel")
-  : isSection(initialPage) || window.innerWidth <= 700 ? "closed" : "panel";
+  : "closed";
 export const initialSearch = view === "palette";

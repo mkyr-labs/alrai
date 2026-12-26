@@ -1,6 +1,6 @@
 .assistant {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   --chat-width: 760px;
 }
 .assistant header {
@@ -30,44 +30,16 @@
   line-height: 1.45;
 }
 .reply { line-height: 1.55; }
-.used { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 7px; }
-.used span, .context {
-  font-size: 11px;
-  color: var(--muted);
-  border: 1px solid var(--line);
-  border-radius: 2px;
-  padding: 2px 8px;
-}
 .approval {
   border-radius: 2px;
   border-left: 3px solid var(--cord);
   padding: 13px;
   max-width: 420px;
 }
-.approval h3 {
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: .12em;
-  text-transform: uppercase;
-  color: var(--cord);
-  margin-bottom: 6px;
-}
 .approval p { line-height: 1.45; margin-bottom: 11px; }
 .approval s { color: var(--muted); }
-.approval select { background: var(--chip); padding: 2px 4px; }
 .approval div { display: flex; flex-wrap: wrap; gap: 7px; }
 .composer { width: calc(100% - 28px); gap: 8px; padding-bottom: 12px; }
-.context {
-  display: inline-flex;
-  align-self: flex-start;
-  align-items: center;
-  gap: 6px;
-  font-size: 12px;
-  background: var(--chip);
-  padding: 4px 10px;
-}
-.context svg { width: 14px; height: 14px; }
-.context .icon-close { width: 12px; height: 12px; }
 .entry {
   display: flex;
   align-items: center;
@@ -93,8 +65,16 @@
   .assistant header { padding-block: 6px; }
   .messages { padding: 8px; }
   .thread { gap: 8px; }
-  .used { margin-top: 4px; }
-  .me, .approval { padding-block: 8px; }
+  .approval { padding-block: 8px; }
   .composer { gap: 6px; padding-bottom: 6px; }
   .entry { padding-block: 6px; }
 }
+.conversation { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.assistant nav { width: clamp(185px, 23%, 320px); padding: 18px 14px; border-right: 1px solid var(--line); overflow-y: auto; }
+.assistant nav .primary { margin-block: 14px; }
+.assistant .recent { flex-direction: column; gap: 4px; padding: 10px 6px; }
+.assistant .recent time { margin: 0; }
+.assistant .recent[aria-current] { background: var(--chip); }
+.messages .empty .subtle { display: block; margin-inline: auto; }
+.mismatch { border-left: 3px solid var(--cord); padding-left: 12px; font-size: 13px; white-space: pre-wrap; }
+.review { border-left: 3px solid var(--cord); align-self: flex-start; }

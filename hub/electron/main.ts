@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, nativeTheme, screen } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session } from "electron";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { dataHome, localDay, now } from "@alrai/kit";
@@ -9,6 +9,13 @@ const index = join(import.meta.dirname, "../dist/index.html");
 let busy = false;
 
 function connect() {
+  // The renderer only loads files from its own build. All other I/O belongs to the engine.
+  const allowed = pathToFileURL(join(import.meta.dirname, "../dist")).href + "/";
+  session.defaultSession.webRequest.onBeforeRequest((request, done) => {
+    done({ cancel: !request.url.startsWith(allowed) });
+  });
+  session.defaultSession.setPermissionRequestHandler((_contents, _permission, done) => done(false));
+  session.defaultSession.setPermissionCheckHandler(() => false);
   const memory = new Memory(dataHome());
   for (const [name, run] of Object.entries(actions(memory))) {
     ipcMain.handle("alrai:" + name, async (event, ...args) => {
@@ -76,6 +83,9 @@ app.whenReady().then(() => {
   app.on("activate", () => {
     if (!BrowserWindow.getAllWindows().length) openWindow();
   });
+}).catch(error => {
+  dialog.showErrorBox("Couldn’t open Alrai", "Check your data folder and try again.\n" + error.message);
+  app.quit();
 });
 
 app.on("window-all-closed", () => {

@@ -1,0 +1,81 @@
+import { Entry, Recent } from "./Chat";
+import { day, type Hub } from "./model";
+import { Review } from "./Review";
+
+export function Home({ hub }: { hub: Hub }) {
+  const { pages, facts, suggestions, chats, at, weekStart } = hub.data;
+  const now = new Date(at);
+  const greeting = now.getHours() < 12 ? "morning" : now.getHours() < 18 ? "afternoon" : "evening";
+  const recent = facts.filter(f => !f.validUntil && day(f.created) >= weekStart && day(f.created) <= day(at));
+  const today = chats.filter(c => day(c.at) === day(at));
+  const count = suggestions.length;
+  const roots = pages.filter(p => !p.address.includes("/"));
+  return <section className="card overview">
+    <div className="ovhead">
+      <div>
+        <h1>Good {greeting}</h1>
+        <p>{now.toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}
+          {" · "}{count ? count + (count === 1 ? " suggestion needs" : " suggestions need") + " your OK" : "You're all caught up"}</p>
+      </div>
+      {hub.display === "closed" && <div className="quick">
+        <Entry hub={hub} quick />
+        <button className="chat-status" onClick={() => hub.navigate("providers")}><i className="diamond" />{hub.status}</button>
+      </div>}
+    </div>
+    <div className="chips">
+      {["Plan my day", "What did I promise?", "Catch me up on this week", "Ideas for Friday’s video"].map(prompt =>
+        <button className="btn" key={prompt} onClick={() => hub.ask(prompt)}>{prompt}</button>)}
+    </div>
+    <div className="grid3">
+      <section className="card box">
+        <h2 className="caption">Needs your OK {count > 0 && <span className="count">{count}</span>}
+          <button onClick={() => hub.memory("suggestions")}>See all</button></h2>
+        {suggestions.slice(0, 2).map(item => <Review key={item.id} item={item} hub={hub} />)}
+        {!count && <p className="hint">No changes waiting. You’ll see suggestions for your Map here.</p>}
+      </section>
+      <section className="card box">
+        <h2 className="caption">Today<button onClick={() => hub.navigate("planner")}>Planner · Coming next</button></h2>
+        {today.slice(0, 4).map(chat => <button key={chat.address} className="learn" onClick={() => hub.open(chat.address)}>
+          <time>{new Date(chat.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</time>
+          <span>{chat.title}</span>
+        </button>)}
+        {!today.length && <p className="hint">No chats yet today.</p>}
+        <button className="subtle" disabled={hub.busy} onClick={() => hub.showChat(crypto.randomUUID())}>+ New chat</button>
+      </section>
+      <section className="card box">
+        <h2 className="caption">Alrai learned this week<button onClick={() => hub.memory("facts")}>Alrai's memory</button></h2>
+        {recent.slice(0, 4).map(f => <button className="learn" key={f.id} onClick={() => hub.open("memory:" + f.id)}>
+          <span>{f.text}</span><small>{new Date(f.created).toLocaleString("en-US", { month: "short", day: "numeric" })}</small>
+        </button>)}
+        {!recent.length && <p className="hint">New details from your chats will appear here.</p>}
+      </section>
+    </div>
+    <div className="grid2">
+      <section className="card box">
+        <h2 className="caption">Your Map<button onClick={() => hub.memory("map")}>Open memory</button></h2>
+        {!pages.length && <>
+          <p className="hint">Give your notes a home. Choose a starter Map or make your own.</p>
+          <button className="btn primary" onClick={() => hub.memory("map")}>Set up your Map</button>
+        </>}
+        {roots.slice(0, 3).map(root => {
+          const descendants = pages.filter(p => p.address.startsWith(root.address + "/"));
+          return <div key={root.address} className="tree">
+            <button onClick={() => hub.open(root.address)}><span>▾</span><b>{root.title}</b>
+              <small>{descendants.length + 1} {descendants.length ? "pages" : "page"}</small></button>
+            {descendants.filter(p => p.address.split("/").length === 2).slice(0, 4).map(child =>
+              <button key={child.address} onClick={() => hub.open(child.address)}>
+                <span>▸</span>{child.title}
+                <small>{descendants.filter(p => p.address.startsWith(child.address + "/") && p.address.split("/").length === 3)
+                  .map(p => p.title).join(" · ")}</small>
+              </button>)}
+          </div>;
+        })}
+      </section>
+      <section className="card box">
+        <h2 className="caption">Pick up where you left off<button onClick={() => hub.showChat()}>Open chat</button></h2>
+        <Recent hub={hub} />
+        {!chats.length && <p className="hint">Start a conversation and you can come back to it here.</p>}
+      </section>
+    </div>
+  </section>;
+}

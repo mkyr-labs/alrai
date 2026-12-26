@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
+import type { Result } from "../shared";
+import { date, errorText, type Hub } from "./model";
 import { pages, pageIds, sections, sectionIds, type Destination } from "./navigation";
 
 const shortcuts = [
@@ -10,17 +12,46 @@ const shortcuts = [
 type Props = {
   close: () => void;
   navigate: (id: Destination) => void;
-  ask: (text: string) => void;
+  hub: Hub;
 };
 
-export function Palette({ close, navigate, ask }: Props) {
+export function Palette({ close, navigate, hub }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
+  const [results, setResults] = useState<Result[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState("");
   const term = query.trim();
-  const matches = shortcuts.filter(({ title, group }) =>
-    (group + " " + title).toLowerCase().includes(term.toLowerCase())).slice(0, 6);
+  function preview({ address, text }: Result) {
+    const fact = hub.data.facts.find(f => "memory:" + f.id === address);
+    if (fact) return fact.validUntil ? "Replaced " + date(fact.validUntil) : "Remembered " + date(fact.created);
+    const chat = hub.data.chats.find(c => c.address === address);
+    if (chat) return date(chat.at) + " · " + chat.preview;
+    return text.replace(/^\d{4}-\d\d-\d\d /gm, "");
+  }
+  const matches = [
+    ...results.map(({ address }) => ({
+      id: address, title: hub.title(address), group: "In your files",
+      icon: address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
+    })),
+    ...shortcuts.filter(({ title, group }) =>
+      (group + " " + title).toLowerCase().includes(term.toLowerCase())).slice(0, 6),
+  ];
   const selected = matches[index];
+
+  useEffect(() => {
+    if (!term) return;
+    let active = true;
+    const timer = setTimeout(async () => {
+      try {
+        const found = await window.alrai.search(term);
+        if (active) setResults(found);
+      } catch (e) { if (active) setError(errorText(e)); }
+      finally { if (active) setLoading(false); }
+    }, 100);
+    return () => { active = false; clearTimeout(timer); };
+  }, [term]);
 
   useEffect(() => {
     const element = dialog.current!;
@@ -32,10 +63,11 @@ export function Palette({ close, navigate, ask }: Props) {
     dialog.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
   }, [index, query]);
 
-  function open(id?: Destination) {
+  function open(id?: string) {
     close();
-    if (id) navigate(id);
-    else ask(term);
+    if (!id) hub.ask(term);
+    else if (id.includes(":")) hub.open(id);
+    else navigate(id as Destination);
   }
 
   return (
@@ -47,9 +79,13 @@ export function Palette({ close, navigate, ask }: Props) {
         <Icon name="search" />
         <input aria-label="Search everything or ask Alrai" placeholder="Search everything or ask Alrai"
           role="combobox" aria-controls="shortcuts" aria-expanded="true" aria-activedescendant={selected?.id ?? "ask"}
-          value={query} onChange={event => { setQuery(event.target.value); setIndex(0); }}
+          value={query} onChange={event => {
+            const value = event.target.value;
+            if (value.trim() !== term) { setResults([]); setLoading(!!value.trim()); setError(""); }
+            setQuery(value); setIndex(0);
+          }}
           onKeyDown={event => {
-            if (event.key === "Enter") open(selected?.id);
+            if (event.key === "Enter" && !loading && !event.nativeEvent.isComposing) open(selected?.id);
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               const count = matches.length + 1;
@@ -59,11 +95,15 @@ export function Palette({ close, navigate, ask }: Props) {
         <button className="key" onClick={close} aria-label="Close search">Esc</button>
       </div>
       <div className="options" id="shortcuts" role="listbox" aria-label="Shortcuts">
+        {loading && <p role="status">Searching…</p>}
+        {error && <p role="alert">{error}</p>}
+        {!error && term && !loading && !results.length && <p role="status">No matching chats, pages or memories.</p>}
         {matches.map(({ id, title, icon, group }, i) => (
           <div key={id} role="presentation">
             {group !== matches[i - 1]?.group && <h3>{group}</h3>}
             <button role="option" aria-selected={index === i} id={id} onClick={() => open(id)}>
-              <span><Icon name={icon} /></span>{title}
+              <span><Icon name={icon} /></span><div>{title}
+                {results[i] && <small>{preview(results[i])}</small>}</div>
             </button>
           </div>
         ))}
