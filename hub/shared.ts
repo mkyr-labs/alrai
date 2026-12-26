@@ -1,3 +1,4 @@
+import { apiProviders, isApi, type ApiId, type ModelNames } from "@alrai/ai/catalog";
 import type { Entry } from "@alrai/planner";
 import type { Actions } from "./electron/service.ts";
 
@@ -9,15 +10,20 @@ export const starters = {
 };
 
 export type Settings = {
-  provider: "claude" | "codex" | "local";
+  provider: "claude" | "codex" | "local" | ApiId;
+  models: Record<ApiId, ModelNames>;
   server: string;
   model: string;
 };
 
-export const providers = { claude: "Claude Code", codex: "Codex", local: "Local" };
-export type Readiness = "Ready" | "Found" | "Not found" | "Not running";
+export const providers = {
+  claude: "Claude Code", codex: "Codex", local: "Local",
+  openai: apiProviders.openai.name, anthropic: apiProviders.anthropic.name, openrouter: apiProviders.openrouter.name,
+};
+export type Readiness = "Ready" | "Found" | "Not found" | "Not running" | "Not set" | "Key rejected";
 export const available = (status: string) => status === "Ready" || status === "Found";
 export function unavailable(provider: Settings["provider"]) {
+  if (isApi(provider)) return "Enter your " + providers[provider] + " API key.";
   return provider === "local" ? "Not running. Start llama-server and check the server address."
     : providers[provider] + " not found. Just installed it? Restart Alrai.";
 }
@@ -42,7 +48,7 @@ export type Bridge = {
   [K in keyof Actions]: (
     ...args: Parameters<Actions[K]>
   ) => Promise<Awaited<ReturnType<Actions[K]>>>;
-} & { dismissReminder(token: string): Promise<void>; openInstall(provider: "claude" | "codex"): Promise<void> };
+} & { dismissReminder(token: string): Promise<void>; openInstall(provider: "claude" | "codex" | ApiId): Promise<void> };
 
 declare global {
   interface Window { alrai: Bridge }

@@ -8,6 +8,7 @@ import { dataHome, id, localDay, now, pathIn, save } from "@alrai/kit";
 import { clockStyle, displayTime, setClockStyle } from "@alrai/kit/day";
 import { planner } from "@alrai/planner";
 import { Memory } from "@alrai/memory";
+import { isApi, apiProviders, type ApiId } from "@alrai/ai/catalog";
 import { actions } from "./service.ts";
 
 if (process.platform === "win32") app.setAppUserModelId("Alrai");
@@ -21,7 +22,8 @@ function localFile(base: string, url: string) {
 }
 
 // Neither the renderer nor model output can supply a URL.
-async function openInstall(provider: "claude" | "codex") {
+async function openInstall(provider: "claude" | "codex" | ApiId) {
+  if (isApi(provider)) return shell.openExternal(apiProviders[provider].keys);
   if (provider !== "claude" && provider !== "codex") throw new Error("Choose Claude Code or Codex.");
   const url = provider === "claude" ? "https://code.claude.com/docs/en/quickstart" : "https://learn.chatgpt.com/docs/codex/cli";
   await shell.openExternal(url);

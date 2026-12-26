@@ -1,10 +1,10 @@
 // Launched by desktop.test.ts with an isolated home, profile and fake provider.
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
-import { app, BrowserWindow } from "electron";
+import { app, BrowserWindow, safeStorage } from "electron";
 
 assert(process.env.ALRAI_HOME && process.env.ALRAI_PROVIDER === "local");
 BrowserWindow.prototype.show = () => {};
@@ -35,11 +35,51 @@ app.once("browser-window-created", (_, win) => {
     if (count) await wait("document.querySelectorAll('.reply').length === " + count);
   }
 
+  async function checkKeyPrivacy() {
+    const key = process.env.ALRAI_TEST_MARKER!;
+    assert(key);
+    const home = resolve(process.env.ALRAI_HOME!, "hub");
+    const file = resolve(home, "keys/openai.enc");
+    const original = globalThis.fetch;
+    let sent = false;
+    globalThis.fetch = async (url, init) => {
+      assert(init?.redirect === "error" && new Headers(init.headers).get("authorization") === "Bearer " + key);
+      if (url === "https://api.openai.com/v1/models") return Response.json({});
+      assert(url === "https://api.openai.com/v1/chat/completions");
+      sent = true;
+      return new Response(key, { status: 401 });
+    };
+    try {
+      await evaluate("alrai.overview('test').then(o => { window.config = { ...o.settings, provider: 'openai' }; })");
+      const reply = await evaluate(`alrai.configure(config, ${JSON.stringify(key)}).then(() => 'saved', e => e.message)`);
+      assert(!reply.includes(key));
+      if (!await safeStorage.isAsyncEncryptionAvailable() ||
+          (process.platform === "linux" && safeStorage.getSelectedStorageBackend() === "basic_text")) {
+        assert(reply !== "saved" && !existsSync(file));
+        return;
+      }
+      assert(reply === "saved");
+      assert(!readFileSync(resolve(home, "providers.json"), "utf8").includes(key));
+      const data = Buffer.from(readFileSync(file, "utf8"), "base64");
+      assert(!data.includes(key) && (await safeStorage.decryptStringAsync(data)).result.includes(key));
+      copyFileSync(file, resolve(home, "keys/anthropic.enc"));
+      const swapped = await evaluate("alrai.providerStatus({...config, provider:'anthropic'}).catch(e => e.message)");
+      assert(swapped !== "Ready" && !swapped.includes(key));
+      const update = await evaluate(`new Promise(resolve => {
+        window.addEventListener('alrai-chat-update', event => { if (event.detail.finished) resolve(event.detail); });
+        alrai.chat('test', 'hello');
+      })`);
+      assert(sent && update.error.includes("Key rejected"));
+      assert(!JSON.stringify([update, await evaluate("alrai.overview('test')")]).includes(key));
+      assert(await evaluate("alrai.providerStatus(config)") === "Key rejected");
+    } finally { globalThis.fetch = original; }
+  }
+
   async function exercise() {
     await wait("document.querySelector('.overview') !== null");
     assert.equal(await evaluate("typeof require + typeof process + typeof ipcRenderer"), "undefined".repeat(3));
     assert.deepEqual(await evaluate("Object.keys(window.alrai).sort()"),
-      "accept add chat configure dismiss dismissReminder edit forget openInstall overview plan providerStatus remove rename search setup stop".split(" "));
+      "accept add chat configure dismiss dismissReminder edit forget forgetKey openInstall overview plan providerStatus remove rename search setup stop".split(" "));
     assert(await evaluate("alrai.openInstall('https://example.org').then(() => false, () => true)"));
     assert(await evaluate("fetch(location.href).then(() => false, () => true)"));
     assert(await evaluate("alrai.add('../outside','test').then(() => false, () => true)"));
@@ -67,6 +107,7 @@ app.once("browser-window-created", (_, win) => {
     await click(".forget");
     await click("dialog .danger");
     await wait("!document.querySelector('dialog,.forget')");
+    await checkKeyPrivacy();
     app.quit();
   }
   view.once("did-finish-load", () => { void exercise().catch(fail); });
