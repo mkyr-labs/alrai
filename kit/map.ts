@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, readdirSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { address, pathIn, save } from './files.ts'
 import type { Item } from './lookup.ts'
 
@@ -19,34 +19,53 @@ function pageFile(path: string) {
   return 'map/' + mapPath(path).slice(4) + '.md'
 }
 
-export type Page = Item & { header: string }
+export type Page = Item & { header: string, modified: number }
+
+function headerOf(raw: string, file: string) {
+  const header = raw.match(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/)?.[0] ?? ''
+  if (/^\uFEFF?---(?:\r?\n|$)/.test(raw) && !header) throw new Error('Check the header of ' + file)
+  return header
+}
+
+function parsePage(addr: string, raw: string) {
+  const file = pageFile(addr)
+  const header = headerOf(raw, file)
+  const text = raw.slice(header.length)
+  const title = header.match(/^title:\s*(.+)$/m)?.[1]?.trim() ?? label(addr).split(' → ').at(-1)!
+  const links: string[] = []
+  try {
+    const listed = JSON.parse(header.match(/^links:[ \t]*(.*)$/m)?.[1] ?? '[]')
+    if (!Array.isArray(listed) || listed.some(v => typeof v !== 'string')) throw new Error()
+    for (const link of listed) links.push(address(link))
+    for (const match of text.matchAll(/\[\[([a-z][a-z0-9-]*:[^\]\r\n]*)\]\]/gu)) links.push(address(match[1]!))
+  } catch {
+    throw new Error('Check the addresses and links in ' + file)
+  }
+  if (addr.includes('/')) links.push(addr.slice(0, addr.lastIndexOf('/')))
+  return { address: addr, title, file, text, header, links: [...new Set(links)] }
+}
 
 export function readPage(home: string, input: string): Page | undefined {
   const addr = mapPath(input)
-  const file = pageFile(addr)
-  const path = pathIn(home, file)
+  const path = pathIn(home, pageFile(addr))
   if (!existsSync(path)) return
-  const raw = readFileSync(path, 'utf8')
-  const header = raw.match(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/)?.[0] ?? ''
-  if (raw.startsWith('---') && !header) throw new Error('Check the header of ' + file)
-  const text = raw.slice(header.length)
-  const title = header.match(/^title:\s*(.+)$/m)?.[1]?.trim() ?? label(addr).split(' → ').at(-1)!
-  const links: string[] = JSON.parse(header.match(/^links:[ \t]*(.+)$/m)?.[1] ?? '[]')
-  if (!Array.isArray(links) || links.some(v => typeof v !== 'string')) throw new Error('Check links in ' + file)
-  for (const match of text.matchAll(/\[\[([a-z][a-z0-9-]*:[\p{L}\p{N}_/-]+)\]\]/gu)) links.push(match[1]!)
-  if (addr.includes('/')) links.push(addr.slice(0, addr.lastIndexOf('/')))
-  return { address: addr, title, file, text, header, links: [...new Set(links.map(address))] }
+  return { ...parsePage(addr, readFileSync(path, 'utf8')), modified: statSync(path).mtimeMs }
 }
 
-export function pages(home: string): Page[] {
+export function pages(home: string, warn = console.warn): Page[] {
   const result: Page[] = []
   function scan(dir: string, prefix: string) {
     for (const entry of readdirSync(pathIn(home, dir), { withFileTypes: true })) {
       if (entry.isDirectory()) scan(dir + '/' + entry.name, prefix + entry.name + '/')
       else if (entry.isFile() && entry.name.endsWith('.md')) {
         const input = prefix + entry.name.slice(0, -3)
-        if (mapPath(input) !== 'map:' + input) throw new Error('Use lower-case Map filenames with hyphens: ' + input)
-        result.push(readPage(home, input)!)
+        try {
+          if (mapPath(input) !== 'map:' + input) throw new Error()
+          const page = readPage(home, input)
+          if (page) result.push(page)
+        } catch {
+          warn(`Skipped map/${input}.md. Check the lower-case filename, header and links.`)
+        }
       }
     }
   }
@@ -58,16 +77,20 @@ export function pages(home: string): Page[] {
 export function writePage(home: string, input: string, text: string, links?: string[]) {
   const addr = mapPath(input)
   const parts = addr.slice(4).split('/')
-  for (let i = 1; i < parts.length; i++) {
-    const parent = parts.slice(0, i).join('/')
-    if (!readPage(home, parent)) writePage(home, parent, '')
-  }
-  const old = readPage(home, addr)
-  let header = old?.header || `---\ntitle: ${label(parts.at(-1)!)}\nlinks: []\n---\n`
+  const file = pageFile(addr)
+  const path = pathIn(home, file)
+  const old = existsSync(path) ? headerOf(readFileSync(path, 'utf8'), file) : ''
+  let header = old || `---\ntitle: ${label(parts.at(-1)!)}\nlinks: []\n---\n`
   if (links) {
     const line = 'links: ' + JSON.stringify(links.map(address))
     header = /^links:/m.test(header) ? header.replace(/^links:.*$/m, line) : header.replace(/^---\r?\n/, '---\n' + line + '\n')
   }
-  save(pathIn(home, pageFile(addr)), header + (header.endsWith('\n') ? '' : '\n') + text)
-  return readPage(home, addr)!
+  const raw = header + (header.endsWith('\n') ? '' : '\n') + text
+  const parsed = parsePage(addr, raw)
+  for (let i = 1; i < parts.length; i++) {
+    const parent = parts.slice(0, i).join('/')
+    if (!existsSync(pathIn(home, pageFile(parent)))) writePage(home, parent, '')
+  }
+  save(path, raw)
+  return { ...parsed, modified: statSync(path).mtimeMs }
 }

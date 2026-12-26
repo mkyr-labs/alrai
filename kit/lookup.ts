@@ -1,5 +1,6 @@
+import { rmSync } from 'node:fs'
 import type { DatabaseSync } from 'node:sqlite'
-import { address, database, transaction } from './files.ts'
+import { address, database, pathIn, transaction } from './files.ts'
 
 export interface Item {
   address: string
@@ -16,16 +17,38 @@ export function terms(text: string) {
 // A future meaning search can contribute more addresses here without owning any data.
 export type Related = (question: string) => string[]
 
+const cache = '.index/lookup.sqlite'
+
+function openIndex(home: string, retry = true): DatabaseSync {
+  let db: DatabaseSync | undefined
+  let damaged = false
+  try {
+    db = database(home, cache)
+    damaged = db.prepare('PRAGMA quick_check(1)').get()?.quick_check !== 'ok'
+    if (damaged) throw new Error('Damaged lookup index.')
+    db.exec(`
+      CREATE VIRTUAL TABLE IF NOT EXISTS items USING fts5(address, title, text, file UNINDEXED, links UNINDEXED);
+      CREATE TABLE IF NOT EXISTS edges (src TEXT, dst TEXT, PRIMARY KEY(src,dst));
+      CREATE INDEX IF NOT EXISTS incoming ON edges(dst);
+      INSERT INTO items(items) VALUES('integrity-check');
+    `)
+    return db
+  } catch (error) {
+    db?.close()
+    // Only the disposable index can be recreated. Leave busy or inaccessible files alone.
+    const code = (error as { errcode?: number }).errcode
+    if (!retry || (!damaged && (!code || ![11, 26].includes(code & 255)))) throw error
+    console.warn('The lookup index was damaged. Rebuilding it from the original files.')
+    for (const suffix of ['', '-journal', '-shm', '-wal']) rmSync(pathIn(home, cache + suffix), { force: true })
+    return openIndex(home, false)
+  }
+}
+
 export class Lookup {
   readonly db: DatabaseSync
 
   constructor(home: string) {
-    this.db = database(home, '.index/lookup.sqlite')
-    this.db.exec(`
-      CREATE VIRTUAL TABLE IF NOT EXISTS items USING fts5(address, title, text, file UNINDEXED, links UNINDEXED);
-      CREATE TABLE IF NOT EXISTS edges (src TEXT, dst TEXT, PRIMARY KEY(src,dst));
-      CREATE INDEX IF NOT EXISTS incoming ON edges(dst);
-    `)
+    this.db = openIndex(home)
   }
 
   sync(items: Item[], rebuild = false) {
@@ -39,14 +62,20 @@ export class Lookup {
       const insert = this.db.prepare('INSERT INTO items VALUES (?,?,?,?,?)')
       const edge = this.db.prepare('INSERT OR IGNORE INTO edges VALUES (?,?)')
       for (const { address: addr, title, text, file, links } of items) {
-        address(addr)
+        try {
+          address(addr)
+          links.forEach(address)
+        } catch {
+          console.warn('Skipped an item with an invalid address or link in ' + file)
+          continue
+        }
         const old = previous.get(addr)
         previous.delete(addr)
         const encoded = JSON.stringify(links)
         if (old && old.title === title && old.text === text && old.file === file && old.links === encoded) continue
         if (old) remove(addr)
         insert.run(addr, title, text, file, encoded)
-        for (const dst of links) edge.run(addr, address(dst))
+        for (const dst of links) edge.run(addr, dst)
       }
       for (const addr of previous.keys()) remove(String(addr))
     })

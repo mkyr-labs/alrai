@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import { Lookup, database, id, label, mapPath, now, pages, readPage, transaction, writePage, type Item, type Related } from '@alrai/kit'
+import { Lookup, database, id, label, localDay, mapPath, now, pages, readPage, transaction, writePage, type Item, type Page, type Related } from '@alrai/kit'
 import { append, sessions, turns, type Turn } from './sessions.ts'
 import { schema } from './schema.ts'
 import { recall } from './recall.ts'
@@ -17,6 +17,16 @@ export class Memory {
   readonly home: string
   readonly db: DatabaseSync
   readonly index: Lookup
+  private readonly warnings = new Set<string>()
+
+  private warn = (message: string) => {
+    if (!this.warnings.has(message)) console.warn(message)
+    this.warnings.add(message)
+  }
+
+  mapPages() {
+    return pages(this.home, this.warn)
+  }
 
   constructor(home: string) {
     this.home = home
@@ -52,7 +62,7 @@ export class Memory {
     for (const row of rows) {
       if (!row.summary) continue
       const session = String(row.session)
-      const day = String(row.at).slice(0, 10)
+      const day = localDay(String(row.at))
       for (const scope of ['session', 'day'] as const) {
         const name = scope === 'session' ? session : day
         const id = scope + '-' + name
@@ -66,8 +76,9 @@ export class Memory {
   }
 
   refresh(rebuild = false) {
-    const today = now(this.home).slice(0, 10)
-    if (this.db.prepare("SELECT value FROM state WHERE name='night'").get()?.value !== today) this.reflect()
+    const today = localDay(now(this.home))
+    const map = this.mapPages()
+    if (this.db.prepare("SELECT value FROM state WHERE name='night'").get()?.value !== today) this.reflect(map)
     const facts: Item[] = this.facts(true).map(f => ({
       address: 'memory:' + f.id, title: label(f.about) + ' • ' + f.key, file,
       text: f.text + (f.validUntil ? ' [replaced ' + f.validUntil + ']' : ''),
@@ -76,14 +87,13 @@ export class Memory {
     const episodes: Item[] = this.episodes().map(e => ({
       address: 'memory:' + e.id, title: e.scope + ' ' + e.name, text: e.summary, file, links: e.sources
     }))
-    this.index.sync([...pages(this.home), ...sessions(this.home), ...facts, ...episodes], rebuild)
+    this.index.sync([...map, ...sessions(this.home, this.warn), ...facts, ...episodes], rebuild)
   }
 
   recent(session: string) {
-    const allowed = new Set(this.currentSummaries().filter(row => row.session === session).map(row => row.turn))
     const at = now(this.home)
-    return turns(this.home, session).filter(t => t.at <= at && allowed.has(t.id)).slice(-6)
-      .map(t => ({ user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
+    return turns(this.home, session, this.warn).filter(t => Date.parse(t.at) <= Date.parse(at)).slice(-6)
+      .map(t => ({ at: t.at, day: localDay(t.at), user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
   }
 
   recall(question: string, budget = 2000, related?: Related) {
@@ -92,6 +102,7 @@ export class Memory {
 
   // A single, immutable log record contains both messages. Models cannot write files.
   remember(turn: Turn, notes: Notes, context: Context, mentioned: string[] = []) {
+    const map = this.mapPages()
     append(this.home, turn)
     transaction(this.db, () => {
       this.db.prepare('INSERT INTO summaries VALUES (?,?,?,?)').run(turn.id, turn.session, turn.at, notes.summary)
@@ -99,7 +110,7 @@ export class Memory {
       for (const key of mentioned) this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE id=?').run(key)
       const mention = this.db.prepare('INSERT OR IGNORE INTO mentions SELECT ?,id FROM facts WHERE id=? AND validUntil IS NULL')
       for (const item of notes.facts) {
-        const key = this.observe(turn, item, context)
+        const key = this.observe(turn, item, context, map)
         if (key) mention.run(turn.id, key)
       }
       for (const f of context.facts) mention.run(turn.id, f.id)
@@ -107,7 +118,7 @@ export class Memory {
     this.refresh()
   }
 
-  private observe(turn: Turn, item: Observation, context: Context) {
+  private observe(turn: Turn, item: Observation, context: Context, map: Page[]) {
     const about = mapPath(item.about)
     const explicit = !!item.quote.trim() && normalize(turn.user).includes(normalize(item.quote))
     const current = this.facts().filter(f => f.about === about)
@@ -117,8 +128,8 @@ export class Memory {
     const at = turn.at
     if (prior && normalize(prior.text) === normalize(item.text)) {
       this.db.prepare(`UPDATE facts SET confidence=max(confidence,?), explicit=max(explicit,?),
-        days=days+(substr(lastSeen,1,10) < substr(?,1,10)), lastSeen=max(lastSeen,?) WHERE id=?`)
-        .run(item.confidence, Number(explicit), at, at, prior.id)
+        days=days+?, lastSeen=max(lastSeen,?) WHERE id=?`)
+        .run(item.confidence, Number(explicit), Number(localDay(prior.lastSeen) < localDay(at)), at, prior.id)
       return prior.id
     }
     if (prior && (at < prior.validFrom || (!explicit && (prior.explicit || prior.confidence > item.confidence)))) return
@@ -131,7 +142,7 @@ export class Memory {
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(next, about, key, item.kind, item.text, 'chat:' + turn.session,
         turn.id, at, at, item.confidence, at, Number(explicit))
 
-    const page = readPage(this.home, about)
+    const page = map.find(p => p.address === about)
     const body = lines(page?.text ?? '')
     const original = previous?.status === 'accepted' ? previous.afterText : previous?.beforeText
     const old = [original, prior?.text, item.oldLine].find(v => v && body.includes(String(v)))
@@ -198,7 +209,7 @@ export class Memory {
     this.refresh()
   }
 
-  reflect() {
+  reflect(map = this.mapPages()) {
     const at = now(this.home)
     transaction(this.db, () => {
       const seen = new Map<string, Fact>()
@@ -212,15 +223,14 @@ export class Memory {
           continue
         }
         seen.set(key, f)
-        const age = (Date.parse(at) - Date.parse(f.lastSeen)) / 86400000
-        if (f.days < 2 || f.confidence < 0.8 || age > 60 || !['preference', 'pattern'].includes(f.kind)) continue
+        if (f.days < 2 || f.confidence < 0.8 || localDay(f.lastSeen) < localDay(at, -60) || !['preference', 'pattern'].includes(f.kind)) continue
         if (count++ < 6) this.db.prepare('UPDATE facts SET profile=1 WHERE id=?').run(f.id)
         if (!this.db.prepare('SELECT 1 FROM suggestions WHERE fact=?').get(f.id)
-            && !lines(readPage(this.home, f.about)?.text ?? '').includes(f.text)) {
+            && !lines(map.find(p => p.address === f.about)?.text ?? '').includes(f.text)) {
           this.propose(f.id, 'add', '', 'Repeated on ' + f.days + ' different days.', false)
         }
       }
-      this.db.prepare("INSERT OR REPLACE INTO state VALUES ('night', ?)").run(at.slice(0, 10))
+      this.db.prepare("INSERT OR REPLACE INTO state VALUES ('night', ?)").run(localDay(at))
     })
   }
 }

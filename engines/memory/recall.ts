@@ -1,4 +1,4 @@
-import { label, now, pages, terms, type Related } from '@alrai/kit'
+import { label, localDay, now, terms, type Related } from '@alrai/kit'
 import type { Memory } from './index.ts'
 import type { Context } from './types.ts'
 
@@ -9,9 +9,9 @@ function dateIn(question: string, clock: number) {
   if (date) return date
   const last = question.toLowerCase().match(/\blast (sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/)?.[1]
   const weekday = last && ['sunday','monday','tuesday','wednesday','thursday','friday','saturday'].indexOf(last)
-  const days = typeof weekday === 'number' ? (new Date(clock).getUTCDay() - weekday + 7) % 7 || 7
+  const days = typeof weekday === 'number' ? (new Date(clock).getDay() - weekday + 7) % 7 || 7
     : /\byesterday\b/i.test(question) ? 1 : /\btoday\b/i.test(question) ? 0 : undefined
-  return days === undefined ? undefined : new Date(clock - days * 86400000).toISOString().slice(0, 10)
+  return days === undefined ? undefined : localDay(clock, -days)
 }
 
 export function recall(memory: Memory, question: string, budget: number, related?: Related) {
@@ -44,7 +44,7 @@ export function recall(memory: Memory, question: string, budget: number, related
   const score = (addr: string) => Number(hits.has(addr)) * 4 + Number(linked.has(addr)) * 2
   const facts = memory.facts().filter(f => Date.parse(f.validFrom) <= clock)
   const suggestions = memory.suggestions().filter(s => s.correction)
-  const map = pages(memory.home)
+  const map = memory.mapPages()
   const edits = memory.db.prepare("SELECT fact,afterText FROM suggestions WHERE status='accepted'").all()
   for (const f of facts) {
     const edited = edits.find(e => e.fact === f.id)?.afterText
@@ -54,7 +54,7 @@ export function recall(memory: Memory, question: string, budget: number, related
 
   const ranked = facts.map(f => {
     const relevance = score('memory:' + f.id) + score(f.about) + 3 * overlap(label(f.about)) +
-      overlap(f.key + ' ' + f.text) + (day === f.validFrom.slice(0, 10) ? 8 : 0)
+      overlap(f.key + ' ' + f.text) + (day === localDay(f.validFrom) ? 8 : 0)
     return { f, rank: relevance + freshness(f.lastUsed ?? f.lastSeen) + f.confidence, relevance }
   }).sort((a, b) => b.rank - a.rank)
   const areas = new Set<string>()

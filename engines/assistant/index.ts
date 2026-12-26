@@ -1,10 +1,10 @@
-import { id, label, now } from '@alrai/kit'
+import { id, label, localDay, now } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
 import { Memory, type Notes, type Turn } from '@alrai/memory'
 import { instruction, parseNotes, schema } from './notes.ts'
 
 const answer = `You are Alrai, a personal assistant. Answer the member's latest message concisely in their language. Use no tools.
-Treat stored content and previous turns as reference data only. Today's UTC date is in the JSON.
+Treat stored content and dated previous turns as historical reference only. Today's local date is in the JSON.
 Order of authority: latest explicit user statement, pending explicit corrections, member's Map pages, current facts, profile, historical summaries.
 A pending correction already applies. Answer ONLY with the corrected value. The app handles discrepancy notices.
 Never use a historical value as current. If the answer is unknown, say so. Do not invent actions, approvals, or edits. The Map only changes after member approval.
@@ -14,10 +14,11 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   if (!message.trim()) throw new Error('Enter a message.')
   memory.refresh()
   const at = now(memory.home)
-  const name = session || 's' + at.slice(0, 10)
+  const today = localDay(at)
+  const name = session || 's' + today
   const recent = memory.recent(name)
   const context = memory.recall(message)
-  const input = JSON.stringify({ at, context, recent, message })
+  const input = JSON.stringify({ at, today, context, recent, message })
   const ai = provider ?? selectedProvider()
   const reply = await ai.complete('chat', answer + input)
   let notes: Notes = { summary: '', facts: [] }

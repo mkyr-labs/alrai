@@ -1,7 +1,7 @@
 import type { Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
 import { Memory } from '@alrai/memory'
-import { dataHome, label, now, pages, readPage, setClock, writePage } from '@alrai/kit'
+import { dataHome, label, localDay, now, readPage, setClock, writePage } from '@alrai/kit'
 
 const help = `alrai chat "message" [--session name]
 alrai memory suggestions | show | profile | episodes | reflect
@@ -53,8 +53,8 @@ export async function run(args: string[], provider?: Provider) {
           case 'show':
           case 'profile': {
             const rows = memory.facts(true).filter(f => sub === 'show' || f.profile)
-            return output(rows, rows.map(f => `${f.id}  ${label(f.about)}: ${f.text} (${f.validFrom.slice(0, 10)}, ${f.source})` +
-              (f.validUntil ? ` [replaced ${f.validUntil.slice(0, 10)}${f.replacedBy ? ' by ' + f.replacedBy : ''}]` : '')).join('\n'))
+            return output(rows, rows.map(f => `${f.id}  ${label(f.about)}: ${f.text} (${localDay(f.validFrom)}, ${f.source})` +
+              (f.validUntil ? ` [replaced ${localDay(f.validUntil)}${f.replacedBy ? ' by ' + f.replacedBy : ''}]` : '')).join('\n'))
           }
           case 'episodes': {
             const rows = memory.episodes()
@@ -73,7 +73,7 @@ export async function run(args: string[], provider?: Provider) {
       }
       case 'map': {
         if (sub === 'list') {
-          const rows = pages(home)
+          const rows = memory.mapPages()
           return output(rows, rows.map(p => p.address + '  ' + p.title).join('\n'))
         }
         if (sub === 'set' && value !== undefined) {

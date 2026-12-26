@@ -39,7 +39,15 @@ function timestamp(iso: string) {
       || !Number.isFinite(Date.parse(iso)) || new Date(iso.slice(0, 10)).toISOString().slice(0, 10) !== iso.slice(0, 10)) {
     throw new Error('Use an ISO date or time with a zone, such as 2026-01-09T12:00:00Z.')
   }
-  return new Date(iso).toISOString()
+  return new Date(iso.length === 10 ? iso + 'T00:00:00' : iso).toISOString()
+}
+
+// Keep instants in UTC. Compare calendar days in the member's time zone, including DST.
+export function localDay(at: string | number, offset = 0) {
+  const date = new Date(at)
+  if (offset) date.setDate(date.getDate() + offset)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
 }
 
 export function now(home = dataHome()) {
@@ -61,8 +69,13 @@ export function database(home: string, file: string) {
   const path = pathIn(home, file)
   mkdirSync(dirname(path), { recursive: true })
   const db = new DatabaseSync(path)
-  db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON')
-  return db
+  try {
+    db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON')
+    return db
+  } catch (error) {
+    db.close()
+    throw error
+  }
 }
 
 export function transaction<T>(db: DatabaseSync, run: () => T): T {
