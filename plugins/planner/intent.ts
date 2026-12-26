@@ -1,6 +1,8 @@
 // Shared with the composer so these local commands work without an AI account.
 export function planIntent(text: string) {
   const request = text.trim().replace(/^(?:(?:can|could|would) you |please )+/i, '').replace(/[.?!]+$/, '')
+  if (/^(?:mark .+ (?:as )?(?:done|complete)|complete (?:the |my )?to-?do .+)$/i.test(request)) return 'done'
+  if (/^(?:cancel|delete|remove) (?:the |my )?(?:event|appointment|to-?do|reminder|meeting|call) .+/i.test(request)) return 'delete'
   if (/^(?:move|reschedule|postpone)\s+.+\s+(?:to|until|for)\s+/i.test(request)) return 'move'
   if (/^(?:remind me to |(?:add|schedule|book) (?:.+\b(?:today|tomorrow|at \d)|(?:a )?(?:to-?do|event|reminder)\b))/i.test(request))
     return 'add'

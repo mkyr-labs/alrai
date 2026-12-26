@@ -4,7 +4,7 @@ import { Chat } from "./Chat";
 import { Home } from "./Home";
 import { Memory } from "./Memory";
 import { Icon } from "./Icon";
-import { tabs, useModel } from "./model";
+import { day, tabs, useModel } from "./model";
 import { initialSearch, isSection, pages, sections, type Page } from "./navigation";
 import { Palette } from "./Palette";
 import { Editor } from "./Review";
@@ -102,7 +102,9 @@ export function App() {
                 }), item.done ? "To-do reopened." : "To-do completed.")}
                 save={async change => {
                   const result = await window.alrai.plan(change);
-                  if (result && change.command !== "delete" && result.day !== hub.planDay) hub.setPlanDay(result.day);
+                  if (result && change.command !== "delete" && (change.command !== "edit" || result.repeat === "none")) {
+                    hub.setPlanDay(result.day === day(data.at) ? "" : result.day);
+                  }
                   await hub.refresh();
                   hub.setNotice(change.command === "delete" ? "Deleted." : "Saved to Planner.");
                 }} />}

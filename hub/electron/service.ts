@@ -78,9 +78,10 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       const update: ChatUpdate = { jobs, finished: true };
       try {
         // Claude resolves its executable at launch. Codex uses the SDK after member sign-in.
-        if (!planIntent(job.message) && settings.provider === "codex" && !await installed("codex")) throw new Error(unavailable("codex"));
+        const localCommand = planIntent(job.message);
+        if (!localCommand && settings.provider === "codex" && !await installed("codex")) throw new Error(unavailable("codex"));
         controller.signal.throwIfAborted();
-        const result = await chat(memory, job.message, job.session, planIntent(job.message) ? undefined : selectedProvider(), {
+        const result = await chat(memory, job.message, job.session, localCommand ? undefined : selectedProvider(), {
           command: planReply(home),
           signal: controller.signal,
           onReply(reply) {

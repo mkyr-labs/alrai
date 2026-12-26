@@ -1,3 +1,4 @@
+import { describe } from '../calendar.ts'
 import { planner, type Add, type Entry } from '../index.ts'
 
 export const help = `alrai planner today | list YYYY-MM-DD [through] | search "words"
@@ -17,8 +18,10 @@ export function runPlanner(home: string, args: string[], json: boolean) {
   if (!command || command === '--help' || command === 'help') return help
   if (command === 'pending') {
     const rows = planner(home, { command })
-    return json ? JSON.stringify(rows) : rows.map(r => [r.id, r.change.command, r.before?.title,
-      r.after?.title, r.after?.day, r.after?.time].filter(Boolean).join('  ')).join('\n') || 'No changes waiting.'
+    return json ? JSON.stringify(rows) : rows.map(r => {
+      const summary = [r.before, r.after].map(item => item && describe(item)).filter(Boolean).join(' → ')
+      return [r.id, r.change.command, summary].join('  ')
+    }).join('\n') || 'No changes waiting.'
   }
   if (command === 'today' || command === 'list' || command === 'search') {
     const rows = command === 'today' ? planner(home, { command })

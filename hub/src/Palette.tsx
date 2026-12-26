@@ -134,7 +134,7 @@ export function Palette({ close, navigate, hub }: Props) {
           </div>
         ))}
         <h3>Assistant</h3>
-        <button role="option" aria-selected={!selected} id="ask" onClick={() => open()}>
+        <button role="option" disabled={loading} aria-selected={!selected} id="ask" onClick={() => open()}>
           <span><Icon name="star" /></span>
           <div>{term ? "Ask Alrai “" + term + "”" : "Ask Alrai"}</div>
         </button>

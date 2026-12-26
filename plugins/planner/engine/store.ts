@@ -104,11 +104,12 @@ export class Store {
     }
   }
 
-  private insert(item: Fields) {
+  private insert(item: Fields, done = false) {
     const key = id('p')
     this.db.prepare('INSERT INTO items VALUES (?,1,?,?,?,?,?,?,?,?,?)')
       .run(key, item.kind, item.title, item.day, item.time, item.minutes, item.detail, item.colour, item.repeat, item.reminder)
-    return { ...item, id: key, version: 1, start: item.day, done: false }
+    if (done) this.db.prepare("INSERT INTO exceptions VALUES (?,?,'done')").run(key, item.day)
+    return { ...item, id: key, version: 1, start: item.day, done }
   }
 
   apply(change: Change, today: string): Entry {
@@ -133,12 +134,17 @@ export class Store {
     }
     if (change.command === 'move' && before.repeat !== 'none') {
       state('skip')
-      return this.insert(after!)
+      return this.insert(after!, before.done)
     }
     const item = after!
     db.prepare('UPDATE items SET version=?,kind=?,title=?,day=?,time=?,minutes=?,detail=?,colour=?,repeat=?,reminder=? WHERE id=?')
       .run(version, item.kind, item.title, item.day, item.time, item.minutes, item.detail, item.colour, item.repeat, item.reminder, key)
-    if (item.kind !== before.kind) db.prepare('DELETE FROM exceptions WHERE item=? AND state <> ?').run(key, 'skip')
+    if (before.repeat !== 'none' && item.repeat === 'none') {
+      // A detached date must not leave the newly single item hidden by an old skip.
+      db.prepare('DELETE FROM exceptions WHERE item=?').run(key)
+      if (before.done && item.kind === 'todo')
+        db.prepare("INSERT INTO exceptions VALUES (?,?,'done')").run(key, item.day)
+    } else if (item.kind !== before.kind) db.prepare("DELETE FROM exceptions WHERE item=? AND state <> 'skip'").run(key)
     else if (before.repeat === 'none' && item.day !== before.day)
       db.prepare('UPDATE exceptions SET day=? WHERE item=? AND day=?').run(item.day, key, before.day)
     return { ...item, version, id: key, start: item.day, done: item.kind === 'todo' && before.done }

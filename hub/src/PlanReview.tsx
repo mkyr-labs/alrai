@@ -3,9 +3,9 @@ import type { Fields, Request } from "@alrai/planner";
 import type { Hub } from "./model";
 import { Editor } from "./Review";
 
-function when(item: Fields) {
+function when(item: Fields, currentYear: number) {
   const day = new Date(item.day + "T12:00").toLocaleDateString("en-US", {
-    weekday: "short", month: "short", day: "numeric", year: "numeric",
+    weekday: "short", month: "short", day: "numeric", year: Number(item.day.slice(0, 4)) === currentYear ? undefined : "numeric",
   });
   return [day, item.time].filter(Boolean).join(" · ");
 }
@@ -15,18 +15,21 @@ export function PlanReview({ item, hub }: { item: Request; hub: Hub }) {
   const [editing, setEditing] = useState(false);
   const [day, setDay] = useState(after?.day ?? "");
   const [time, setTime] = useState(after?.time ?? "");
+  const year = new Date(hub.data.at).getFullYear();
   const move = change.command === "move";
   const verb = { move: "Move", add: "Add", edit: "Edit", done: "Complete", delete: "Delete" }[change.command];
   const approve = () => window.alrai.plan({ command: "approve", id, day, time });
   return <section className="card approval plan-review">
     <h3 className="caption">Needs your OK</h3>
     <p>{verb} <b>{before?.title ?? after?.title}</b><br />
-      {before && (after ? <s>{when(before)}</s> : when(before))}
-      {before && after && " → "}{after && when({ ...after, day, time })}
-      {after?.kind === "event" && <small> · {after.minutes} min</small>}
-      {after && after.repeat !== "none" && <small> · {after.repeat}</small>}
+      {change.command === "edit" && <><b>New title · {after?.title}</b><br /></>}
+      {before && (after ? <s>{when(before, year)}</s> : when(before, year))}
+      {before && after && " → "}{after && when({ ...after, day, time }, year)}
+      {!move && after?.kind === "event" && <small> · {after.minutes} min</small>}
+      {after && after.repeat !== "none" && <small> · {after.repeat}{change.command === "edit" && " · Whole series"}</small>}
+      {before && before.repeat !== "none" && (move || !after) && <small> · This date only</small>}
       {after?.reminder != null && <small> · Reminder {after.reminder ? after.reminder + " min before" : "at start"}</small>}
-      {after?.detail && <><br />{after.detail}</>}
+      {!move && after?.detail && <><br />{after.detail}</>}
     </p>
     <div>
       <button className="btn primary" disabled={hub.busy}

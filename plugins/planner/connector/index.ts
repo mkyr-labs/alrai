@@ -2,7 +2,7 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import { dataHome, localDay, now } from '@alrai/kit'
-import { colours, repeats, type Add, type Change, type Fields } from '../calendar.ts'
+import { colours, describe, repeats, type Add, type Change } from '../calendar.ts'
 import { manifest, planner } from '../index.ts'
 
 const home = dataHome()
@@ -24,6 +24,7 @@ const tools = [
   tool('list', 'Read events and to-dos over a date range, inclusive.', { from: day, to: day }, ['from']),
   tool('search', 'Find items by title or detail. Includes IDs for changes.', { query: { type: 'string' } }, ['query']),
   tool('add', 'Propose an event (time required) or to-do.', { ...details, kind: { enum: ['event','todo'] } }, ['title','kind','day']),
+  tool('edit', 'Propose renaming an item. A rename affects the whole series.', { id: target.id, title: details.title }, ['id','title']),
   tool('move', 'Propose moving one occurrence. Omit time to preserve it.', { ...target, day, time }, ['id','day']),
   tool('done', 'Propose completing one to-do.', target, ['id']),
   tool('delete', 'Propose deleting one occurrence.', target, ['id']),
@@ -32,12 +33,6 @@ server.setRequestHandler(ListToolsRequestSchema, () => ({ tools }))
 
 function text(value: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] }
-}
-
-function describe(item: Fields) {
-  return [item.kind, item.title, item.day, item.time, item.minutes && item.minutes + ' minutes',
-    item.repeat !== 'none' && item.repeat, item.reminder !== null && 'remind ' + item.reminder + ' minutes before',
-    item.detail].filter(Boolean).join(' · ')
 }
 
 async function propose(change: Change) {
@@ -71,6 +66,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
       case 'list': return text(planner(home, { command: name, from: args.from as string, to: args.to as string | undefined }))
       case 'search': return text(planner(home, { command: name, query: args.query as string }))
       case 'add': return await propose({ command: name, fields: args as Add })
+      case 'edit': return await propose({ command: name, id: key.id, fields: { title: args.title as string } })
       case 'move': return await propose({ command: name, ...key, day: args.day as string, time: args.time as string | undefined })
       case 'delete':
       case 'done': return await propose({ command: name, ...key })

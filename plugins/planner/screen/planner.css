@@ -46,7 +46,7 @@
 }
 .plan-task button > small { flex: none; padding: 2px 7px; background: var(--chip); border-radius: 2px; font-size: 11px; }
 .plan-task button > .late { background: var(--cordsoft); color: var(--cord); font-weight: 600; }
-.plan-task button > .due { background: none; box-shadow: inset 0 0 0 1px currentColor; }
+.plan-task button > .due { background: none; border: 1px solid currentColor; padding: 1px 6px; }
 .plan-task span small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .plan-task s { color: var(--muted); }
 .plan-tasks.all-tasks { border: 0; padding: 22px; }
@@ -71,7 +71,7 @@
 .plan-colour { padding: 5px 10px; text-transform: capitalize; }
 .plan-colour[aria-pressed=true] { outline: 1px solid currentColor; }
 .editor .plan-remove { justify-self: start; color: var(--cord); }
-.plan-review .editor form div { display: grid; }
+.editor label.plan-series input { width: auto; }
 @container (max-width: 760px) {
   .plan-screen > header { gap: 8px; padding: 12px; }
   .plan-screen .tabs { order: 0; }

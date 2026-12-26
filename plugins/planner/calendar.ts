@@ -27,6 +27,12 @@ export type Change =
     | { command: 'delete', series?: boolean }
   ))
 export type Request = { id: string, session: string, turn: string, change: Change, before?: Entry, after?: Fields }
+export function describe(item: Fields) {
+  return [item.kind, item.title, item.day, item.time, item.minutes && item.minutes + ' minutes',
+    item.repeat !== 'none' && item.repeat, item.reminder !== null && 'remind ' + item.reminder + ' minutes before',
+    item.detail].filter(Boolean).join(' · ')
+}
+
 export type Decision = { command: 'approve', id: string, day?: string, time?: string } | { command: 'cancel', id: string }
 
 export function date(day: string) {
