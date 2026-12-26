@@ -381,3 +381,209 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 ~~~
+
+## AI providers
+
+Alrai uses [pi-ai](https://github.com/earendil-works/pi) with selected providers. These notices include dependencies installed with pi, even when their providers are inactive. Shared dependencies credited above are omitted here. Distribute the original licence files with these packages.
+
+### MIT
+
+The MIT permission and warranty terms above apply to these packages.
+
+- @anthropic-ai/sdk 0.129.0 — Copyright 2023 Anthropic, PBC.
+- @babel/runtime 7.29.20 — Copyright (c) 2014-present Sebastian McKenzie and other contributors
+- @earendil-works/pi-ai 1.12.0 — Copyright (c) 2026 Earendil Inc.
+- @earendil-works/pi-schema 1.12.0 — Copyright (c) 2026 Earendil Inc.
+- @earendil-works/pi-telemetry 1.12.0 — Copyright (c) 2026 Earendil Inc.
+- @types/node 24.19.5 — Copyright (c) Microsoft Corporation.
+- @types/retry 0.12.0 — Copyright (c) Microsoft Corporation. All rights reserved.
+- agent-base 7.1.4 — Copyright (c) 2013 Nathan Rajlich <nathan@tootallnate.net>
+- agent-base 9.0.0 — Copyright (c) 2013 Nathan Rajlich <nathan@tootallnate.net>
+- base64-js 1.5.1 — Copyright (c) 2014 Jameson Little
+- bignumber.js 9.3.1 — Copyright © `<2025>` `Michael Mclaughlin`
+- bowser 2.15.1 — Copyright 2015, Dustin Diaz (the "Original Author")
+- data-uri-to-buffer 4.0.1 — Copyright (c) 2014 Nathan Rajlich <nathan@tootallnate.net>
+- extend 3.0.2 — Copyright (c) 2014 Stefan Thomas
+- fetch-blob 3.2.0 — Copyright (c) 2019 David Frank
+- formdata-polyfill 4.0.10 — Copyright (c) 2016 Jimmy Karl Roland Wärting
+- http-proxy-agent 9.1.0 — Copyright (c) 2013 Nathan Rajlich <nathan@tootallnate.net>
+- https-proxy-agent 7.0.6 — Copyright (c) 2013 Nathan Rajlich <nathan@tootallnate.net>
+- https-proxy-agent 9.1.0 — Copyright (c) 2013 Nathan Rajlich <nathan@tootallnate.net>
+- json-bigint 1.0.0 — Copyright (c) 2013 Andrey Sidorov
+- json-schema-to-ts 3.1.1 — Copyright (c) 2020 Thomas Aribart
+- jwa 2.0.2 — Copyright (c) 2013 Brian J. Brennan
+- jws 4.0.1 — Copyright (c) 2013 Brian J. Brennan
+- node-domexception 1.0.0 — Copyright (c) 2021 Jimmy Wärting
+- node-fetch 3.3.2 — Copyright (c) 2016 - 2020 Node Fetch Team
+- p-retry 4.6.2 — Copyright (c) Sindre Sorhus <sindresorhus@gmail.com> (sindresorhus.com)
+- partial-json 0.1.7 — Copyright (c) 2023 Promplate Dev Team
+- proxy-agent-negotiate 1.1.0 — Copyright (c) 2026 Nathan Rajlich <nathan@tootallnate.net>
+- retry 0.13.1 — Copyright (c) 2011: Tim Koschützki (tim@debuggable.com) Felix Geisendörfer (felix@debuggable.com)
+- safe-buffer 5.2.1 — Copyright (c) Feross Aboukhadijeh
+- standardwebhooks 1.4.2 — Copyright (c) 2023 Standard Webhooks
+- ts-algebra 2.0.0 — Copyright (c) 2020 Thomas Aribart
+- undici 7.30.5 — Copyright (c) Matteo Collina and Undici contributors
+- undici-types 7.24.6 — Copyright (c) Matteo Collina and Undici contributors
+- web-streams-polyfill 3.3.3 — Copyright (c) 2024 Mattias Buelens · Copyright (c) 2016 Diwank Singh Tomer
+- ws 8.23.4 — Copyright (c) 2011 Einar Otto Stangvik <einaros@gmail.com> · Copyright (c) 2013 Arnout Kazemier and contributors · Copyright (c) 2016 Luigi Pinca and contributors
+
+### Apache-2.0
+
+These packages use the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
+
+- @aws-sdk/client-bedrock-runtime 3.1127.0
+- @aws-sdk/core 3.982.2
+- @aws-sdk/credential-provider-env 3.972.91
+- @aws-sdk/credential-provider-http 3.973.2
+- @aws-sdk/credential-provider-ini 3.974.2
+- @aws-sdk/credential-provider-login 3.973.2
+- @aws-sdk/credential-provider-node 3.972.82
+- @aws-sdk/credential-provider-process 3.972.91
+- @aws-sdk/credential-provider-sso 3.974.2
+- @aws-sdk/credential-provider-web-identity 3.973.2
+- @aws-sdk/eventstream-handler-node 3.972.46
+- @aws-sdk/middleware-eventstream 3.972.42
+- @aws-sdk/middleware-websocket 3.972.73
+- @aws-sdk/nested-clients 3.998.10
+- @aws-sdk/signature-v4-multi-region 3.996.53
+- @aws-sdk/token-providers 3.1127.0
+- @aws-sdk/token-providers 3.1197.0
+- @aws-sdk/types 3.975.2
+- @aws-sdk/xml-builder 3.972.45
+- @aws/lambda-invoke-store 0.3.0
+- @google/genai 3.6.1
+- @smithy/core 3.43.3
+- @smithy/credential-provider-imds 4.6.0
+- @smithy/fetch-http-handler 5.8.1
+- @smithy/node-http-handler 4.14.2
+- @smithy/node-http-handler 4.12.1
+- @smithy/signature-v4 5.7.6
+- @smithy/types 4.21.0
+- ecdsa-sig-formatter 1.0.11
+- gaxios 7.3.1
+- gcp-metadata 8.1.2
+- google-auth-library 10.9.1
+- google-logging-utils 1.1.3
+- long 5.3.2
+- openai 7.59.0
+
+### BSD-3-Clause
+
+- @protobufjs/aspromise 1.1.2
+- @protobufjs/base64 1.1.2
+- @protobufjs/codegen 2.0.5
+- @protobufjs/eventemitter 1.1.1
+- @protobufjs/fetch 1.1.1
+- @protobufjs/float 1.0.2
+- @protobufjs/path 1.1.2
+- @protobufjs/pool 1.1.0
+- @protobufjs/utf8 1.1.2
+
+~~~
+Copyright (c) 2016, Daniel Wirtz  All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+* Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions and the following disclaimer in the
+  documentation and/or other materials provided with the distribution.
+* Neither the name of its author, nor the names of its contributors
+  may be used to endorse or promote products derived from this software
+  without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+~~~
+
+- buffer-equal-constant-time 1.0.1
+
+~~~
+Copyright (c) 2013, GoInstant Inc., a salesforce.com company
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution.
+
+* Neither the name of salesforce.com, nor GoInstant, nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+~~~
+
+- protobufjs 7.6.6
+
+~~~
+This license applies to all parts of protobuf.js except those files
+either explicitly including or referencing a different license or
+located in a directory containing a different LICENSE file.
+
+---
+
+Copyright (c) 2016, Daniel Wirtz  All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+* Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+* Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions and the following disclaimer in the
+  documentation and/or other materials provided with the distribution.
+* Neither the name of its author, nor the names of its contributors
+  may be used to endorse or promote products derived from this software
+  without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+---
+
+Code generated by the command line utilities is owned by the owner
+of the input file used when generating it. This code is not
+standalone and requires a support library to be linked with it. This
+support library is itself covered by the above license.
+~~~
+
+### 0BSD
+
+- tslib 2.9.1
+
+~~~
+Copyright (c) Microsoft Corporation.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES WITH
+REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF MERCHANTABILITY
+AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR ANY SPECIAL, DIRECT,
+INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES WHATSOEVER RESULTING FROM
+LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR
+OTHER TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR
+PERFORMANCE OF THIS SOFTWARE.
+~~~
