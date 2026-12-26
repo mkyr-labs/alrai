@@ -1,3 +1,4 @@
+import { runPlanner, help as plannerHelp } from '@alrai/planner/cli'
 import type { Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
 import { Memory } from '@alrai/memory'
@@ -13,6 +14,7 @@ Create the linked page first so the link resolves. For example
   alrai map set map:business/finance "Money" map:business/finance/income
 alrai search "words" | links address | index rebuild
 alrai clock [set ISO|reset]
+${plannerHelp}
 Use --json for structured results. Simulations require a separate ALRAI_HOME.`
 
 function required(value: string | undefined, what: string) {
@@ -25,6 +27,7 @@ export async function run(args: string[], provider?: Provider) {
   const [command, sub, arg, value, ...other] = args.filter(v => v !== '--json')
   if (!command || command === '--help' || command === 'help') return help
   const home = dataHome()
+  if (command === 'planner') return runPlanner(home, args.slice(1).filter(v => v !== '--json'), json)
   if (command === 'clock' && sub === 'set') setClock(home, required(arg, 'an ISO date or time'))
   if (command === 'clock' && sub === 'reset') setClock(home, 'reset')
   const memory = new Memory(home)

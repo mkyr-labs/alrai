@@ -12,6 +12,7 @@ function invoke<K extends keyof Bridge>(key: K): Bridge[K] {
 
 const bridge: Bridge = {
   overview: invoke("overview"),
+  plan: invoke("plan"),
   chat: invoke("chat"),
   stop: invoke("stop"),
   providerStatus: invoke("providerStatus"),
@@ -28,6 +29,8 @@ const bridge: Bridge = {
   configure: invoke("configure"),
 };
 contextBridge.exposeInMainWorld("alrai", bridge);
-ipcRenderer.on("alrai:day", () => window.dispatchEvent(new Event("alrai-day")));
+ipcRenderer.on("alrai:reminder", (_event, detail) =>
+  window.dispatchEvent(new CustomEvent("alrai-reminder", { detail })));
+ipcRenderer.on("alrai:refresh", () => window.dispatchEvent(new Event("alrai-refresh")));
 ipcRenderer.on("alrai:chat-update", (_event, detail) =>
   window.dispatchEvent(new CustomEvent("alrai-chat-update", { detail })));

@@ -1,15 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Entry } from "@alrai/planner";
+import { displayDate, localDay, setClockStyle } from "@alrai/kit/day";
 import { available, providers, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
 import { initialChat, initialPage, isSection, type Destination } from "./navigation";
 import { memoryText } from "./memoryText";
 
-export function date(at: string | number) {
-  return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
-}
-
 export function day(at: string) {
-  const d = new Date(at);
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  return localDay(at);
 }
 
 export function errorText(error: unknown) {
@@ -17,13 +14,20 @@ export function errorText(error: unknown) {
     .replace("Start it or check ALRAI_LOCAL_URL.", "Start it or check the address in Settings → AI providers.");
 }
 
-export const tabs = { map: "Your memory", facts: "Alrai's memory", suggestions: "Suggestions" };
+export const tabs = { map: "Your memory", facts: "Alrai's memory" };
 type Tab = keyof typeof tabs;
 
 export function useModel() {
   const [data, setData] = useState<Snapshot>();
   const [error, setError] = useState("");
-  const [notice, setNotice] = useState("");
+  const [notice, showNotice] = useState<{ text: string; undo?: Entry }>();
+  function setNotice(text: string, undo?: Entry) {
+    showNotice(text ? { text, undo } : undefined);
+  }
+  const [reminders, setReminders] = useState<string[]>([]);
+  const [planDay, setPlanDay] = useState("");
+  const [planView, setPlanView] = useState<"Day" | "Week" | "Month" | "To-dos">("Day");
+  const [planFocus, setPlanFocus] = useState<Entry>();
   const [page, setPage] = useState(initialPage);
   const [display, setDisplay] = useState<"closed" | "panel" | "full">(initialChat);
   const [tab, setTab] = useState<Tab>("map");
@@ -57,15 +61,17 @@ export function useModel() {
     const ticket = ++request.current;
     try {
       if (!window.alrai) throw new Error("Open Alrai on your desktop to use your chats and memory.");
-      const next = await window.alrai.overview(session);
-      if (ticket === request.current) setData({
+      const next = await window.alrai.overview(session, planDay);
+      if (ticket !== request.current) return;
+      setClockStyle(next.clock);
+      setData({
         ...next,
         facts: next.facts.map(f => ({ ...f, text: memoryText(f.text) })),
         episodes: next.episodes.map(e => ({ ...e, summary: memoryText(e.summary) })),
         suggestions: next.suggestions.map(s => ({ ...s, reason: memoryText(s.reason) })),
       });
     } catch (e) { setError(errorText(e)); }
-  }, [session]);
+  }, [session, planDay]);
 
   function restore(session: string, text: string) {
     setDrafts(old => ({ ...old, [session]: [text, old[session]].filter(Boolean).join("\n") }));
@@ -87,16 +93,25 @@ export function useModel() {
   useEffect(() => {
     void refresh();
     window.addEventListener("focus", refresh);
-    window.addEventListener("alrai-day", refresh);
+    const remind = (event: Event) => setReminders(list => [...list, (event as CustomEvent<string>).detail]);
+    window.addEventListener("alrai-reminder", remind);
+    window.addEventListener("alrai-refresh", refresh);
     return () => {
       window.removeEventListener("focus", refresh);
-      window.removeEventListener("alrai-day", refresh);
+      window.removeEventListener("alrai-reminder", remind);
+      window.removeEventListener("alrai-refresh", refresh);
     };
   }, [refresh]);
 
   useEffect(() => {
+    if (page !== "planner" && page !== "home") return;
+    const timer = setInterval(refresh, 60_000);
+    return () => clearInterval(timer);
+  }, [page, refresh]);
+
+  useEffect(() => {
     if (!notice) return;
-    const timeout = setTimeout(() => setNotice(""), 3200);
+    const timeout = setTimeout(() => showNotice(undefined), notice.undo ? 8000 : 3200);
     return () => clearTimeout(timeout);
   }, [notice]);
 
@@ -127,6 +142,13 @@ export function useModel() {
     requestAnimationFrame(() => input.current?.focus());
   }
 
+  function openPlan(item?: Entry) {
+    navigate("planner");
+    setPlanDay(item?.day ?? "");
+    setPlanView(item && !item.day ? "To-dos" : "Day");
+    setPlanFocus(item);
+  }
+
   function open(address: string) {
     if (address.startsWith("chat:")) showChat(address.slice(5));
     else if (address.startsWith("map:")) memory("map", address);
@@ -150,6 +172,17 @@ export function useModel() {
       lock.current = false;
       setBusy(false);
     }
+  }
+
+  async function toggleTask(item: Entry, reverting = false) {
+    let updated: Entry | undefined;
+    const saved = await change(async () => {
+      updated = await window.alrai.plan({
+        command: "done", id: item.id, version: item.version, occurrence: item.day, done: !item.done,
+      });
+    });
+    if (saved) setNotice(reverting ? "Change undone." : item.done ? "To-do reopened." : "To-do completed.",
+      reverting ? undefined : updated);
   }
 
   const draft = drafts[session] ?? "";
@@ -206,6 +239,10 @@ export function useModel() {
       part.replaceAll("-", " ").replace(/^./u, c => c.toUpperCase()));
   }
 
+  function date(at: string | number) {
+    return displayDate(localDay(at), data && localDay(data.at));
+  }
+
   function title(address: string) {
     if (address.startsWith("map:")) return path(address).join(" → ");
     if (address.startsWith("chat:")) return data?.chats.find(c => c.address === address)?.title ?? "Chat";
@@ -214,8 +251,11 @@ export function useModel() {
     return data?.facts.find(f => "memory:" + f.id === address)?.text ?? "Missing link";
   }
 
-  return { data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
-    busy, change, error, setError, notice, setNotice, status, title, path, refresh, draft, write,
+  return { toggleTask, undo: notice?.undo,
+    reminders, dismissReminder: () => setReminders(list => list.slice(1)),
+    planDay, setPlanDay, planView, setPlanView, planFocus, setPlanFocus, openPlan,
+    data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
+    busy, change, error, setError, notice: notice?.text, setNotice, status, title, date, path, refresh, draft, write,
     ask, session, showChat, input, send, stop, readiness, ready, recheck, checking, setupNeeded };
 }
 
