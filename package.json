@@ -4,14 +4,16 @@
   "type": "module",
   "license": "MIT",
   "engines": { "node": ">=24" },
-  "workspaces": ["kit", "engines/*", "plugins/*", "cli"],
+  "workspaces": ["kit", "engines/*", "plugins/*", "cli", "hub"],
+  "overrides": { "graceful-fs": "4.2.11" },
   "scripts": {
     "alrai": "node cli/alrai.ts",
     "smoke": "node cli/smoke.ts",
     "typecheck": "tsc --noEmit",
     "test": "node --test --test-concurrency=1 engines/memory/*.test.ts",
     "separation": "node scripts/separation.ts",
-    "check": "npm run typecheck && npm test && npm run separation"
+    "check": "npm run typecheck && npm test && npm run separation && npm run build -w hub",
+    "start": "npm start -w hub"
   },
   "devDependencies": {
     "@types/node": "24.19.5",

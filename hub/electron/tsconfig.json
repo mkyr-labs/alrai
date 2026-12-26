@@ -4,8 +4,8 @@
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "types": ["node"],
-    "rootDir": ".",
-    "outDir": "../out"
+    "rootDir": "../..",
+    "allowImportingTsExtensions": true
   },
-  "include": ["main.ts"]
+  "include": ["*.ts", "*.cts"]
 }

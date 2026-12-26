@@ -7,18 +7,19 @@
   "type": "module",
   "main": "out/main.js",
   "scripts": {
-    "check": "tsc --noEmit",
-    "build": "npm run check && tsc -p electron && vite build --base ./",
+    "check": "tsc --noEmit && tsc --noEmit -p electron",
+    "build": "npm run check && vite build --config electron/build.ts && vite build --base ./",
     "start": "npm run build && electron .",
     "dev": "vite --host 127.0.0.1",
     "preview": "vite preview --host 127.0.0.1 --strictPort"
   },
   "dependencies": {
+    "@alrai/ai": "*",
+    "@alrai/assistant": "*",
+    "@alrai/kit": "*",
+    "@alrai/memory": "*",
     "react": "19.3.1",
     "react-dom": "19.3.1"
-  },
-  "overrides": {
-    "graceful-fs": "4.2.11"
   },
   "devDependencies": {
     "@types/react": "19.3.4",
