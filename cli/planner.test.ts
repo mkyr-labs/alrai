@@ -23,31 +23,25 @@ function fixture(t: TestContext) {
   return home
 }
 
-test('chat requests do not move anything on proposal or cancellation and apply only once on approval', async t => {
+test('proposals leave the plan unchanged until approved, and cannot be replayed or overwrite an edit', t => {
   const home = fixture(t)
-  await run(['map', 'set', 'map:preferences', 'I prefer calls after 10:00.'])
   const event = planner(home, { command: 'add', fields: { title: 'Call about the shed', day: '2026-12-28', time: '15:00' } })
   const plan = () => planner(home, { command: 'list', from: '2026-12-28', to: '2026-12-29' })
-  const ask = async () => {
-    await run(['chat', 'Move the shed call to tomorrow morning'], { async complete() { throw Error('Use Planner') } })
-    assert.deepEqual(plan(), [event])
-    const request = planner(home, { command: 'pending' })[0]!
-    assert.equal(request.after?.time, '10:00')
-    return request.id
-  }
-  const first = await ask()
+  const propose = (time: string) => planner(home, {
+    command: 'propose', change: { command: 'move', id: event.id, day: '2026-12-29', time },
+  }).id
+  const first = propose('10:00')
+  assert.deepEqual(plan(), [event])
   planner(home, { command: 'cancel', id: first })
   assert.throws(() => planner(home, { command: 'approve', id: first }))
   assert.deepEqual(plan(), [event])
-  const id = await ask()
+  const id = propose('10:00')
   planner(home, { command: 'approve', id })
   assert.deepEqual(plan().map(e => [e.id, e.day, e.time]), [[event.id, '2026-12-29', '10:00']])
   assert.throws(() => planner(home, { command: 'approve', id }))
-  const stale = await run(['chat', 'Move the shed call to tomorrow at 11:00'], { async complete() { throw Error('Use Planner') } })
-  assert.match(stale, /11:00/)
-  const pending = planner(home, { command: 'pending' })[0]!
+  const stale = propose('11:00')
   planner(home, { command: 'move', id: event.id, day: '2026-12-30' })
-  assert.throws(() => planner(home, { command: 'approve', id: pending.id }))
+  assert.throws(() => planner(home, { command: 'approve', id: stale }))
   assert.equal(planner(home, { command: 'search', query: 'shed' })[0]?.day, '2026-12-30')
 })
 

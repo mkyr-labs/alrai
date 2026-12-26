@@ -1,7 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { installed, localProvider, selectedProvider } from "@alrai/ai";
-import { planner, planReply, type Change, type Decision, type View } from "@alrai/planner";
-import { planIntent } from "@alrai/planner/intent";
+import { planner, type Change, type Decision, type View } from "@alrai/planner";
 import { chat } from "@alrai/assistant";
 import { headerLinks, id, localDay, mapPath, now, pathIn, readPage, removeLeaf, save, writePage } from "@alrai/kit";
 import { Memory, sessions, turns } from "@alrai/memory";
@@ -78,11 +77,9 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       const update: ChatUpdate = { jobs, finished: true };
       try {
         // Claude resolves its executable at launch. Codex uses the SDK after member sign-in.
-        const localCommand = planIntent(job.message);
-        if (!localCommand && settings.provider === "codex" && !await installed("codex")) throw new Error(unavailable("codex"));
+        if (settings.provider === "codex" && !await installed("codex")) throw new Error(unavailable("codex"));
         controller.signal.throwIfAborted();
-        const result = await chat(memory, job.message, job.session, localCommand ? undefined : selectedProvider(), {
-          command: planReply(home),
+        const result = await chat(memory, job.message, job.session, selectedProvider(), {
           signal: controller.signal,
           onReply(reply) {
             job.reply = reply;
@@ -151,7 +148,7 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       }
     },
     chat(session: string, message: string) {
-      if (needsChoice && !planIntent(message)) throw new Error("Check your AI provider in Settings before sending.");
+      if (needsChoice) throw new Error("Check your AI provider in Settings before sending.");
       if (!string(session)) throw new Error("Start a new chat.");
       if (!string(message).trim()) throw new Error("Enter a message.");
       jobs.push({ id: id("job"), session, message });

@@ -1,4 +1,3 @@
-import { planReply } from '@alrai/planner'
 import { runPlanner, help as plannerHelp } from '@alrai/planner/cli'
 import type { Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
@@ -35,7 +34,7 @@ export async function run(args: string[], provider?: Provider) {
     switch (command) {
       case 'chat': {
         if (arg && (arg !== '--session' || !value || other.length)) throw new Error(help)
-        const result = await chat(memory, required(sub, 'a message'), value, provider, { command: planReply(home) })
+        const result = await chat(memory, required(sub, 'a message'), value, provider)
         if (result.warning) console.error(result.warning)
         return output(result, result.answer)
       }

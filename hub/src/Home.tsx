@@ -32,7 +32,7 @@ export function Home({ hub }: { hub: Hub }) {
       </div>}
     </div>
     <div className="chips">
-      <button className="btn" onClick={() => hub.ask("Plan my day")}>Plan my day</button>
+      <button className="btn" onClick={() => hub.openPlan()}>Plan my day</button>
       {prompts.map(prompt =>
         <button className="btn" key={prompt} onClick={() => hub.ask(prompt)}>{prompt}</button>)}
     </div>

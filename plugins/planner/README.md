@@ -22,4 +22,4 @@ Use IDs returned by add, list or search. For repeats, `--on` selects a single oc
 
 Register a local stdio MCP server named `planner` with command `node` and one argument, the absolute path to `plugins/planner/connector/index.ts`. Install [the skill](connector/SKILL.md) as `alrai-planner/SKILL.md` in your client's skills directory. Use the same `ALRAI_HOME` environment variable for all clients if you override the default. The connector starts no HTTP listener.
 
-The connector reads immediately. It asks for approval through the client's form when supported. Otherwise the proposal waits in the hub and CLI. The model has no approval command. Hub chat also handles local English requests such as “Plan my day”, “What's on tomorrow?”, “Remind me to print insurance tomorrow at 09:00” and “Move the shed call to tomorrow morning”. These use the member's current plan directly.
+The connector reads immediately. It asks for approval through the client's form when supported. Otherwise the proposal waits in the hub and CLI. The model has no approval command. Hub chat does not read or change Planner. On Home, **Plan my day** opens today’s schedule directly.

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Entry } from "@alrai/planner";
-import { planIntent } from "@alrai/planner/intent";
 import { localDay } from "@alrai/kit/day";
 import { available, providers, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
 import { initialChat, initialPage, isSection, type Destination } from "./navigation";
@@ -188,8 +187,7 @@ export function useModel() {
     if (!draft.trim() || lock.current || checking || !data) return;
     setError("");
     let status = readiness;
-    const localCommand = planIntent(draft);
-    if (!localCommand && !data.needsChoice && !available(status)) {
+    if (!data.needsChoice && !available(status)) {
       // The member may have started the server since the last status check.
       const ticket = ++attempt.current;
       setChecking(true);
@@ -199,7 +197,7 @@ export function useModel() {
       if (ticket !== attempt.current) return;
       setReadiness(status);
     }
-    if (!localCommand && (data.needsChoice || !available(status))) {
+    if (data.needsChoice || !available(status)) {
       navigate("providers");
       setSetupNeeded(true);
       return;

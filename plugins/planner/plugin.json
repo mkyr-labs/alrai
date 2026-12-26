@@ -4,7 +4,7 @@
   "version": "0.1.0",
   "screen": "@alrai/planner/screen",
   "commands": [
-    "today", "list", "view", "search", "reminders", "ask",
+    "today", "list", "view", "search", "reminders",
     "add", "edit", "move", "done", "delete",
     "propose", "pending", "approve", "cancel"
   ],
