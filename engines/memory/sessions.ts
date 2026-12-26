@@ -8,6 +8,7 @@ export interface Turn {
   at: string
   user: string
   answer: string
+  notice?: string
   links: string[]
 }
 

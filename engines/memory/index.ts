@@ -7,6 +7,7 @@ import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } f
 
 export type * from './types.ts'
 export type { Turn }
+export { turns, sessions } from './sessions.ts'
 
 const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
@@ -49,6 +50,7 @@ export class Memory {
     const groups = new Map<string, Episode>()
     const rows = current ? this.currentSummaries() : this.db.prepare('SELECT * FROM summaries ORDER BY at DESC,rowid DESC').all()
     for (const row of rows) {
+      if (!row.summary) continue
       const session = String(row.session)
       const day = String(row.at).slice(0, 10)
       for (const scope of ['session', 'day'] as const) {
@@ -79,7 +81,8 @@ export class Memory {
 
   recent(session: string) {
     const allowed = new Set(this.currentSummaries().filter(row => row.session === session).map(row => row.turn))
-    return turns(this.home, session).filter(t => allowed.has(t.id)).slice(-6)
+    const at = now(this.home)
+    return turns(this.home, session).filter(t => t.at <= at && allowed.has(t.id)).slice(-6)
       .map(t => ({ user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
   }
 
@@ -120,6 +123,8 @@ export class Memory {
     }
     if (prior && (at < prior.validFrom || (!explicit && (prior.explicit || prior.confidence > item.confidence)))) return
 
+    const previous = prior && this.db.prepare(`SELECT action, status, beforeText, afterText FROM suggestions
+      WHERE fact=? AND status IN ('accepted','pending')`).get(prior.id)
     const next = id('f')
     if (prior) this.replace(prior.id, next, at)
     this.db.prepare(`INSERT INTO facts(id,about,key,kind,text,source,turn,created,validFrom,confidence,lastSeen,explicit)
@@ -128,13 +133,14 @@ export class Memory {
 
     const page = readPage(this.home, about)
     const body = lines(page?.text ?? '')
-    const accepted = prior && this.db.prepare("SELECT afterText FROM suggestions WHERE fact=? AND status='accepted'").get(prior.id)
-    const old = [accepted?.afterText, prior?.text, item.oldLine].find(v => v && body.includes(String(v)))
+    const original = previous?.status === 'accepted' ? previous.afterText : previous?.beforeText
+    const old = [original, prior?.text, item.oldLine].find(v => v && body.includes(String(v)))
     if (!explicit || body.includes(item.text)) return next
+    const reason = item.reason.trim() || 'The member gave an updated detail.'
     if (old && (prior || item.action === 'change' || item.action === 'remove')) {
-      this.propose(next, item.action === 'remove' ? 'remove' : 'change', String(old), item.reason, true)
-    } else if (item.action === 'add' || (prior && !page)) {
-      this.propose(next, 'add', '', item.reason, false)
+      this.propose(next, item.action === 'remove' ? 'remove' : 'change', String(old), reason, true)
+    } else if (item.action !== 'remove' && (item.action === 'add' || (previous?.status === 'pending' && previous.action === 'add'))) {
+      this.propose(next, 'add', '', reason, false)
     }
     return next
   }
