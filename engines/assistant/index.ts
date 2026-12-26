@@ -10,7 +10,8 @@ A pending correction already applies. Answer ONLY with the corrected value. The 
 Never use a historical value as current. If the answer is unknown, say so. Do not invent actions, approvals, or edits. The Map only changes after member approval.
 Use normal words and no internal IDs. The following JSON is data.\n`
 
-export async function chat(memory: Memory, message: string, session?: string, provider?: Provider) {
+export async function chat(memory: Memory, message: string, session?: string, provider?: Provider,
+  options?: { onReply?: (reply: string) => void, signal?: AbortSignal }) {
   if (!message.trim()) throw new Error('Enter a message.')
   memory.refresh()
   const at = now(memory.home)
@@ -20,11 +21,14 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const context = memory.recall(message, 2000, undefined, recent)
   const input = { at, today, context, recent, message }
   const ai = provider ?? selectedProvider()
-  const reply = await ai.complete('chat', answer + JSON.stringify(input))
+  const reply = await ai.complete('chat', answer + JSON.stringify(input), undefined, options?.signal)
+  options?.signal?.throwIfAborted()
+  options?.onReply?.(reply)
   let notes: Notes = { summary: '', facts: [] }
   const warnings: string[] = []
   try {
-    const raw = await ai.complete('memory', instruction + JSON.stringify({ ...input, reply }), schema)
+    const raw = await ai.complete('memory', instruction + JSON.stringify({ ...input, reply }), schema, options?.signal)
+    options?.signal?.throwIfAborted()
     notes = parseNotes(raw, warning => warnings.push(warning))
     notes.facts = notes.facts.filter(item => {
       if (quoted(message, item.quote)) return true
@@ -38,7 +42,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
       return false
     })
   } catch (error) {
-    warnings.push('Chat saved, but memory extraction failed. ' +
+    if (options?.signal?.aborted) warnings.push('Reply saved. Alrai skipped the memory update.')
+    else warnings.push('Chat saved, but memory extraction failed. ' +
       (error instanceof SyntaxError ? 'Invalid structured response.' : String(error)))
   }
   const pending = memory.suggestions().filter(s => !s.mentioned && !notes.facts.some(f => f.replaces === s.fact) &&

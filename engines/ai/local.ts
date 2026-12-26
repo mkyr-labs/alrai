@@ -11,7 +11,7 @@ export function localProvider(
   const endpoint = new URL('/v1/chat/completions', server)
   const models = { chat: process.env.ALRAI_CHAT_MODEL || model, memory: process.env.ALRAI_MEMORY_MODEL || model }
   return {
-    async complete(task, prompt, schema) {
+    async complete(task, prompt, schema, signal) {
       const messages = [{ role: 'user', content: prompt }]
       if (task === 'chat') messages.unshift({
         role: 'system',
@@ -23,9 +23,10 @@ export function localProvider(
         chat_template_kwargs: { enable_thinking: false },
         response_format: schema && { type: 'json_schema', json_schema: { name: 'memory', strict: true, schema } }
       }
+      const timeout = AbortSignal.timeout(90_000)
       const response = await fetch(endpoint, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-        redirect: 'manual', signal: AbortSignal.timeout(90_000)
+        redirect: 'manual', signal: signal ? AbortSignal.any([signal, timeout]) : timeout
       }).catch(error => {
         if (error.name === 'TimeoutError') throw new Error('Local model timed out after 90 seconds.')
         throw new Error(`Cannot reach llama-server at ${endpoint.origin}. Start it or check ALRAI_LOCAL_URL.`)

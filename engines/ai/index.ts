@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { accessSync, constants, existsSync, mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Codex } from '@openai/codex-sdk'
@@ -10,7 +10,7 @@ export { localProvider }
 export type Task = 'chat' | 'memory'
 
 export interface Provider {
-  complete(task: Task, prompt: string, schema?: object): Promise<string>
+  complete(task: Task, prompt: string, schema?: object, signal?: AbortSignal): Promise<string>
 }
 
 // Pass only the active login location and normal OS paths. No project API keys.
@@ -39,7 +39,7 @@ function cleanup(dir: string) {
   }
 }
 
-function claudeCommand() {
+function findClaude() {
   // npm's .cmd is a shell wrapper. Resolve the installed target so arguments never pass through cmd.exe.
   if (process.platform === 'win32') {
     for (const entry of (process.env.PATH ?? '').split(delimiter)) {
@@ -55,8 +55,23 @@ function claudeCommand() {
       const legacy = join(pkg, 'cli.js')
       if (existsSync(legacy)) return { file: 'node', prefix: [legacy] }
     }
+  } else {
+    for (const dir of (process.env.PATH ?? '').split(delimiter)) {
+      if (!isAbsolute(dir)) continue
+      const file = join(dir, 'claude')
+      try {
+        accessSync(file, constants.X_OK)
+        if (statSync(file).isFile()) return { file, prefix: [] }
+      } catch { /* Continue looking along PATH. */ }
+    }
   }
-  return { file: 'claude', prefix: [] }
+}
+
+export function installed(provider: 'claude' | 'codex') {
+  if (provider === 'claude') return !!findClaude()
+  // The SDK resolves and checks its platform binary in the constructor.
+  // Only thread.run launches it. Never inspect the member's credentials.
+  try { new Codex(); return true } catch { return false }
 }
 
 export function claudeProvider(models = {
@@ -64,8 +79,8 @@ export function claudeProvider(models = {
   memory: process.env.ALRAI_MEMORY_MODEL || 'claude-haiku-5-5'
 }): Provider {
   return {
-    async complete(task, prompt, schema) {
-      const { file, prefix } = claudeCommand()
+    async complete(task, prompt, schema, signal) {
+      const { file, prefix } = findClaude() ?? { file: 'claude', prefix: [] }
       const args = [...prefix, '--print', '--model', models[task], '--output-format', 'json',
         '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']
       if (schema) args.push('--json-schema', JSON.stringify(schema))
@@ -74,7 +89,7 @@ export function claudeProvider(models = {
         return await new Promise<string>((resolve, reject) => {
           const child = execFile(file, args, {
             cwd: dir, env: environment('CLAUDE_CONFIG_DIR'), windowsHide: true, shell: false,
-            timeout: 90_000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8'
+            timeout: 90_000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8', signal
           }, (error, stdout, stderr) => {
             if (error?.code === 'ENOENT') return reject(new Error('Install Claude Code and put claude on PATH.'))
             if (error?.killed) return reject(new Error('Claude Code timed out after 90 seconds.'))
@@ -108,14 +123,15 @@ export function codexProvider(models = {
       'features.multi_agent=false', 'history.persistence="none"', 'project_doc_max_bytes=0']
   })
   return {
-    async complete(task, prompt, schema) {
+    async complete(task, prompt, schema, signal) {
       const dir = mkdtempSync(join(tmpdir(), 'alrai-'))
       try {
         const thread = client.startThread({
           model: models[task], sandboxMode: 'read-only', approvalPolicy: 'never', skipGitRepoCheck: true,
           workingDirectory: dir, webSearchMode: 'disabled', networkAccessEnabled: false
         })
-        const result = await thread.run(prompt, { outputSchema: schema, signal: AbortSignal.timeout(90_000) })
+        const timeout = AbortSignal.timeout(90_000)
+        const result = await thread.run(prompt, { outputSchema: schema, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
         if (!result.finalResponse.trim()) throw new Error('Empty response.')
         return result.finalResponse.trim()
       } catch (error) {

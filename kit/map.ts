@@ -21,6 +21,13 @@ function pageFile(path: string) {
 
 export type Page = Item & { header: string, modified: number }
 
+// Explicit links can be edited separately from inline mentions and the automatic parent.
+export function headerLinks(header: string): string[] {
+  const listed = JSON.parse(header.match(/^links:[ \t]*(.*)$/m)?.[1] ?? '[]')
+  if (!Array.isArray(listed) || listed.some(v => typeof v !== 'string')) throw new Error('Invalid links.')
+  return listed.map(address)
+}
+
 function headerOf(raw: string, file: string) {
   const header = raw.match(/^\uFEFF?---\r?\n[\s\S]*?\r?\n---(?:\r?\n|$)/)?.[0] ?? ''
   if (/^\uFEFF?---(?:\r?\n|$)/.test(raw) && !header) throw new Error('Check the header of ' + file)
@@ -34,9 +41,7 @@ function parsePage(addr: string, raw: string) {
   const title = header.match(/^title:\s*(.+)$/m)?.[1]?.trim() ?? label(addr).split(' → ').at(-1)!
   const links: string[] = []
   try {
-    const listed = JSON.parse(header.match(/^links:[ \t]*(.*)$/m)?.[1] ?? '[]')
-    if (!Array.isArray(listed) || listed.some(v => typeof v !== 'string')) throw new Error()
-    for (const link of listed) links.push(address(link))
+    for (const link of headerLinks(header)) links.push(link)
     for (const match of text.matchAll(/\[\[([a-z][a-z0-9-]*:[^\]\r\n]*)\]\]/gu)) links.push(address(match[1]!))
   } catch {
     throw new Error('Check the addresses and links in ' + file)
