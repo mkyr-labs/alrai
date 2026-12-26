@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useAppearance } from "./appearance";
 import { Chat } from "./Chat";
 import { Home } from "./Home";
@@ -7,7 +7,13 @@ import { Icon } from "./Icon";
 import { tabs, useModel } from "./model";
 import { initialSearch, isSection, pages, sections, type Page } from "./navigation";
 import { Palette } from "./Palette";
+import { Editor } from "./Review";
+import manifest from "@alrai/planner/manifest";
 import { Settings } from "./Settings";
+
+// Only bundled screens are loadable. No arbitrary path or module from IPC.
+const screens = { "@alrai/planner/screen": lazy(() => import("@alrai/planner/screen")) };
+const Planner = screens[manifest.screen as keyof typeof screens];
 
 export function App() {
   const appearance = useAppearance();
@@ -85,6 +91,22 @@ export function App() {
         {settings ? <Settings section={page} navigate={navigate} appearance={appearance} hub={hub} />
           : page === "home" ? <Home hub={hub} />
           : page === "memory" ? <Memory hub={hub} />
+          : page === manifest.id && Planner ? <Suspense fallback={<section className="card loading">Opening Planner…</section>}>
+              {data.planError ? <section className="card placeholder"><p>{data.planError}</p>
+                <button className="btn" onClick={model.refresh}>Try again</button></section>
+              : <Planner plan={data.plan} at={data.at} selected={hub.planDay} select={hub.setPlanDay}
+                mode={hub.planView} switchMode={hub.setPlanView} focus={hub.planFocus} Editor={Editor}
+                busy={hub.busy} open={hub.setPlanFocus} close={() => hub.setPlanFocus(undefined)}
+                toggle={item => hub.change(() => window.alrai.plan({
+                  command: "done", id: item.id, version: item.version, occurrence: item.day, done: !item.done,
+                }), item.done ? "To-do reopened." : "To-do completed.")}
+                save={async change => {
+                  const result = await window.alrai.plan(change);
+                  if (result && change.command !== "delete" && result.day !== hub.planDay) hub.setPlanDay(result.day);
+                  await hub.refresh();
+                  hub.setNotice(change.command === "delete" ? "Deleted." : "Saved to Planner.");
+                }} />}
+            </Suspense>
           : <section className="card placeholder"><h1 className="page-title">{pages[page].title}</h1>
               <div className="empty"><Icon name={page} /><strong>{pages[page].heading}</strong>{pages[page].hint}</div>
             </section>}

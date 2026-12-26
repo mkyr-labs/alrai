@@ -103,6 +103,12 @@ export function useModel() {
   }, [refresh]);
 
   useEffect(() => {
+    if (page !== "planner" && page !== "home") return;
+    const timer = setInterval(refresh, 60_000);
+    return () => clearInterval(timer);
+  }, [page, refresh]);
+
+  useEffect(() => {
     if (!notice) return;
     const timeout = setTimeout(() => setNotice(""), 3200);
     return () => clearTimeout(timeout);
