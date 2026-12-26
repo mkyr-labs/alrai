@@ -80,6 +80,24 @@ test('a repeating to-do catches up to the latest due date in one tick', t => {
   }
 })
 
+test('an early, late or undated tick keeps its own local completion day across midnight', t => {
+  const home = fixture(t)
+  setClock(home, new Date('2026-12-28T23:59:00').toISOString())
+  for (const day of ['2026-12-20', '2027-01-03', '']) {
+    const { id } = planner(home, { command: 'add', fields: { title: 'Submit report', day } })
+    planner(home, { command: 'done', id })
+  }
+  setClock(home, new Date('2026-12-29T00:01:00').toISOString())
+  const tasks = () => planner(home, { command: 'view' }).todos
+  assert.deepEqual(tasks().map(t => [t.day, t.doneOn]), [
+    ['2026-12-20', '2026-12-28'], ['2027-01-03', '2026-12-28'], ['', '2026-12-28'],
+  ])
+  const first = tasks()[0]
+  assert.ok(first)
+  planner(home, { command: 'done', id: first.id, done: false })
+  assert.deepEqual(tasks().map(t => t.doneOn), [undefined, '2026-12-28', '2026-12-28'])
+})
+
 test('undo reopens exactly the ticked repeat without completing or moving any other date', t => {
   const home = fixture(t)
   const { id } = planner(home, { command: 'add', fields: { title: 'Market open', day: '2026-12-10', repeat: 'daily' } })

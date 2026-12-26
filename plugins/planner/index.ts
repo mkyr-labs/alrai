@@ -10,7 +10,7 @@ type Read =
   | { command: 'list', from: string, to?: string }
   | { command: 'today' }
   | { command: 'search', query: string }
-  | { command: 'reminders', since?: string }
+  | { command: 'reminders', since?: string, catchUp?: boolean }
 type Input = Read | Change | Decision | { command: 'view', day?: string }
   | { command: 'pending' } | { command: 'propose', change: Change }
 
@@ -41,8 +41,9 @@ export function planner(home: string, input: Input) {
         const start = since <= end ? Math.max(end - 86400000, since) : Math.floor(end / 60000) * 60000 - 1
         return store.list(localDay(start), localDay(at, 2)).filter(item => {
           if (item.done || item.reminder === null) return false
-          const due = Date.parse(item.day + 'T' + item.time) - item.reminder * 60000
-          return due > start && due <= end
+          const starts = Date.parse(item.day + 'T' + item.time)
+          const due = starts - item.reminder * 60000
+          return due <= end && (due > start || (input.catchUp && starts > end))
         })
       }
       case 'propose': return store.propose(input.change, today)

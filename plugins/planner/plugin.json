@@ -88,7 +88,10 @@
     "reminders": {
       "description": "Read due reminders while the desktop is open.",
       "tool": false, "requiresApproval": false,
-      "arguments": { "since": { "type": "string", "format": "date-time" } },
+      "arguments": {
+        "since": { "type": "string", "format": "date-time" },
+        "catchUp": { "type": "boolean", "description": "On opening Alrai, include missed reminders for items that have not started yet." }
+      },
       "required": []
     },
     "propose": {

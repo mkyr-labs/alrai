@@ -15,7 +15,7 @@ export interface Fields {
   reminder: number | null
 }
 
-export type Entry = Fields & { id: string, version: number, start: string, done: boolean }
+export type Entry = Fields & { id: string, version: number, start: string, done: boolean, doneOn?: string }
 export type Target = { id: string, occurrence?: string, version?: number }
 export type Add = Pick<Fields, 'title'> & Partial<Fields>
 export type Change =

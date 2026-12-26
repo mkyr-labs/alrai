@@ -132,8 +132,8 @@ export function Palette({ close, navigate, hub }: Props) {
           <div key={id} role="presentation">
             {group !== matches[i - 1]?.group && <h3>{group}</h3>}
             <button role="option" aria-selected={index === i} id={id} onClick={() => open(id)}>
-              <span><Icon name={icon} /></span><div>{title}
-                {results[i] && <small>{preview(results[i])}</small>}</div>
+              <span><Icon name={icon} /></span><div>{results[i]?.item?.done ? <s>{title}</s> : title}
+                {results[i] && <small>{results[i].item?.done && "Done · "}{preview(results[i])}</small>}</div>
             </button>
           </div>
         ))}

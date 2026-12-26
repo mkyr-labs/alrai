@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { displayDate, displayTime } from "@alrai/kit/day";
 import { clock, date, minute, shift, type Entry } from "../calendar";
 
@@ -64,27 +64,49 @@ export function Timeline({ events, open, create, current, day }: {
 export function Tasks({ items, today, open, toggle, full = false, busy }: {
   items: Entry[]; today: string; open: (item: Entry) => void; toggle: (item: Entry) => void; full?: boolean; busy: boolean;
 }) {
-  const count = items.filter(item => !item.done).length;
+  // Keep the row under the pointer while ticking. On returning, open items come first.
+  const [tickedHere, setTickedHere] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState(false);
+  const active: Entry[] = [], recent: Entry[] = [], older: Entry[] = [];
+  let openCount = 0;
+  for (const item of items) {
+    if (!item.done) openCount++;
+    if (!item.done || tickedHere.has(item.id)) active.push(item);
+    else if (item.doneOn === today) recent.push(item);
+    else older.push(item);
+  }
+  if (expanded) older.sort((a, b) => (b.doneOn ?? "").localeCompare(a.doneOn ?? ""));
+
+  function row(item: Entry) {
+    const overdue = !item.done && item.day && item.day < today;
+    const due = item.day === today;
+    const when = displayDate(item.day, today);
+    const time = displayTime(item.time);
+    const label = item.day > today && item.day < shift(today, 7)
+      ? date(item.day).toLocaleDateString("en-US", { weekday: "short" }) : when;
+    return <div key={item.id} className="plan-task">
+      <input aria-label={"Complete " + item.title} type="checkbox" checked={item.done} disabled={busy}
+        onChange={() => {
+          if (!item.done) setTickedHere(ids => new Set(ids).add(item.id));
+          toggle(item);
+        }} />
+      <button onClick={() => open(item)} title={[item.title, when, time].join(" ")}>
+        <span>{item.done ? <s>{item.title}</s> : item.title}
+          {full && <small>{[(overdue || due || label !== when) && when, time, item.repeat !== "none" && item.repeat, item.detail].filter(Boolean).join(" · ")}</small>}
+        </span>
+        <small className={overdue ? "late" : due ? "due" : ""}>{overdue ? "Overdue" : due ? "Today" : label}</small>
+      </button>
+    </div>;
+  }
+
   return <section className={"plan-tasks" + (full ? " all-tasks" : "")}>
-    <h2>To-dos <span>{count} open</span></h2>
+    <h2>To-dos <span>{openCount} open</span></h2>
     {!items.length && <p className="note">No to-dos yet. Choose + New to add one.</p>}
-    {items.map(item => {
-      const overdue = !item.done && item.day && item.day < today;
-      const due = item.day === today;
-      const when = displayDate(item.day, today);
-      const time = displayTime(item.time);
-      const label = item.day > today && item.day < shift(today, 7)
-        ? date(item.day).toLocaleDateString("en-US", { weekday: "short" }) : when;
-      return <div key={item.id} className="plan-task">
-        <input aria-label={"Complete " + item.title} type="checkbox" checked={item.done} disabled={busy}
-          onChange={() => toggle(item)} />
-        <button onClick={() => open(item)} title={[item.title, when, time].join(" ")}>
-          <span>{item.done ? <s>{item.title}</s> : item.title}
-            {full && <small>{[(overdue || due || label !== when) && when, time, item.repeat !== "none" && item.repeat, item.detail].filter(Boolean).join(" · ")}</small>}
-          </span>
-          <small className={overdue ? "late" : due ? "due" : ""}>{overdue ? "Overdue" : due ? "Today" : label}</small>
-        </button>
-      </div>;
-    })}
+    {active.map(row)}
+    {recent.map(row)}
+    {!!older.length && <details className="plan-done" onToggle={event => setExpanded(event.currentTarget.open)}>
+      <summary>Done ({older.length})</summary>
+      {expanded && older.map(row)}
+    </details>}
   </section>;
 }

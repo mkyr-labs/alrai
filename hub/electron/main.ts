@@ -94,7 +94,7 @@ function connect() {
       // Include new reminders created during this minute, even with a paused clock.
       const minute = Math.floor(Date.parse(through) / 60_000) * 60_000;
       const after = since && Date.parse(since) < minute ? since : undefined;
-      const due = planner(memory.home, { command: "reminders", since: after });
+      const due = planner(memory.home, { command: "reminders", since: after, catchUp: !since });
       const key = (item: typeof due[number]) => [item.id, item.day, item.time, item.reminder].join("/");
       const reminders = due.filter(item => !previous.has(key(item)));
       previous = new Set(due.map(key));

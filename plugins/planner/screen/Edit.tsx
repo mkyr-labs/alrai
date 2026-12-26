@@ -70,7 +70,7 @@ export function Edit({ item, day, today, start, todo, Editor, close, save }: {
               onChange={e => { setDatePicked(true); patch({ day: e.target.value }); }} />
           </span>
         </label>
-        <label>{event ? "Start" : draft.reminder !== null ? "Time" : "Time (optional)"}
+        <label>{event ? "Start" : draft.reminder !== null ? "Time for reminder" : "Time (optional)"}
           <input type="time" required={event || draft.reminder !== null} value={draft.time}
             data-error={event ? "Choose a start time." : "Choose a time for the reminder."}
             onChange={e => patch({ time: e.target.value })} />
@@ -101,8 +101,7 @@ export function Edit({ item, day, today, start, todo, Editor, close, save }: {
               <option key={n} value={n}>{!n ? "At the time" : n === 1440 ? "1 day before" : n + " min before"}</option>)}
           </select></label>
         </div>
-        {draft.reminder !== null && <p className="note">{!draft.day || !draft.time
-          ? "Choose a date and time above for this reminder." : "Alrai will remind you while it’s open."}</p>}
+        {draft.reminder !== null && draft.day && draft.time && <p className="note">Alrai will remind you while it’s open.</p>}
         {event && <div className="plan-colours">Colour
           {colours.map(colour => <button key={colour} type="button" aria-pressed={draft.colour === colour}
             className={"plan-colour " + colour} onClick={() => patch({ colour })}>{colour}</button>)}

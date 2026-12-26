@@ -41,7 +41,10 @@ export class Store {
   private occurrence(row: Row, day: string): Entry | undefined {
     if (day >= (this.stops.get(row.id) ?? '9999')) return
     const state = this.states.get(row.id + day)
-    if (state !== 'skip') return { ...row, start: row.day, day, done: state === 'done' }
+    if (state === 'skip') return
+    // Older ticks only recorded "done". Their due date is the best available fallback.
+    const doneOn = state === 'done' ? day : state?.startsWith('done:') ? state.slice(5) : undefined
+    return { ...row, start: row.day, day, done: doneOn !== undefined, doneOn }
   }
 
   list(from: string, to: string) {
@@ -123,12 +126,13 @@ export class Store {
     }
   }
 
-  private insert(item: Fields, done = false) {
+  private insert(item: Fields, doneOn?: string) {
     const key = id('p')
     this.db.prepare('INSERT INTO items VALUES (?,1,?,?,?,?,?,?,?,?,?)')
       .run(key, item.kind, item.title, item.day, item.time, item.minutes, item.detail, item.colour, item.repeat, item.reminder)
-    if (done) this.db.prepare("INSERT INTO exceptions VALUES (?,?,'done')").run(key, item.day)
-    return { ...item, id: key, version: 1, start: item.day, done }
+    if (doneOn !== undefined)
+      this.db.prepare('INSERT INTO exceptions VALUES (?,?,?)').run(key, item.day, 'done:' + doneOn)
+    return { ...item, id: key, version: 1, start: item.day, done: doneOn !== undefined, doneOn }
   }
 
   apply(change: Change, today: string): Entry {
@@ -143,12 +147,12 @@ export class Store {
     }
     if (change.command === 'done') {
       const done = change.done ?? true
-      if (done) state('done')
+      if (done) state('done:' + today)
       else {
         db.prepare('DELETE FROM exceptions WHERE item=? AND day=?').run(key, before.day)
         db.prepare('UPDATE items SET version=? WHERE id=?').run(version, key)
       }
-      return { ...before, version, done }
+      return { ...before, version, done, doneOn: done ? today : undefined }
     }
     if (change.command === 'delete') {
       if (before.repeat !== 'none' && !change.series) state('skip')
@@ -157,27 +161,28 @@ export class Store {
     }
     if (change.command === 'move' && before.repeat !== 'none') {
       state('skip')
-      return this.insert(after!, before.done)
+      return this.insert(after!, before.doneOn)
     }
     const item = after!
+    const doneOn = item.kind === 'todo' ? before.doneOn : undefined
     // Stop at the selected date, retaining the original series and all its earlier
     // exceptions. The last occurrence becomes an independent, editable item.
     if (before.repeat !== 'none' && item.repeat === 'none' && before.day > before.start) {
       db.prepare('DELETE FROM exceptions WHERE item=? AND day>=?').run(key, before.day)
       state('stop')
-      return this.insert(item, before.done && item.kind === 'todo')
+      return this.insert(item, doneOn)
     }
     db.prepare('UPDATE items SET version=?,kind=?,title=?,day=?,time=?,minutes=?,detail=?,colour=?,repeat=?,reminder=? WHERE id=?')
       .run(version, item.kind, item.title, item.day, item.time, item.minutes, item.detail, item.colour, item.repeat, item.reminder, key)
     if (before.repeat !== 'none' && item.repeat === 'none') {
       // A detached date must not leave the newly single item hidden by an old skip.
       db.prepare('DELETE FROM exceptions WHERE item=?').run(key)
-      if (before.done && item.kind === 'todo')
-        db.prepare("INSERT INTO exceptions VALUES (?,?,'done')").run(key, item.day)
+      if (doneOn !== undefined)
+        db.prepare('INSERT INTO exceptions VALUES (?,?,?)').run(key, item.day, 'done:' + doneOn)
     } else if (item.kind !== before.kind) db.prepare("DELETE FROM exceptions WHERE item=? AND state <> 'skip'").run(key)
     else if (before.repeat === 'none' && item.day !== before.day)
       db.prepare('UPDATE exceptions SET day=? WHERE item=? AND day=?').run(item.day, key, before.day)
-    return { ...item, version, id: key, start: item.day, done: item.kind === 'todo' && before.done }
+    return { ...item, version, id: key, start: item.day, done: doneOn !== undefined, doneOn }
   }
 
   propose(change: Change, today: string, session = '', turn = '') {

@@ -39,7 +39,7 @@
 .plan-block b, .plan-block small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .plan-block b { font-weight: 600; }
 .plan-block small { color: var(--muted); margin-top: 3px; font-size: 11px; }
-.plan-now { height: 2px; position: absolute; left: 65px; right: 0; background: var(--cord); pointer-events: none; }
+.plan-now { height: 2px; position: absolute; left: 65px; right: 1px; background: var(--cord); pointer-events: none; }
 .plan-now::before { content: ""; position: absolute; width: 10px; height: 10px; border-radius: 50%; left: -5px; top: -4px; background: var(--cord); }
 .plan-empty { position: absolute; top: 524px; left: 80px; pointer-events: none; font-size: 13px; color: var(--muted); }
 .plan-tasks { padding: 18px; border-left: 1px solid var(--line); }
@@ -56,24 +56,56 @@
 .plan-task button > .due { background: none; border: 1px solid currentColor; padding: 1px 6px; }
 .plan-task span small { display: block; margin-top: 4px; color: var(--muted); font-size: 12px; }
 .plan-task s { color: var(--muted); }
+.plan-done { margin-top: 12px; }
+.plan-done summary { padding: 8px 0; cursor: pointer; color: var(--muted); font-size: 13px; font-weight: 600; }
+.plan-done summary:hover { color: var(--text); }
 .plan-tasks.all-tasks { border: 0; padding: 22px; }
 .all-tasks .plan-task button { font-size: 14px; }
 .plan-grid-scroll { overflow: auto; }
 .plan-week, .plan-month { display: grid; grid-template-columns: repeat(7, minmax(88px, 1fr)); }
-.plan-month { grid-template-rows: repeat(6,minmax(108px, 1fr)); }
+.plan-month { grid-template-rows: repeat(6, minmax(108px, auto)); }
 .plan-month > section, .plan-week > section { border: solid var(--line); border-width: 0 1px 1px 0; padding: 5px; min-width: 0; }
 .plan-month .outside { background: var(--chip); }
 .plan-date { display: block; padding: 3px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .is-today .plan-date { background: var(--text); color: var(--on-accent); }
 .plan-mini { display: block; width: 100%; margin-top: 4px; padding: 6px; overflow-wrap: anywhere; }
 .plan-mini small { display: block; color: var(--muted); }
-.plan-month .plan-mini { text-overflow: ellipsis; white-space: nowrap; padding: 2px 4px; font-size: 12px; }
-.plan-month .plan-mini small { display: inline; }
+.plan-month .plan-mini, .plan-month .plan-task span {
+  overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12px; line-height: 16px;
+}
+.plan-month .plan-mini { padding: 2px 4px; }
+.plan-month .plan-task { border: none; margin-top: 4px; gap: 5px; }
+.plan-month .plan-task input { width: 14px; height: 14px; }
+.plan-month .plan-task button { min-width: 0; padding: 2px 0; }
+.plan-month .plan-mini small, .plan-month .plan-task small { display: inline; margin: 0 2px 0 0; font-size: 11px; }
+@container (max-width: 990px) {
+  .plan-month .plan-mini, .plan-month .plan-task span {
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; white-space: normal;
+  }
+  .plan-month .plan-mini small, .plan-month .plan-task small { display: block; }
+  .plan-month > section { padding-inline: 3px; }
+  .plan-month .plan-task { align-items: flex-start; gap: 3px; }
+  .plan-month .plan-task input { margin-top: 3px; }
+  .plan-month .plan-date { padding-inline: 1px; font-size: 11px; }
+}
 .plan-more { color: var(--blue); font-size: 12px; padding: 2px; }
 .plan-week .plan-task { align-items: flex-start; gap: 5px; }
 .plan-week .plan-task input { margin-top: 10px; }
 .plan-week .plan-task button { min-width: 0; }
 .plan-week .plan-task small { margin: 0; }
+.plan-screen .editor:has(form) { padding-bottom: 0; scroll-padding-bottom: 72px; }
+.plan-screen .editor form > footer {
+  position: sticky; bottom: 0; z-index: 1; background: var(--canvas);
+  align-items: center; padding: 12px 0 18px; margin-top: -6px;
+}
+.plan-screen .editor footer [role=alert] { margin-right: auto; font-size: 13px; }
+@media (max-height: 640px) {
+  .plan-screen .editor:has(form) { padding: 14px 18px 0; max-height: 96vh; }
+  .plan-screen .editor form { gap: 9px; }
+  .plan-screen .editor label { gap: 4px; }
+  .plan-screen .editor :is(input:not([type=checkbox]), select, .date-field) { padding-block: 6px; min-height: 34px; }
+  .plan-screen .editor form > footer { margin-top: 0; padding: 8px 0 12px; }
+}
 .plan-clear { justify-self: start; margin: -6px 0 0; }
 .plan-fields { display: flex; gap: 12px; }
 .plan-fields label { flex: 1; }

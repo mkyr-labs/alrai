@@ -1,6 +1,6 @@
 # Planner
 
-Planner stores events, to-dos, repeat exceptions and pending requests in `Documents/Alrai/planner/planner.sqlite`. SQLite keeps a change and its approval together even when the CLI and hub are open at once. The plan uses local calendar dates and wall times. A 10:00 call stays at 10:00 when you travel. Monthly dates fall on the last day of shorter months, then return to the original date. Events can end at midnight. Reminders use minutes before the start and appear while the desktop is open.
+Planner stores events, to-dos, repeat exceptions and pending requests in `Documents/Alrai/planner/planner.sqlite`. SQLite keeps a change and its approval together even when the CLI and hub are open at once. The plan uses local calendar dates and wall times. A 10:00 call stays at 10:00 when you travel. Monthly dates fall on the last day of shorter months, then return to the original date. Events can end at midnight. Reminders use minutes before the start. When Alrai opens, it also shows missed reminders for items that have not started yet.
 
 ## Command line
 
@@ -18,7 +18,7 @@ alrai planner move ID 2026-12-29 10:00
 alrai planner done ID --on 2026-12-28
 ```
 
-Use IDs returned by add, list or search. For repeats, `--on` selects a single occurrence. The default is the next event or the most recent due date for a repeating to-do. Checking that date advances CLI search to the next outstanding date, even after several missed repeats. The hub keeps the tick visible so you can uncheck it or choose **Undo**. A moved occurrence becomes an independent item. Turning off a repeat keeps the selected item and earlier dates, including their completion history. Weekday repeats run Monday through Friday. Untimed, nonrepeating to-dos can omit the date and appear under **To-dos**.
+Use IDs returned by add, list or search. For repeats, `--on` selects a single occurrence. The default is the next event or the most recent due date for a repeating to-do. Checking that date advances CLI search to the next outstanding date, even after several missed repeats. The hub keeps the tick visible on the day you finish the task. Uncheck it or choose **Undo** to reopen it. Older finished tasks fold under **Done**. New ticks record the local completion date in the existing exception state (`done:YYYY-MM-DD`). Older ticks (`done`) use the due date for grouping. A moved occurrence becomes an independent item. Turning off a repeat keeps the selected item and earlier dates, including their completion history. Weekday repeats run Monday through Friday. Untimed, nonrepeating to-dos can omit the date and appear under **To-dos**.
 
 Use `alrai planner pending` to review proposals, then `alrai planner approve ID` or `alrai planner cancel ID`. A stale proposal cannot overwrite a newer edit.
 

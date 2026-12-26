@@ -47,8 +47,8 @@ export function Editor({ title, children, submit, close, save, danger, disabled,
     }}>
       <h2>{title}</h2>
       {children}
-      {error && <p role="alert">{error}</p>}
       <footer>
+        {error && <p role="alert">{error}</p>}
         <button type="button" className="btn" disabled={busy} onClick={cancel}>Cancel</button>
         <button className={danger ? "btn danger" : "btn primary"} disabled={disabled || busy}>
           {busy ? "Saving…" : submit}
