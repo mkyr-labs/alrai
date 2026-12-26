@@ -3,7 +3,7 @@ import { Lookup, database, id, label, localDay, mapPath, now, pages, readPage, t
 import { append, sessions, turns, type Turn } from './sessions.ts'
 import { schema } from './schema.ts'
 import { recall } from './recall.ts'
-import { matchStatement, substitute } from './statements.ts'
+import { changedDay, matchStatement, substitute } from './statements.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
 export type * from './types.ts'
@@ -185,10 +185,14 @@ export class Memory {
     const original = previous?.status === 'accepted' ? previous.afterText : previous?.beforeText
     // An unverified paragraph or compound sentence is never a safe replacement target.
     const simple = item.oldLine.length <= 240 && !/[,;|]|\b(and|also|but|plus)\b/i.test(item.oldLine)
-    const old = matchStatement(body, [original, prior?.text, simple ? item.oldLine : ''])
     if (matchStatement(body, [item.text])) return next
+    const mapOnly = !prior && !current.some(f => f.key === normalize(item.key))
+    const old = matchStatement(body, [original, prior?.text, simple ? item.oldLine : '']) ??
+      (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
+        ? changedDay(body, item.text) : undefined)
     const reason = item.reason.trim() || 'The member gave an updated detail.'
-    if (change || (prior && (old || item.replaces || previous?.status === 'accepted' || previous?.action === 'change'))) {
+    if (change || (mapOnly && additional && old) ||
+        (prior && (old || item.replaces || previous?.status === 'accepted' || previous?.action === 'change'))) {
       // A pending addition was never written, even if the page already has other notes.
       const waitingAdd = previous?.status === 'pending' && previous.action === 'add'
       if (item.action !== 'remove' && (!page || (!old && (waitingAdd || (!item.oldLine.trim() && !original))))) {

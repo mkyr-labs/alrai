@@ -26,8 +26,8 @@ export function Entry({ hub, quick = false }: { hub: Hub; quick?: boolean }) {
           void hub.send();
         }
       }} />
-    <button className="icon-button primary" aria-label="Send" title={hub.ready ? "Send" : "Set up an AI provider"}
-      onClick={hub.send} disabled={hub.busy || !hub.draft.trim()}>
+    <button className="icon-button primary" aria-label="Send" title={hub.checking ? "Checking provider…" : "Send"}
+      onClick={hub.send} disabled={hub.busy || hub.checking || !hub.draft.trim()}>
       <Icon name="send" />
     </button>
   </div>;

@@ -26,7 +26,7 @@
   align-items: center;
   margin-bottom: 12px;
 }
-.box h2::before, .factLine::before {
+.box h2::before, .mapPage .reply :is(p, ul li)::before {
   content: "";
   width: 5px;
   height: 5px;
@@ -109,8 +109,12 @@
 .pageHead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 4px; }
 .pageHead h2 { font: 600 24px var(--display); letter-spacing: -.02em; margin-right: auto; }
 .mapPage .caption { margin: 16px 0 8px; }
-.factLine { display: flex; gap: 10px; align-items: baseline; padding: 9px 0; border-bottom: 1px solid var(--line); font-size: 13.5px; white-space: pre-wrap; }
-.factLine::before { background: var(--text); transform: rotate(45deg) translateY(-2px); }
+.mapPage .reply { font-size: 13.5px; overflow-wrap: anywhere; }
+.mapPage .reply ul { padding: 0; list-style: none; margin-top: 0; }
+.mapPage .reply :is(p, ul li) {
+  position: relative; margin-top: 0; padding: 9px 0 9px 15px; border-bottom: 1px solid var(--line);
+}
+.mapPage .reply :is(p, ul li)::before { position: absolute; top: 17px; left: 1px; background: var(--text); }
 .links { display: flex; flex-wrap: wrap; gap: 6px; }
 .links:empty { display: none; }
 .links button, .links span {

@@ -3,6 +3,7 @@ import { starters, type Page } from "../shared";
 import { date, tabs, type Hub } from "./model";
 import { AddAll, Editor, Review } from "./Review";
 import { Facts } from "./Facts";
+import { Markdown } from "./Markdown";
 
 function Setup({ hub }: { hub: Hub }) {
   const [starter, choose] = useState<keyof typeof starters>("Creator");
@@ -129,7 +130,7 @@ function MapPage({ hub, page, edit }: { hub: Hub; page: Page; edit: (action: Edi
   const items = hub.data.suggestions.filter(s => s.about === page.address);
   const canRemove = !hub.data.pages.some(p => p.address.startsWith(page.address + "/"));
   const atLimit = page.address.split("/").length === 4;
-  const lines = page.text.split(/\r?\n/).filter(line => line.trim());
+  const notes = page.text.replace(/\[\[(map:[^\]]+)\]\]/g, (_, key) => hub.title(key));
   return <div className="mapBody">
     <nav className="mapSide" aria-label="Map">
       <Tree hub={hub} selected={page} />
@@ -148,10 +149,8 @@ function MapPage({ hub, page, edit }: { hub: Hub; page: Page; edit: (action: Edi
       </div>
       <p className="hint">Last edited {date(page.modified)}</p>
       <h3 className="caption">What Alrai should know</h3>
-      {!lines.length && <button className="subtle" onClick={() => edit("edit")}>+ Write your first note</button>}
-      {lines.map((line, i) => <div className="factLine" key={i}>
-        <span>{line.replace(/^\s*[-*] /, "").replace(/\[\[(map:[^\]]+)\]\]/g, (_, key) => hub.title(key))}</span>
-      </div>)}
+      {notes.trim() ? <Markdown text={notes} />
+        : <button className="subtle" onClick={() => edit("edit")}>+ Write your first note</button>}
       <h3 className="caption">Linked</h3>
       {!page.related.length && <p className="hint">Links to and from this page will appear here.</p>}
       <div className="links">{page.related.map(({ address, missing }) =>

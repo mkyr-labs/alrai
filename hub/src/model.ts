@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { providers, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
+import { available, providers, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
 import { initialChat, initialPage, isSection, type Destination } from "./navigation";
+import { memoryText } from "./memoryText";
 
 export function date(at: string | number) {
   return new Date(at).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
@@ -31,6 +32,9 @@ export function useModel() {
   const [session, setSession] = useState<string>(() => crypto.randomUUID());
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [readiness, setReadiness] = useState<Readiness | "Checking…">("Checking…");
+  const [setupNeeded, setSetupNeeded] = useState(false);
+  const [checking, setChecking] = useState(false);
+  const attempt = useRef(0);
   const [checkNo, setCheckNo] = useState(0);
   const [busy, setBusy] = useState(false);
   const lock = useRef(false);
@@ -54,7 +58,12 @@ export function useModel() {
     try {
       if (!window.alrai) throw new Error("Open Alrai on your desktop to use your chats and memory.");
       const next = await window.alrai.overview(session);
-      if (ticket === request.current) setData(next);
+      if (ticket === request.current) setData({
+        ...next,
+        facts: next.facts.map(f => ({ ...f, text: memoryText(f.text) })),
+        episodes: next.episodes.map(e => ({ ...e, summary: memoryText(e.summary) })),
+        suggestions: next.suggestions.map(s => ({ ...s, reason: memoryText(s.reason) })),
+      });
     } catch (e) { setError(errorText(e)); }
   }, [session]);
 
@@ -92,6 +101,8 @@ export function useModel() {
   }, [notice]);
 
   function navigate(id: Destination) {
+    attempt.current++;
+    setSetupNeeded(false);
     setNotice("");
     if (display === "full" || isSection(id) || window.innerWidth < 940) setDisplay("closed");
     setPage(id);
@@ -106,6 +117,7 @@ export function useModel() {
   }
 
   function showChat(next = session, full = true) {
+    attempt.current++;
     setNotice("");
     if (next !== session) {
       setSession(next);
@@ -141,7 +153,10 @@ export function useModel() {
   }
 
   const draft = drafts[session] ?? "";
-  function write(text: string) { setDrafts(old => ({ ...old, [session]: text })); }
+  function write(text: string) {
+    attempt.current++;
+    setDrafts(old => ({ ...old, [session]: text }));
+  }
 
   function ask(text: string) {
     if (text) write(draft ? draft + "\n" + text : text);
@@ -149,14 +164,26 @@ export function useModel() {
   }
 
   async function send() {
-    if (!draft.trim() || lock.current) return;
-    if (data?.needsChoice || readiness !== "Ready") {
+    if (!draft.trim() || lock.current || checking || !data) return;
+    setError("");
+    let status = readiness;
+    if (!data.needsChoice && !available(status)) {
+      // The member may have started the server since the last status check.
+      const ticket = ++attempt.current;
+      setChecking(true);
+      try { status = await window.alrai.providerStatus(data.settings); }
+      catch { status = data.settings.provider === "local" ? "Not running" : "Not found"; }
+      finally { setChecking(false); }
+      if (ticket !== attempt.current) return;
+      setReadiness(status);
+    }
+    if (data.needsChoice || !available(status)) {
       navigate("providers");
+      setSetupNeeded(true);
       return;
     }
     ask("");
     write("");
-    setError("");
     try { await window.alrai.chat(session, draft); }
     catch (e) { restore(session, draft); setError(errorText(e)); recheck(); }
   }
@@ -166,7 +193,7 @@ export function useModel() {
     catch (e) { setError(errorText(e)); }
   }
 
-  const ready = readiness === "Ready" && !data?.needsChoice;
+  const ready = available(readiness) && !data?.needsChoice;
   const provider = data?.settings.provider;
   const status = !provider || data?.needsChoice ? "Choose an AI provider" :
     providers[provider] + " · " + readiness + (ready ?
@@ -189,7 +216,7 @@ export function useModel() {
 
   return { data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
     busy, change, error, setError, notice, setNotice, status, title, path, refresh, draft, write,
-    ask, session, showChat, input, send, stop, readiness, ready, recheck };
+    ask, session, showChat, input, send, stop, readiness, ready, recheck, checking, setupNeeded };
 }
 
 export type Hub = ReturnType<typeof useModel> & { data: Snapshot };

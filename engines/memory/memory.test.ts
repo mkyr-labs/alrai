@@ -47,6 +47,21 @@ async function say(memory: Memory, message: string, session: string) {
   })
 }
 
+test('a new invoice day after Forget changes the existing Map line even when extracted as an add', async t => {
+  const { memory, home } = fixture(t)
+  await say(memory, 'Pit wants invoices on the 1st', 'first')
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  memory.forget(memory.facts()[0]!.id)
+  assert.equal(readPage(home, pit)!.text, 'Invoices on the 1st\n')
+  await say(memory, 'Pit now wants invoices on the 15th', 'second')
+  const change = memory.suggestions()[0]!
+  assert.equal(change.action, 'change')
+  assert.equal(change.beforeText, 'Invoices on the 1st')
+  assert.equal(readPage(home, pit)!.text, 'Invoices on the 1st\n')
+  memory.decide(change.id, 'accept')
+  assert.equal(readPage(home, pit)!.text, 'Invoices on the 15th\n')
+})
+
 test('a correction survives a missing bullet, extra spaces and a full stop in the quote', async t => {
   const { memory, home } = fixture(t)
   writePage(home, pit, '- Invoices   on the 1st\nKeep this line')

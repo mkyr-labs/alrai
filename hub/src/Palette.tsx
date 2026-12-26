@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Icon } from "./Icon";
 import { plain } from "./Markdown";
+import { memoryText } from "./memoryText";
 import type { Result } from "../shared";
 import { date, errorText, type Hub } from "./model";
 import { pages, pageIds, sections, sectionIds, type Destination } from "./navigation";
@@ -27,7 +28,7 @@ export function Palette({ close, navigate, hub }: Props) {
   const term = query.trim();
   const matchedFacts = hub.data.facts.filter(f => results.some(r => r.address === "memory:" + f.id));
   function sourceFor(address: string) {
-    return matchedFacts.find(f => f.source === address && f.text.startsWith(hub.title(address)));
+    return matchedFacts.find(f => f.source === address && f.text.startsWith(hub.title(address).replace(/…$/, "")));
   }
   function heading(address: string) {
     if (!address.startsWith("chat:")) return hub.title(address);
@@ -39,7 +40,7 @@ export function Palette({ close, navigate, hub }: Props) {
     if (fact) return fact.validUntil ? "Replaced " + date(fact.validUntil) : "Remembered " + date(fact.created);
     const chat = hub.data.chats.find(c => c.address === address);
     if (chat) return date(chat.at) + " · " + (sourceFor(address) ? "Open original chat" : plain(chat.preview));
-    return text.replace(/^\d{4}-\d\d-\d\d /gm, "");
+    return address.startsWith("memory:") ? memoryText(text.replace(/^\d{4}-\d\d-\d\d /gm, "")) : plain(text);
   }
   const matches = [
     ...results.map(({ address }) => ({

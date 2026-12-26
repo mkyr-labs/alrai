@@ -1,9 +1,10 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } from "electron";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dataHome, localDay, now } from "@alrai/kit";
 import { Memory } from "@alrai/memory";
 import { actions } from "./service.ts";
+import { providers } from "../shared.ts";
 
 const dist = join(import.meta.dirname, "../dist");
 const index = join(dist, "index.html");
@@ -11,6 +12,17 @@ const index = join(dist, "index.html");
 function localFile(base: string, url: string) {
   try { return relative(base, fileURLToPath(url)); }
   catch { return undefined; }
+}
+
+// Neither the renderer nor model output can supply a URL.
+async function openInstall(provider: "claude" | "codex") {
+  if (provider !== "claude" && provider !== "codex") throw new Error("Choose Claude Code or Codex.");
+  const url = provider === "claude" ? "https://code.claude.com/docs/en/quickstart" : "https://learn.chatgpt.com/docs/codex/cli";
+  const { response } = await dialog.showMessageBox(BrowserWindow.getAllWindows()[0]!, {
+    type: "question", message: "Open the " + providers[provider] + " install page in your browser?",
+    detail: url, buttons: ["Cancel", "Open in browser"], defaultId: 0, cancelId: 0,
+  });
+  if (response === 1) await shell.openExternal(url);
 }
 
 function connect() {
@@ -25,7 +37,7 @@ function connect() {
   const service = actions(memory, update => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:chat-update", update);
   });
-  for (const [name, run] of Object.entries(service)) {
+  for (const [name, run] of Object.entries({ ...service, openInstall })) {
     ipcMain.handle("alrai:" + name, async (event, ...args) => {
       if (event.senderFrame !== event.sender.mainFrame || localFile(index, event.senderFrame.url) !== "") {
         throw new Error("Open Alrai to do this.");

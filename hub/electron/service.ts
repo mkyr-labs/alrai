@@ -3,7 +3,7 @@ import { installed, localProvider, selectedProvider } from "@alrai/ai";
 import { chat } from "@alrai/assistant";
 import { headerLinks, id, localDay, mapPath, now, pathIn, readPage, removeLeaf, save, writePage } from "@alrai/kit";
 import { Memory, sessions, turns } from "@alrai/memory";
-import { providers, starters, type Settings, type Readiness, type Job, type ChatUpdate } from "../shared.ts";
+import { available, providers, starters, type Settings, type Readiness, type Job, type ChatUpdate } from "../shared.ts";
 
 function string(value: unknown) {
   if (typeof value !== "string") throw new Error("Enter text.");
@@ -43,7 +43,7 @@ function select(settings: Settings) {
 
 async function providerStatus(input: Settings): Promise<Readiness> {
   const { provider, server } = preferences(input);
-  if (provider !== "local") return installed(provider) ? "Ready" : "Not found";
+  if (provider !== "local") return installed(provider) ? "Found" : "Not found";
   try {
     const response = await fetch(new URL("/health", server), {
       redirect: "error", signal: AbortSignal.timeout(2500),
@@ -196,7 +196,7 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
     },
     async configure(input: Settings) {
       const next = preferences(input);
-      if (await providerStatus(next) !== "Ready") throw new Error(unavailable(next.provider));
+      if (!available(await providerStatus(next))) throw new Error(unavailable(next.provider));
       if (active) throw new Error("Finish or stop the current chat before switching providers.");
       save(pathIn(home, "hub/providers.json"), JSON.stringify(next, null, 2));
       select(next);

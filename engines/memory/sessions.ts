@@ -53,6 +53,14 @@ export function append(home: string, turn: Turn) {
   }
 }
 
+function chatTitle(message: string) {
+  const text = message.replace(/\s+/g, ' ').trim()
+  if (text.length <= 80) return text
+  const start = text.slice(0, 80)
+  const space = start.lastIndexOf(' ')
+  return (space > 0 ? start.slice(0, space) : Array.from(start).slice(0, 79).join('')) + '…'
+}
+
 export function sessions(home: string, warn = console.warn): (Item & { last: Turn })[] {
   const dir = pathIn(home, 'chat')
   if (!existsSync(dir)) return []
@@ -69,7 +77,7 @@ export function sessions(home: string, warn = console.warn): (Item & { last: Tur
       }
       if (!log.length) return []
       return {
-        address: 'chat:' + session, title: log[0]?.user.slice(0, 80) || session, file: file(session), last: log.at(-1)!,
+        address: 'chat:' + session, title: chatTitle(log[0]!.user) || session, file: file(session), last: log.at(-1)!,
         text: log.map(t => [t.at, t.user, t.answer].join('\n')).join('\n'),
         links: [...new Set(log.flatMap(t => t.links))]
       }

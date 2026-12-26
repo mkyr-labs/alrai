@@ -14,7 +14,8 @@ export type Settings = {
 };
 
 export const providers = { claude: "Claude Code", codex: "Codex", local: "Local" };
-export type Readiness = "Ready" | "Not found" | "Not running";
+export type Readiness = "Ready" | "Found" | "Not found" | "Not running";
+export const available = (status: string) => status === "Ready" || status === "Found";
 export type Job = { id: string; session: string; message: string; reply?: string };
 export type ChatUpdate = {
   jobs: Job[];
@@ -34,7 +35,7 @@ export type Bridge = {
   [K in keyof Actions]: (
     ...args: Parameters<Actions[K]>
   ) => Promise<Awaited<ReturnType<Actions[K]>>>;
-};
+} & { openInstall(provider: "claude" | "codex"): Promise<void> };
 
 declare global {
   interface Window { alrai: Bridge }

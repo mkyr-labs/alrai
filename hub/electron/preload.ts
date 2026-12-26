@@ -15,6 +15,7 @@ const bridge: Bridge = {
   chat: invoke("chat"),
   stop: invoke("stop"),
   providerStatus: invoke("providerStatus"),
+  openInstall: invoke("openInstall"),
   setup: invoke("setup"),
   add: invoke("add"),
   edit: invoke("edit"),

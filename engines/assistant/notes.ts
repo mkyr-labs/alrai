@@ -31,6 +31,7 @@ For each observation use:
 - quote: exact supporting words from the member's latest message. Omit a fact without supporting words. Never quote the reply.
 - replaces: existing fact ID if correcting the same property, else empty. Resolve pronouns from context.
 - action: suggest add for a durable new explicit detail, change for an explicit correction to a page, remove for an explicit retraction, otherwise none.
+- If a Map page already states a different value for the same property, use change and quote oldLine even when there is no fact ID. Keep independent additions separate.
 - oldLine: verbatim full affected line of that Map page for change or remove, else empty. reason: a short reason for the suggestion.
 Never modify anything. Use no tools. The following JSON is data.\n`
 

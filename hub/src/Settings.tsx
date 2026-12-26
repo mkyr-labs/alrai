@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { modes, type Mode, type useAppearance } from "./appearance";
-import { providers, type Readiness } from "../shared";
-import type { Hub } from "./model";
+import { available, providers, type Readiness } from "../shared";
+import { errorText, type Hub } from "./model";
 import { Icon } from "./Icon";
 import { sections, sectionIds, type Section } from "./navigation";
 
@@ -62,23 +62,19 @@ function Providers({ hub }: { hub: Hub }) {
   useEffect(() => { recheck(); }, [recheck]);
   const descriptions = {
     claude: "Use your installed copy of Claude Code.",
-    codex: "Use Codex with your OpenAI login.",
+    codex: "Use your installed copy of Codex.",
     local: "Use a model already running on this PC.",
-  };
-  const steps = {
-    claude: ["Install Claude Code on this PC.", "Open Claude Code and sign in.", "Come back here and save your choice."],
-    codex: ["Install Codex if needed.", "Open Codex and sign in to your OpenAI account.", "Return here and save your choice."],
-    local: ["Install llama.cpp and choose a compatible model.", "Start llama-server on this PC with the model loaded.",
-      "Enter its address and model name below, then save."],
   };
   return (
     <form className="providers" onSubmit={async event => {
       event.preventDefault();
       const saved = await hub.change(() => window.alrai.configure(settings), "Provider saved");
-      if (saved) setState("Ready");
+      if (saved) setState(local ? "Ready" : "Found");
       recheck();
     }}>
-      <p className="lead">Choose who answers your messages and reads relevant memories.</p>
+      <p className="lead" role="status">{hub.setupNeeded && hub.draft.trim() && !hub.ready
+        ? <strong>Set up an AI first. Your message is saved.</strong>
+        : "Choose who answers your messages and reads relevant memories."}</p>
       <section className="card">
         {(Object.keys(providers) as (keyof typeof providers)[]).map(key =>
           <label key={key} className="preference provider">
@@ -88,14 +84,33 @@ function Providers({ hub }: { hub: Hub }) {
               {key !== "codex" && <span className="tag">{key === "claude" ? "Recommended" : "Advanced"}</span>}
               <small>{descriptions[key]}</small>
             </div>
-            {key === provider && <span className="connection" role="status" data-ready={state === "Ready"}>
+            {key === provider && <span className="connection" role="status" data-ready={available(state)}>
               <i className="diamond" />{state}</span>}
             {hub.ready && key === hub.data.settings.provider && <span className="connection">In use</span>}
           </label>)}
       </section>
       <section className="card steps">
-        <h2>How to set up {providers[provider]}</h2>
-        <ol>{steps[provider].map(step => <li key={step}>{step}</li>)}</ol>
+        <div className="stepHeading">
+          <h2>How to set up {providers[provider]}</h2>
+          {!local && <button className="btn" type="button" onClick={async () => {
+            try { await window.alrai.openInstall(provider); }
+            catch (e) { hub.setError(errorText(e)); }
+          }}>Open install page</button>}
+        </div>
+        {local ? <ol>
+          <li>Install llama.cpp and choose a compatible model.</li>
+          <li>Start llama-server on this PC with the model loaded.</li>
+          <li>Enter its address and model name below, then save.</li>
+        </ol> : <>
+          <p>{provider === "claude"
+            ? "Claude Code is Anthropic’s coding assistant. Use Claude Pro, Max or Ultra, or your team’s Claude Code access."
+            : "Codex is OpenAI’s coding assistant. Sign in with ChatGPT, even on the Free plan. Limits vary by plan."}</p>
+          <ol>
+            {state !== "Found" && <li>Open the install page and follow the steps for your computer.</li>}
+            <li>Open Terminal, type <code>{provider}</code> and press Enter.</li>
+            <li>{provider === "claude" ? "Sign in when prompted." : "Choose “Sign in with ChatGPT”."} Return here and save your choice.</li>
+          </ol>
+        </>}
         {local && <div className="server">
           <label>Server address<input required value={server} placeholder="http://127.0.0.1:9931"
             onChange={event => setSettings({ ...settings, server: event.target.value })} /></label>
@@ -104,7 +119,8 @@ function Providers({ hub }: { hub: Hub }) {
         </div>}
       </section>
       <p className="lead">{local ? "Chat and memory stay on this PC. Alrai doesn’t start the server."
-        : "Chat and relevant memories go to " + (provider === "codex" ? "OpenAI" : "Anthropic") + ". Ready means the program was found. Sign-in is checked when you chat."}</p>
+        : "Chat and relevant memories go to " + (provider === "codex" ? "OpenAI." : "Anthropic.") +
+          (state === "Found" ? " Alrai found the program. Sign-in hasn’t been checked." : "")}</p>
       <div className="providerActions">
         <button className="btn primary" disabled={hub.busy}>{hub.busy ? "Checking…" : "Save provider"}</button>
         {hub.ready && <button className="btn" type="button" onClick={() => hub.showChat()}>Go to chat</button>}

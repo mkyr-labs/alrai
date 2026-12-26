@@ -25,6 +25,20 @@ export function matchStatement(text: string, candidates: unknown[]) {
   }
 }
 
+// After Forget there is no fact ID to match. For a missed date correction,
+// require a unique complete note with only its day of the month changed.
+export function changedDay(text: string, next: string) {
+  const day = /\b(?:[1-9]|[12]\d|3[01])(?:st|nd|rd|th)\b/g
+  function pattern(line: string) {
+    const note = key(line)
+    if (note.match(day)?.length === 1 && /\p{L}/u.test(note.replace(day, ''))) return note.replace(day, '#')
+  }
+  const target = pattern(next)
+  if (!target) return
+  const matches = statements(text).filter(part => pattern(part.source) === target)
+  if (matches.length === 1) return matches[0]!.source
+}
+
 // Require an exact match again at approval time. Never replace a partial word or a changed statement.
 export function locate(text: string, before: string) {
   const matches = statements(text).filter(p => p.source === before)
