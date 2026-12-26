@@ -1,0 +1,220 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { Lookup, database, id, label, mapPath, now, pages, readPage, transaction, writePage, type Item, type Related } from '@alrai/kit'
+import { append, sessions, turns, type Turn } from './sessions.ts'
+import { schema } from './schema.ts'
+import { recall } from './recall.ts'
+import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
+
+export type * from './types.ts'
+export type { Turn }
+
+const file = 'memory/memory.sqlite'
+const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
+const lines = (text: string) => text.split(/\r?\n/)
+
+export class Memory {
+  readonly home: string
+  readonly db: DatabaseSync
+  readonly index: Lookup
+
+  constructor(home: string) {
+    this.home = home
+    this.db = database(home, file)
+    this.db.exec(schema)
+    this.index = new Lookup(home)
+    this.refresh()
+  }
+
+  close() {
+    this.db.close()
+    this.index.close()
+  }
+
+  facts(history = false): Fact[] {
+    return this.db.prepare('SELECT * FROM facts ' + (history ? '' : 'WHERE validUntil IS NULL ') +
+      'ORDER BY created DESC, rowid DESC').all() as unknown as Fact[]
+  }
+
+  suggestions(): Suggestion[] {
+    return this.db.prepare("SELECT * FROM suggestions WHERE status='pending' ORDER BY rowid").all() as unknown as Suggestion[]
+  }
+
+  private currentSummaries() {
+    return this.db.prepare(`SELECT * FROM summaries s WHERE NOT EXISTS (
+      SELECT 1 FROM mentions m JOIN facts f ON m.fact=f.id WHERE m.turn=s.turn AND f.validUntil IS NOT NULL
+    ) ORDER BY at DESC,rowid DESC`).all()
+  }
+
+  episodes(current = false): Episode[] {
+    const groups = new Map<string, Episode>()
+    const rows = current ? this.currentSummaries() : this.db.prepare('SELECT * FROM summaries ORDER BY at DESC,rowid DESC').all()
+    for (const row of rows) {
+      const session = String(row.session)
+      const day = String(row.at).slice(0, 10)
+      for (const scope of ['session', 'day'] as const) {
+        const name = scope === 'session' ? session : day
+        const id = scope + '-' + name
+        const item = groups.get(id) ?? { id, scope, name, summary: '', at: String(row.at), sources: [] as string[] }
+        if (item.summary.length < 1200) item.summary = (item.summary + '\n' + day + ' ' + row.summary).trim().slice(0, 1200)
+        if (!item.sources.includes('chat:' + session)) item.sources.push('chat:' + session)
+        groups.set(id, item)
+      }
+    }
+    return [...groups.values()]
+  }
+
+  refresh(rebuild = false) {
+    const today = now(this.home).slice(0, 10)
+    if (this.db.prepare("SELECT value FROM state WHERE name='night'").get()?.value !== today) this.reflect()
+    const facts: Item[] = this.facts(true).map(f => ({
+      address: 'memory:' + f.id, title: label(f.about) + ' • ' + f.key, file,
+      text: f.text + (f.validUntil ? ' [replaced ' + f.validUntil + ']' : ''),
+      links: [f.about, f.source, ...(f.replacedBy ? ['memory:' + f.replacedBy] : [])]
+    }))
+    const episodes: Item[] = this.episodes().map(e => ({
+      address: 'memory:' + e.id, title: e.scope + ' ' + e.name, text: e.summary, file, links: e.sources
+    }))
+    this.index.sync([...pages(this.home), ...sessions(this.home), ...facts, ...episodes], rebuild)
+  }
+
+  recent(session: string) {
+    const allowed = new Set(this.currentSummaries().filter(row => row.session === session).map(row => row.turn))
+    return turns(this.home, session).filter(t => allowed.has(t.id)).slice(-6)
+      .map(t => ({ user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
+  }
+
+  recall(question: string, budget = 2000, related?: Related) {
+    return recall(this, question, budget, related)
+  }
+
+  // A single, immutable log record contains both messages. Models cannot write files.
+  remember(turn: Turn, notes: Notes, context: Context, mentioned: string[] = []) {
+    append(this.home, turn)
+    transaction(this.db, () => {
+      this.db.prepare('INSERT INTO summaries VALUES (?,?,?,?)').run(turn.id, turn.session, turn.at, notes.summary)
+      for (const fact of context.facts) this.db.prepare('UPDATE facts SET lastUsed=? WHERE id=?').run(turn.at, fact.id)
+      for (const key of mentioned) this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE id=?').run(key)
+      const mention = this.db.prepare('INSERT OR IGNORE INTO mentions SELECT ?,id FROM facts WHERE id=? AND validUntil IS NULL')
+      for (const item of notes.facts) {
+        const key = this.observe(turn, item, context)
+        if (key) mention.run(turn.id, key)
+      }
+      for (const f of context.facts) mention.run(turn.id, f.id)
+    })
+    this.refresh()
+  }
+
+  private observe(turn: Turn, item: Observation, context: Context) {
+    const about = mapPath(item.about)
+    const explicit = !!item.quote.trim() && normalize(turn.user).includes(normalize(item.quote))
+    const current = this.facts().filter(f => f.about === about)
+    const target = current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id))
+    const key = target?.key ?? normalize(item.key)
+    const prior = target ?? current.find(f => f.key === key || normalize(f.text) === normalize(item.text))
+    const at = turn.at
+    if (prior && normalize(prior.text) === normalize(item.text)) {
+      this.db.prepare(`UPDATE facts SET confidence=max(confidence,?), explicit=max(explicit,?),
+        days=days+(substr(lastSeen,1,10) < substr(?,1,10)), lastSeen=max(lastSeen,?) WHERE id=?`)
+        .run(item.confidence, Number(explicit), at, at, prior.id)
+      return prior.id
+    }
+    if (prior && (at < prior.validFrom || (!explicit && (prior.explicit || prior.confidence > item.confidence)))) return
+
+    const next = id('f')
+    if (prior) this.replace(prior.id, next, at)
+    this.db.prepare(`INSERT INTO facts(id,about,key,kind,text,source,turn,created,validFrom,confidence,lastSeen,explicit)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(next, about, key, item.kind, item.text, 'chat:' + turn.session,
+        turn.id, at, at, item.confidence, at, Number(explicit))
+
+    const page = readPage(this.home, about)
+    const body = lines(page?.text ?? '')
+    const accepted = prior && this.db.prepare("SELECT afterText FROM suggestions WHERE fact=? AND status='accepted'").get(prior.id)
+    const old = [accepted?.afterText, prior?.text, item.oldLine].find(v => v && body.includes(String(v)))
+    if (!explicit || body.includes(item.text)) return next
+    if (old && (prior || item.action === 'change' || item.action === 'remove')) {
+      this.propose(next, item.action === 'remove' ? 'remove' : 'change', String(old), item.reason, true)
+    } else if (item.action === 'add' || (prior && !page)) {
+      this.propose(next, 'add', '', item.reason, false)
+    }
+    return next
+  }
+
+  private replace(old: string, next: string, at: string) {
+    this.db.prepare('UPDATE facts SET validUntil=?, replacedBy=?, profile=0 WHERE id=?').run(at, next, old)
+    this.db.prepare("UPDATE suggestions SET status='superseded' WHERE fact=? AND status='pending'").run(old)
+  }
+
+  private propose(fact: string, action: Action, before: string, reason: string, correction: boolean) {
+    this.db.prepare(`INSERT INTO suggestions(id,fact,about,action,beforeText,afterText,reason,source,turn,correction)
+      SELECT ?,id,about,?,?,CASE WHEN ?='remove' THEN '' ELSE text END,?,source,turn,? FROM facts WHERE id=?`)
+      .run(id('p'), action, before, action, reason, Number(correction), fact)
+  }
+
+  decide(key: string, decision: 'accept' | 'reject', edited?: string) {
+    const change = transaction(this.db, () => {
+      const s = this.suggestions().find(v => v.id === key)
+      if (!s) throw new Error('No pending suggestion with that ID.')
+      if (decision === 'reject') {
+        this.db.prepare("UPDATE suggestions SET status='rejected' WHERE id=?").run(key)
+        return s
+      }
+      const page = readPage(this.home, s.about)
+      const old = page?.text ?? ''
+      const after = edited?.trim() ?? s.afterText
+      if ((!after && s.action !== 'remove') || /[\r\n]/.test(after)) throw new Error('Use one nonempty line.')
+      let text: string
+      if (s.action === 'add') {
+        text = lines(old).includes(after) ? old : old + (old && !old.endsWith('\n') ? '\n' : '') + after + '\n'
+      } else {
+        const matches = lines(old).filter(line => line === s.beforeText)
+        if (matches.length !== 1) throw new Error('Page changed or line is ambiguous. Review the page before editing.')
+        text = old.split(/(?<=\n)/).map(line => {
+          if (line.replace(/\r?\n$/, '') !== s.beforeText) return line
+          return after ? after + line.slice(s.beforeText.length) : ''
+        }).join('')
+      }
+      writePage(this.home, s.about, text)
+      this.db.prepare("UPDATE suggestions SET status='accepted', afterText=? WHERE id=?").run(after, key)
+      return s
+    })
+    this.refresh()
+    return change.about
+  }
+
+  forget(key: string) {
+    transaction(this.db, () => {
+      const fact = this.facts(true).find(f => f.id === key)
+      if (!fact) throw new Error('Unknown fact.')
+      this.db.prepare('DELETE FROM summaries WHERE turn IN (SELECT turn FROM mentions WHERE fact=?)').run(key)
+      this.db.prepare('DELETE FROM facts WHERE id=?').run(key)
+      this.db.prepare('UPDATE facts SET replacedBy=NULL WHERE replacedBy=?').run(key)
+    })
+    this.refresh()
+  }
+
+  reflect() {
+    const at = now(this.home)
+    transaction(this.db, () => {
+      const seen = new Map<string, Fact>()
+      this.db.exec('UPDATE facts SET profile=0 WHERE profile=1')
+      let count = 0
+      for (const f of this.facts()) {
+        const key = f.about + '\n' + normalize(f.text)
+        const later = seen.get(key)
+        if (later) {
+          this.replace(f.id, later.id, later.validFrom)
+          continue
+        }
+        seen.set(key, f)
+        const age = (Date.parse(at) - Date.parse(f.lastSeen)) / 86400000
+        if (f.days < 2 || f.confidence < 0.8 || age > 60 || !['preference', 'pattern'].includes(f.kind)) continue
+        if (count++ < 6) this.db.prepare('UPDATE facts SET profile=1 WHERE id=?').run(f.id)
+        if (!this.db.prepare('SELECT 1 FROM suggestions WHERE fact=?').get(f.id)
+            && !lines(readPage(this.home, f.about)?.text ?? '').includes(f.text)) {
+          this.propose(f.id, 'add', '', 'Repeated on ' + f.days + ' different days.', false)
+        }
+      }
+      this.db.prepare("INSERT OR REPLACE INTO state VALUES ('night', ?)").run(at.slice(0, 10))
+    })
+  }
+}
