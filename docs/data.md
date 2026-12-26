@@ -22,9 +22,9 @@ npm run alrai -- memory show
 npm run alrai -- memory suggestions
 ```
 
-Only accept a suggestion after checking its text. Each chat uses the selected AI account. Other commands run locally. Without `--session`, chat uses one session per UTC day. Session names use lower-case letters, digits, hyphens and underscores.
+Only accept a suggestion after checking its text. Each chat uses the selected AI provider. Other commands run locally. Without `--session`, chat uses one session per local day. Session names use lower-case letters, digits, hyphens and underscores.
 
-All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the home's saved `.clock`, then the computer clock. Use an ISO date (midnight UTC) or a timestamp with a zone. Unset the override before using `clock set` or `clock reset`. A clock change advances a simulation. It does not roll back data. Use a fresh home to replay a block.
+All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the home's saved `.clock`, then the computer clock. Use an ISO date (local midnight) or a timestamp with a zone. Records keep UTC instants. `kit.localDay()` uses the computer's time zone for calendar days. Unset the override before using `clock set` or `clock reset`. A clock change advances a simulation. It does not roll back data. Use a fresh home to replay a block.
 
 ## What owns each record
 
@@ -49,16 +49,16 @@ See [[map:business/finance]].
 
 Use `alrai map list`, `map show <address>` or `map set <address> "complete page body" [links...]`. Setting a page replaces the body. Hand edits are read again on the next command. Use `links <address>` for links in both directions. Each child links to its parent. A removed target shows as missing and the originating data stays intact.
 
-`search "words"` uses SQLite FTS5. Each refresh reads source files and updates changed lookup entries. `index rebuild` repopulates the index from all current sources. The lookup already includes Map pages, chats, memory facts and episodes. New plugins can supply the same `Item` shape to the shared indexing step.
+`search "words"` uses SQLite FTS5. Each refresh reads source files and updates changed lookup entries. `index rebuild` repopulates the index from all current sources. Alrai replaces a corrupt lookup database automatically. It skips malformed pages and chat lines with a warning and leaves the originals in place. The lookup includes Map pages, chats, memory facts and episodes. New plugins can supply the same `Item` shape to the shared indexing step.
 
 ## Two owners, one answer
 
-1. The assistant may suggest an **add**, **change** or **remove** with a reason, a source and an exact old line when needed. `memory suggestions` lists pending changes. Use `memory accept <id>`, `memory accept <id> "edited line"` or `memory reject <id>`. The old line must still occur exactly once for a change or removal. All other lines are preserved.
+1. The assistant may suggest an **add**, **change** or **remove** with a reason and a source. `memory suggestions` lists pending changes. Use `memory accept <id>`, `memory accept <id> "edited line"` or `memory reject <id>`. Alrai ignores bullets and spacing when locating a line. To approve a change or removal, the original line must still occur exactly once. An unmatched correction stays pending for manual review.
 2. The Map wins over Alrai's guesses. An explicit correction from the member in chat takes effect in answers immediately. If the Map still says “1st” and the member says “15th”, use the 15th and mention the discrepancy once. The change waits for approval. Approval updates the page and ends the discrepancy. Inferred facts cannot supersede explicit facts.
 3. **Remember** records a short summary and extracted facts after the turn. Each fact carries its own ID, subject address, property key, kind, text, source, creation time, validity interval, successor, confidence and last-use time. A new value for the same property closes the old interval and links it to the successor. A repeated observation reinforces the existing fact.
-4. **Recall** ranks current facts with keywords, Map area, direct links, recency and confidence. It includes a short profile, relevant pages and dated episodes. Summaries tied to superseded facts stay out of current answers. The default estimated memory budget is 2,000 tokens at three UTF-8 bytes per token. Recent exchanges in the same session are separate. A `Related` function may contribute address matches later for meaning search.
-5. **Reflect** runs locally on the first command of a new UTC day, including after missed nights. It consolidates duplicates and uses the active version of each property. Up to six preferences or patterns seen on two or more days, with confidence at least 0.8 and seen in the last 60 days, can enter the profile. Repeated patterns can produce suggestions. Older details lose ranking weight. Use `memory reflect` to run it now.
-6. Inspect `memory show`, `memory profile` or `memory episodes`. `memory forget <fact-id>` removes that fact, its proposals and associated summaries. Earlier versions stay closed. Forgetting a fact leaves the member's Map pages and original transcripts intact, so those sources remain searchable.
+4. **Recall** ranks current facts with the question, recent turns, Map area, direct links, recency and confidence. It includes a short profile, relevant pages and dated episodes, then fills spare space with recent facts and pages. Summaries tied to superseded facts stay out of current answers. The default estimated memory budget is 2,000 tokens at three UTF-8 bytes per token. The last six exchanges in the session remain available as dated history. A `Related` function may contribute address matches later for meaning search.
+5. **Reflect** runs locally on the first command of a new local day, including after missed nights. It consolidates duplicates and keeps the newest explicit version of a repeated schedule even when the property keys differ. This comparison covers a single ordinal day, weekday or time in otherwise matching statements. Up to six preferences or patterns seen on two or more days, with confidence at least 0.8 and seen in the last 60 days, can enter the profile. Repeated patterns can produce suggestions. Older details lose ranking weight. Use `memory reflect` to run it now.
+6. Inspect `memory show`, `memory profile` or `memory episodes`. A turn links to facts it stated or used for the answer. `memory forget <fact-id>` removes that fact, its proposals, its links and summaries tied only to that fact. Earlier versions stay closed. Shared summaries, Map pages and original transcripts remain.
 
 ## Assistant boundary
 

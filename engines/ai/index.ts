@@ -1,6 +1,6 @@
-import { mkdtempSync, rmdirSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, delimiter, dirname, isAbsolute, join, resolve } from 'node:path'
 import { Codex } from '@openai/codex-sdk'
 import { execFile } from 'node:child_process'
 
@@ -25,19 +25,50 @@ export function selectedProvider(): Provider {
   }
 }
 
+function cleanup(dir: string) {
+  const path = resolve(dir)
+  if (dirname(path) !== resolve(tmpdir()) || !basename(path).startsWith('alrai-')) return
+  try {
+    rmSync(path, { recursive: true, force: true, maxRetries: 2 })
+  } catch {
+    console.warn('Could not remove a temporary Alrai provider folder.')
+  }
+}
+
+function claudeCommand() {
+  // npm's .cmd is a shell wrapper. Resolve the installed target so arguments never pass through cmd.exe.
+  if (process.platform === 'win32') {
+    for (const entry of (process.env.PATH ?? '').split(delimiter)) {
+      const bin = entry.replace(/^"|"$/g, '')
+      if (!isAbsolute(bin)) continue
+      const native = join(bin, 'claude.exe')
+      if (existsSync(native)) return { file: native, prefix: [] }
+      if (!existsSync(join(bin, 'claude.cmd'))) continue
+      const modules = basename(bin) === '.bin' ? dirname(bin) : join(bin, 'node_modules')
+      const pkg = join(modules, '@anthropic-ai', 'claude-code')
+      const exe = join(pkg, 'bin', 'claude.exe')
+      if (existsSync(exe)) return { file: exe, prefix: [] }
+      const legacy = join(pkg, 'cli.js')
+      if (existsSync(legacy)) return { file: 'node', prefix: [legacy] }
+    }
+  }
+  return { file: 'claude', prefix: [] }
+}
+
 export function claudeProvider(models = {
   chat: process.env.ALRAI_CHAT_MODEL || 'claude-sonnet-5-6',
   memory: process.env.ALRAI_MEMORY_MODEL || 'claude-haiku-5-5'
 }): Provider {
   return {
     async complete(task, prompt, schema) {
-      const args = ['--print', '--model', models[task], '--output-format', 'json',
+      const { file, prefix } = claudeCommand()
+      const args = [...prefix, '--print', '--model', models[task], '--output-format', 'json',
         '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']
       if (schema) args.push('--json-schema', JSON.stringify(schema))
       const dir = mkdtempSync(join(tmpdir(), 'alrai-'))
       try {
         return await new Promise<string>((resolve, reject) => {
-          const child = execFile('claude', args, {
+          const child = execFile(file, args, {
             cwd: dir, env: environment('CLAUDE_CONFIG_DIR'), windowsHide: true, shell: false,
             timeout: 90_000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8'
           }, (error, stdout, stderr) => {
@@ -57,7 +88,7 @@ export function claudeProvider(models = {
           child.stdin?.on('error', () => {}).end(prompt)
         })
       } finally {
-        rmdirSync(dir)
+        cleanup(dir)
       }
     }
   }
@@ -87,7 +118,7 @@ export function codexProvider(models = {
         const detail = error instanceof Error && error.name === 'AbortError' ? ' timed out.' : ' failed.'
         throw new Error(`Codex ${task} (${models[task]})${detail} Check your login, connection and model access.`, { cause: error })
       } finally {
-        rmdirSync(dir)
+        cleanup(dir)
       }
     }
   }
