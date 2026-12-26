@@ -1,6 +1,6 @@
 import { id, label, localDay, now } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { isQuestion, Memory, type Notes, type Turn } from '@alrai/memory'
+import { quoted, Memory, type Notes, type Turn } from '@alrai/memory'
 import { instruction, parseNotes, schema } from './notes.ts'
 
 const answer = `You are Alrai, a personal assistant. Answer the member's latest message concisely in their language. Use no tools.
@@ -25,17 +25,18 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const warnings: string[] = []
   try {
     const raw = await ai.complete('memory', instruction + JSON.stringify({ ...input, reply }), schema)
-    const question = isQuestion(message)
-    notes = parseNotes(raw, warning => { if (!question) warnings.push(warning) })
-    // A provider can mistake its own reply for a new statement by the member.
-    if (question && notes.facts.length) {
-      for (const item of notes.facts) {
-        const source = context.facts.find(f => f.about === item.about && f.text === item.text)
-        if (source && item.quote && reply.includes(item.quote)) notes.usedFacts?.push(source.id)
+    notes = parseNotes(raw, warning => warnings.push(warning))
+    notes.facts = notes.facts.filter(item => {
+      if (quoted(message, item.quote)) return true
+      // Repeating a known answer is usage, not a new confirmation by the member.
+      const source = context.facts.find(f => f.about === item.about && f.text === item.text)
+      if (source && quoted(reply, item.quote)) notes.usedFacts?.push(source.id)
+      else if (item.action === 'change' || item.action === 'remove' || item.replaces) {
+        warnings.push(`Skipped a correction for ${label(item.about)}. Please restate the current value.`)
       }
-      notes.facts = []
       notes.summary = message.slice(0, 360)
-    }
+      return false
+    })
   } catch (error) {
     warnings.push('Chat saved, but memory extraction failed. ' +
       (error instanceof SyntaxError ? 'Invalid structured response.' : String(error)))

@@ -14,11 +14,10 @@ const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
 const lines = (text: string) => text.split(/\r?\n/)
 const words = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
-const changeWords = /\b(now|instead|no longer|actually|make it|replace|chang(?:e|ed)|mov(?:e|ed)|switch(?:ed)?|correct(?:ion)?)\b/i
 
-export function isQuestion(message: string) {
-  return /^(?:(?:what|when|who|where|why|which|how)\s+)?(?:do|does|did|is|are|was|were|has|have|will|should|can|would)\b/i.test(message.trim()) ||
-    (message.trim().endsWith('?') && !changeWords.test(message))
+export function quoted(message: string, quote: string) {
+  const phrase = words(quote)
+  return !!phrase && (' ' + words(message) + ' ').includes(' ' + phrase + ' ')
 }
 
 // A narrow contradiction rule for the same statement with a different schedule.
@@ -146,14 +145,15 @@ export class Memory {
 
   private observe(turn: Turn, item: Observation, context: Context, map: Page[], warnings: string[]) {
     const about = mapPath(item.about)
-    const quote = words(item.quote)
-    const explicit = !!quote && (' ' + words(turn.user) + ' ').includes(' ' + quote + ' ')
-    const current = this.facts().filter(f => f.about === about)
     const change = item.action === 'change' || item.action === 'remove'
-    const additional = /\b(also|too|as well|in addition)\b/i.test(turn.user) && !changeWords.test(turn.user)
-    const changing = !additional && !isQuestion(turn.user) && (change || !!item.replaces || changeWords.test(turn.user))
-    const slot = explicit && changing && scheduleSlot(item)
-    const target = additional ? undefined : current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id)) ??
+    if (!quoted(turn.user, item.quote)) {
+      if (change || item.replaces) warnings.push(`Skipped a correction for ${label(about)}. Please restate the current value.`)
+      return
+    }
+    const current = this.facts().filter(f => f.about === about)
+    const additional = item.action === 'add' && !item.replaces
+    const slot = change && scheduleSlot(item)
+    const target = current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id)) ??
       (slot ? current.find(f => f.explicit && scheduleSlot(f) === slot) : undefined)
     let key = target?.key ?? normalize(item.key)
     if (additional && current.some(f => f.key === key && normalize(f.text) !== normalize(item.text))) {
@@ -162,15 +162,13 @@ export class Memory {
     const prior = target ?? current.find(f => f.key === key || normalize(f.text) === normalize(item.text))
     const at = turn.at
     if (prior && normalize(prior.text) === normalize(item.text)) {
-      if (!explicit && prior.explicit) return
-      this.db.prepare(`UPDATE facts SET confidence=max(confidence,?), explicit=max(explicit,?),
+      this.db.prepare(`UPDATE facts SET confidence=max(confidence,?), explicit=1,
         days=days+?, lastSeen=max(lastSeen,?) WHERE id=?`)
-        .run(item.confidence, Number(explicit), Number(localDay(prior.lastSeen) < localDay(at)), at, prior.id)
+        .run(item.confidence, Number(localDay(prior.lastSeen) < localDay(at)), at, prior.id)
       return prior.id
     }
-    if ((!explicit && (change || item.replaces || prior?.explicit || (prior && prior.confidence > item.confidence)))
-        || (prior && at < prior.validFrom)) {
-      if (changing) warnings.push(`Skipped a correction for ${label(about)}. Please restate the current value.`)
+    if (prior && at < prior.validFrom) {
+      if (change || item.replaces) warnings.push(`Skipped a correction for ${label(about)}. Please restate the current value.`)
       return
     }
 
@@ -179,8 +177,8 @@ export class Memory {
     const next = id('f')
     if (prior) this.replace(prior.id, next, at)
     this.db.prepare(`INSERT INTO facts(id,about,key,kind,text,source,turn,created,validFrom,confidence,lastSeen,explicit)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`).run(next, about, key, item.kind, item.text, 'chat:' + turn.session,
-        turn.id, at, at, item.confidence, at, Number(explicit))
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,1)`).run(next, about, key, item.kind, item.text, 'chat:' + turn.session,
+        turn.id, at, at, item.confidence, at)
 
     const page = map.find(p => p.address === about)
     const body = page?.text ?? ''
@@ -188,16 +186,16 @@ export class Memory {
     // An unverified paragraph or compound sentence is never a safe replacement target.
     const simple = item.oldLine.length <= 240 && !/[,;|]|\b(and|also|but|plus)\b/i.test(item.oldLine)
     const old = matchStatement(body, [original, prior?.text, simple ? item.oldLine : ''])
-    if (!explicit || matchStatement(body, [item.text])) return next
+    if (matchStatement(body, [item.text])) return next
     const reason = item.reason.trim() || 'The member gave an updated detail.'
-    if (!additional && (change || (prior && (old || changing || previous?.status === 'accepted' || previous?.action === 'change')))) {
+    if (change || (prior && (old || item.replaces || previous?.status === 'accepted' || previous?.action === 'change'))) {
       if (item.action !== 'remove' && (!page || (!old && !item.oldLine.trim() && !original))) {
         this.propose(next, 'add', '', reason, true)
       } else {
         this.propose(next, item.action === 'remove' ? 'remove' : 'change', old ?? '',
           old ? reason : reason + ' No single statement matched. Edit this page by hand.', true)
       }
-    } else if (item.action !== 'remove' && (item.action === 'add' || (additional && change) || (previous?.status === 'pending' && previous.action === 'add'))) {
+    } else if (item.action === 'add' || (previous?.status === 'pending' && previous.action === 'add')) {
       this.propose(next, 'add', '', reason, false)
     }
     return next

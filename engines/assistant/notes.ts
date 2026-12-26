@@ -28,7 +28,7 @@ For each observation use:
 - about: an existing map:branch/path or a short proposed one (up to 4 lower-case slugs). For clients use map:business/clients/<name> unless their Map says otherwise.
 - key: stable property such as invoice-day. Reuse an existing about and key for that property. Keep different properties separate.
 - text: short complete current fact, one line including the subject. kind as specified. confidence between 0 and 1.
-- quote: exact supporting words in the latest member message, or empty for an inference. Never mark a guess as a correction.
+- quote: exact supporting words from the member's latest message. Omit a fact without supporting words. Never quote the reply.
 - replaces: existing fact ID if correcting the same property, else empty. Resolve pronouns from context.
 - action: suggest add for a durable new explicit detail, change for an explicit correction to a page, remove for an explicit retraction, otherwise none.
 - oldLine: verbatim full affected line of that Map page for change or remove, else empty. reason: a short reason for the suggestion.
