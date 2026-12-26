@@ -9,6 +9,74 @@ import { Memory } from './index.ts'
 
 const pit = 'map:business/clients/pit'
 
+test('a provider cannot announce an unapproved save in a preview, reply or transcript', async t => {
+  const { memory, home } = fixture(t)
+  let preview = ''
+  const reply = await chat(memory, 'I got paid £2,500 by Northwind', 'income', {
+    async complete(task) {
+      return task === 'chat' ? 'Already recorded. The £2,500 payment was saved as income.'
+        : JSON.stringify({ summary: '', facts: [] })
+    }
+  }, { onReply: text => { preview = text } })
+  for (const text of [preview, reply.answer, memory.recent('income')[0]!.answer]) {
+    assert.ok(text)
+    assert.doesNotMatch(text, /already recorded|saved as income/i)
+  }
+  assert.equal(memory.suggestions()[0]?.action, 'add')
+  assert.equal(readPage(home, memory.suggestions()[0]!.about), undefined)
+  const question = await chat(memory, 'Is that on my Map?', 'income', {
+    async complete(task) {
+      return task === 'chat' ? 'Already recorded. The income has been saved.' : JSON.stringify({ summary: '', facts: [] })
+    }
+  })
+  assert.doesNotMatch(question.answer, /already recorded|been saved/i)
+})
+
+test('a future rate preserves both values and selects the one for the requested month', async t => {
+  const { memory, home } = fixture(t)
+  for (const message of ['Pit pays £1,200 per video', 'Pit pays £1,500 per video from February']) {
+    await chat(memory, message, 'rates', {
+      async complete(task) {
+        return task === 'chat' ? 'OK' : JSON.stringify({ summary: message, facts: [{
+          about: pit, key: 'rate', kind: 'detail', text: message, quote: message, confidence: 1,
+          action: 'add', reason: 'Rate', replaces: '', oldLine: ''
+        }] })
+      }
+    })
+    const change = memory.suggestions()[0]!
+    if (message.includes('February')) {
+      assert.equal(change.action, 'change')
+      assert.match(change.afterText, /1,200.*January.*1,500.*February/i)
+    }
+    memory.decide(change.id, 'accept')
+  }
+  const firstRate = (when: string) => memory.recall('What does Pit pay ' + when + '?').facts[0]?.text ?? ''
+  assert.match(firstRate('now'), /1,200/)
+  assert.match(firstRate('in February'), /1,500/)
+  setClock(home, '2026-02-01')
+  assert.match(firstRate('now'), /1,500/)
+  assert.match(firstRate('in January'), /1,200/)
+})
+
+test('spend totals use dated purchases once, exclude rates and separate currencies', async t => {
+  const { memory } = fixture(t)
+  const messages = ['Bought a light for £45', 'I paid May £400 for editing', 'I spent £340.15 on a lens',
+    'I spent $20 on paper', 'I spent £50 on 18 December', 'I got paid £300 by Pit', 'Pit pays £500 per video']
+  for (const message of [...messages, 'How much have I spent this month?']) {
+    const result = await chat(memory, message, 'money', {
+      async complete(task) {
+        return task === 'chat' ? '£1,035' : JSON.stringify({ summary: '', facts: [] })
+      }
+    })
+    if (message.startsWith('How')) {
+      assert.match(result.answer, /£785\.15/)
+      assert.match(result.answer, /\$20/)
+      assert.match(result.answer, /lens/)
+      assert.doesNotMatch(result.answer, /1,035|£50\b/)
+    }
+  }
+})
+
 function fixture(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), 'alrai-test-'))
   setClock(home, '2026-01-01')
