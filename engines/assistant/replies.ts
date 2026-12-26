@@ -25,6 +25,7 @@ export function checkedReply(raw: string, message: string, currency: string, exp
     return text
   }).join('\n')
   const parts = raw.replace(/\b(?:logged|recorded) but not (?:counted|treated) as\b/gi, 'not counted as')
+    .replace(/,\s+which (?:is|was) scheduled\b[^.?!]*/gi, '')
     .split(/(?<=[.!?])\s+|\n+/)
   const clean = parts.filter(s => !claim.test(s) && !internal.test(s) &&
     !/\b(?:now|already|definitely|it is|it's|that's) (?:in|on) (?:the |your )?(?:map|file|records?|books|ledger|income)\b/i.test(s))

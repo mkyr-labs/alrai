@@ -24,6 +24,13 @@ export function quoted(message: string, quote: string) {
   return !!phrase && (' ' + words(message) + ' ').includes(' ' + phrase + ' ')
 }
 
+function datedChange(prior: Fact, item: Observation, at: string) {
+  if (item.kind === 'event' || item.action === 'remove') return
+  const effective = startsOn(item.quote, at)
+  if (!effective || effective <= at) return
+  return datedLine(withCurrency(prior.text, currencyOf(item.quote)), item.text, effective)
+}
+
 // A narrow contradiction rule for the same statement with a different schedule.
 // Keep distinct subjects, actions and one-off events separate.
 function scheduleSlot(f: Pick<Fact, 'kind' | 'text' | 'key'>) {
@@ -96,7 +103,10 @@ export class Memory {
     const currency = currencyFor(facts, message)
     const explicit = stated(message, at, pages, facts)
     const total = calculation(message, at, facts, currency, scoped, requested)
-    const status = this.paymentStatus(message, at, facts, pages)
+    const change = explicit.find(f => f.replaces && startsOn(f.quote, at))
+    const previous = change && facts.find(f => f.id === change.replaces)
+    const dated = change && previous && datedChange(previous, change, at)
+    const status = dated ?? this.paymentStatus(message, at, facts, pages)
     return { currency, explicit, total, status }
   }
 
@@ -233,8 +243,7 @@ export class Memory {
       (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
         ? changedDay(body, item.text) : undefined)
     const reason = item.reason.trim() || 'The member gave an updated detail.'
-    const dated = prior && effective !== at && item.action !== 'remove'
-      ? datedLine(withCurrency(prior.text, currencyOf(item.quote)), item.text, effective) : undefined
+    const dated = prior && datedChange(prior, item, at)
     if (change || (mapOnly && additional && old) ||
         (prior && (old || item.replaces || previous?.status === 'accepted' || previous?.action === 'change'))) {
       // A pending addition was never written, even if the page already has other notes.
