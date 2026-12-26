@@ -1,0 +1,7 @@
+{
+  "name": "@alrai/memory",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "dependencies": { "@alrai/kit": "*" }
+}

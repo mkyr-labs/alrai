@@ -4,7 +4,8 @@ Alrai is a free, open-source AI assistant hub (MIT) for content creators, influe
 
 ## Layout
 - `kit/` shared basics every plugin uses. Depends on nothing else here.
-- `engines/` shared background engines with no screen (AI, speech, web). Use `kit/` only.
+- `engines/` shared background engines with no screen. AI and memory use only `kit/` here. The assistant coordinates AI and memory.
+- `cli/` the `alrai` command line for the same engines the hub uses.
 - `plugins/<name>/` one folder per plugin. Uses `kit/` and `engines/`, never another plugin.
 - `hub/` the Alrai desktop app. Talks to plugins only through their `plugin.json` commands.
 - `catalog/` the list of plugins the plugin store shows.
@@ -14,8 +15,8 @@ Alrai is a free, open-source AI assistant hub (MIT) for content creators, influe
 1. **No plugin reaches into another plugin.** Not its code, not its data folder. Plugins ask each other through commands.
 2. **Every plugin works without the hub:** from the command line and from Claude Code or Codex (connector + skill file), on the same data.
 3. **Code does the work, the AI only picks commands.** One command does one whole job.
-4. **Users' data is plain files** in their own folder per plugin (`Documents/Alrai/<plugin>/`). Deleting one plugin's folder breaks nothing else.
-5. **Only MIT, Apache-2.0, ISC or BSD building blocks.** One exception (owner decision, 2026-12-26): FFmpeg for video, under LGPL-2.1, as a separate unchanged program built without GPL or non-free parts, with its credit and source link in `NOTICE.md`. Nothing copied from other apps. Keep their notices in `NOTICE.md`.
+4. **Users' data lives in open, standard files: Markdown, JSONL, CSV and SQLite**, in their own folder per plugin (`Documents/Alrai/<plugin>/`). Deleting one plugin's folder breaks nothing else. See `docs/data.md`.
+5. **Only MIT, Apache-2.0, ISC, BSD or public-domain building blocks (such as SQLite).** One exception (owner decision, 2026-12-26): FFmpeg for video, under LGPL-2.1, as a separate unchanged program built without GPL or non-free parts, with its credit and source link in `NOTICE.md`. Nothing copied from other apps. Keep their notices in `NOTICE.md`.
 6. **Nothing personal.** No owner names, keys, accounts or private data in this repo.
 7. Work lands on `daily`. `main` changes only on the owner's "ship".
 
@@ -23,7 +24,7 @@ Alrai is a free, open-source AI assistant hub (MIT) for content creators, influe
 - **TypeScript everywhere:** kit, engines, plugins, CLI, connectors and hub. Each command is written once.
 - **Hub:** Electron, screens in React. Each plugin's `screen/` is a React part the hub loads.
 - **Connectors:** the official MCP TypeScript SDK (`@modelcontextprotocol/sdk`, MIT).
-- **AI:** `engines/ai/` wraps pi (`@earendil-works/pi-ai` and `pi-agent-core`, MIT) behind our own small interface. Nothing outside `engines/ai/` imports pi, so it can be swapped.
+- **AI:** `engines/ai/` wraps the Codex SDK directly behind our own small interface. Nothing outside `engines/ai/` imports the Codex SDK or pi (`@earendil-works/pi-ai` and `pi-agent-core`, MIT).
 - **Claude Code:** only launch the copy the user installed. Never bundle the Claude Agent SDK (not an open licence) or reuse its login. Codex may use `@openai/codex-sdk` (Apache-2.0).
 - **Local models:** the official llama.cpp (MIT), unchanged, run as one background helper all plugins share. No fork of our own. The model is a setting. The user's own Ollama or LM Studio may be used instead.
 - **Models are downloaded on the user's request, never kept in this repo.** Their licence must allow free use and sharing. Dory 2 (NVIDIA, OpenMDW-1.1) is the intended free entry model once the official llama.cpp supports it.

@@ -1,0 +1,11 @@
+{
+  "name": "@alrai/assistant",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "dependencies": {
+    "@alrai/kit": "*",
+    "@alrai/ai": "*",
+    "@alrai/memory": "*"
+  }
+}

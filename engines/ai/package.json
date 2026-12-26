@@ -1,0 +1,9 @@
+{
+  "name": "@alrai/ai",
+  "private": true,
+  "type": "module",
+  "exports": "./index.ts",
+  "dependencies": {
+    "@openai/codex-sdk": "0.180.0"
+  }
+}
