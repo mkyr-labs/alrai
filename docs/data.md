@@ -47,7 +47,7 @@ Invoices on the 1st
 See [[map:business/finance]].
 ```
 
-Use `alrai map list`, `map show <address>` or `map set <address> "complete page body" [links...]`. Setting a page replaces the body. Hand edits are read again on the next command. Use `links <address>` for links in both directions. Each child links to its parent. A removed target shows as missing and the originating data stays intact.
+Use `alrai map list`, `map show <address>` or `map set <address> "complete page body" [links...]`. Setting a page replaces the body. Hand edits are read again on the next command. Use `links <address>` for links in both directions. Each child links to its parent. Use a full link like `map:business/finance/income`. Bare names and paths fail. Create the target first so the link resolves. A missing target leaves the originating data intact.
 
 `search "words"` uses SQLite FTS5. Each refresh reads source files and updates changed lookup entries. `index rebuild` repopulates the index from all current sources. Alrai replaces a corrupt lookup database automatically. It skips malformed pages and chat lines with a warning and leaves the originals in place. The lookup includes Map pages, chats, memory facts and episodes. New plugins can supply the same `Item` shape to the shared indexing step.
 
@@ -59,6 +59,13 @@ Use `alrai map list`, `map show <address>` or `map set <address> "complete page 
 4. **Recall** ranks current facts with the question, recent turns, Map area, direct links, recency and confidence. It includes a short profile, relevant pages and dated episodes, then fills spare space with recent facts and pages. Summaries tied to superseded facts stay out of current answers. The default estimated memory budget is 2,000 tokens at three UTF-8 bytes per token. The last six exchanges in the session remain available as dated history. A `Related` function may contribute address matches later for meaning search.
 5. Schedule changes are checked when the member states a correction. For otherwise matching statements with one ordinal day, weekday or time, Alrai can replace an older value even when the property keys differ. Additional days can coexist. **Reflect** runs locally on the first command of a new local day, including after missed nights. It consolidates duplicates. Up to six preferences or patterns seen on two or more days, with confidence at least 0.8 and seen in the last 60 days, can enter the profile. Repeated patterns can produce suggestions. Older details lose ranking weight. Use `memory reflect` to run it now.
 6. Inspect `memory show`, `memory profile` or `memory episodes`. A turn links to facts it stated or used for the answer. `memory forget <fact-id>` removes that fact, its proposals, its links and every associated summary, including shared summaries. Other facts survive. Earlier versions stay closed. The original transcript remains visible to the member. Linked turns are excluded from future prompts. The member's independently approved Map pages remain available.
+
+### Dates, payments and approval
+
+- When a rate changes from a future month, both amounts and dates appear in one proposed Map edit. The earlier fact remains valid up to the start of the new rate in local time. A question naming a month uses the matching rate. With no date, Alrai uses the current rate.
+- An actual payment gets a separate suggestion under Income or Spending. Totals use recognized payments in Alrai’s memory, including payments still awaiting Map approval. They cover only the entries the member has shared. Rates, unpaid invoices and recurring prices alone do not count as payments. Code adds whole minor units and lists the items, with separate amounts for different currencies. It does not convert currencies.
+- The member can give a currency preference in chat. Amounts without a known currency stay unlabelled. Alrai checks proposed quantities against the member’s words and keeps roles, company details and contact preferences separate.
+- Dismissing a Map suggestion keeps the independent fact in Alrai’s memory. Once that fact is superseded, `memory show` leaves the dismissed wording out of the list of replaced lines. Use Forget to remove a fact.
 
 ## Assistant boundary
 
@@ -80,4 +87,4 @@ The address and model shown are the local defaults. Match the port to your serve
 
 Alrai never reads or copies login files. The selected provider receives the message, recent turns and recalled context. Its account usage and retention settings apply.
 
-Chat runs first, followed by extraction. A failed answer is reported. If only extraction fails, the answer and exchange are saved and the caller receives a warning. A model suggests structured observations. Local code validates them and handles storage and member approval. Tests inject a provider and use temporary homes.
+Chat runs first, followed by extraction. The provider receives the approval status of recalled lines and any calculated answer. Local code checks the reply before preview and storage. Chat cannot approve a Map edit. Read-only questions do not create new facts. A failed answer is reported. If only extraction fails, the answer and exchange are saved and the caller receives a warning. Tests inject a provider and use temporary homes.

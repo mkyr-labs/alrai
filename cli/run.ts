@@ -7,6 +7,10 @@ const help = `alrai chat "message" [--session name]
 alrai memory suggestions | show | profile | episodes | reflect
 alrai memory accept ID ["edited line"] | reject ID | forget ID
 alrai map list | show address | set address "page body" [links...]
+Use full links like map:business/finance/income. Bare names and paths won't work.
+Create the linked page first so the link resolves. For example
+  alrai map set map:business/finance/income "Brand payments"
+  alrai map set map:business/finance "Money" map:business/finance/income
 alrai search "words" | links address | index rebuild
 alrai clock [set ISO|reset]
 Use --json for structured results. Simulations require a separate ALRAI_HOME.`
@@ -52,7 +56,7 @@ export async function run(args: string[], provider?: Provider) {
           }
           case 'show':
           case 'profile': {
-            const rows = memory.facts(true).filter(f => sub === 'show' || f.profile)
+            const rows = sub === 'show' ? memory.visibleFacts() : memory.facts().filter(f => f.profile)
             return output(rows, rows.map(f => `${f.id}  ${label(f.about)}: ${f.text} (${localDay(f.validFrom)}, ${f.source})` +
               (f.validUntil ? ` [replaced ${localDay(f.validUntil)}${f.replacedBy ? ' by ' + f.replacedBy : ''}]` : '')).join('\n'))
           }
