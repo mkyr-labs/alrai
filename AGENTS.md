@@ -28,3 +28,6 @@ Alrai is a free, open-source AI assistant hub (MIT). Plugins add features to it,
 - **Local models:** the official llama.cpp (MIT), unchanged, run as one background helper all plugins share. No fork of our own. The model is a setting. The user's own Ollama or LM Studio may be used instead.
 - **Models are downloaded on the user's request, never kept in this repo.** Their licence must allow free use and sharing. Dory 2 (NVIDIA, OpenMDW-1.1) is the intended free entry model once the official llama.cpp supports it.
 - **No forks of existing assistant apps.**
+
+## Design (owner decision, 2026-12-26)
+- Every screen and plugin follows `docs/design.md` (the "Katana" look: three columns, sharp corners, red only for what needs the user).
