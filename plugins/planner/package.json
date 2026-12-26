@@ -1,0 +1,18 @@
+{
+  "name": "@alrai/planner",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.ts",
+    "./calendar": "./calendar.ts",
+    "./manifest": "./plugin.json",
+    "./cli": "./cli/index.ts",
+    "./screen": "./screen/index.tsx"
+  },
+  "dependencies": {
+    "@alrai/kit": "*",
+    "@modelcontextprotocol/sdk": "1.32.3"
+  }
+}

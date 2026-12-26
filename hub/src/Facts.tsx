@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { Fact } from "../shared";
-import { date, type Hub } from "./model";
+import type { Hub } from "./model";
 import { Editor } from "./Review";
 
 const filters = {
@@ -27,7 +27,7 @@ export function Facts({ hub }: { hub: Hub }) {
 
   return <div className="facts scroll">
     <div className="tidy">
-      Alrai keeps this memory itself. <b>Last tidy-up · {date(hub.data.at)}</b>
+      Alrai keeps this memory itself. <b>Last tidy-up · {hub.date(hub.data.at)}</b>
       <button className="btn" onClick={() => recent.current?.scrollIntoView()}>Recent summaries</button>
     </div>
     <div className="profile">
@@ -50,15 +50,15 @@ export function Facts({ hub }: { hub: Hub }) {
           <div>
             {f.text}
             <small>
-              <button onClick={() => hub.open(f.source)} disabled={hub.busy}>Chat · {date(f.validFrom)}</button>
-              {f.validUntil ? <> · Replaced {date(f.validUntil)}
+              <button onClick={() => hub.open(f.source)} disabled={hub.busy}>Chat · {hub.date(f.validFrom)}</button>
+              {f.validUntil ? <> · Replaced {hub.date(f.validUntil)}
                 {next && <> · <button onClick={() => hub.open("memory:" + next.id)}>Replaced by “{next.text}”</button></>}</>
                 : previous && <button onClick={() => hub.open("memory:" + previous.id)}> · Was “{previous.text}”</button>}
             </small>
           </div>
           <div className="links"><button disabled={!exists} onClick={() => hub.open(f.about)}>
             {hub.path(f.about).slice(-2).join(" → ")}</button></div>
-          <small title={f.lastUsed ? "Last used " + date(f.lastUsed) : "Seen on " + date(f.lastSeen)}>
+          <small title={f.lastUsed ? "Last used " + hub.date(f.lastUsed) : "Seen on " + hub.date(f.lastSeen)}>
             <span className="confidence"><i style={{ width: confidence + "%" }} /></span>
             {confidence}% · {f.days} {f.days === 1 ? "day" : "days"}
           </small>
@@ -75,7 +75,7 @@ export function Facts({ hub }: { hub: Hub }) {
     {!episodes.length && <p className="hint">Chat summaries will appear here.</p>}
     {episodes.filter(e => e.scope === scope).map(e => <div key={e.id} className="profile"
       data-selected={e === episode} ref={e === episode ? selected : undefined}>
-      <h3 className="caption">{date(e.at)}</h3>
+      <h3 className="caption">{hub.date(e.at)}</h3>
       <p>{e.summary.replace(/^\d{4}-\d\d-\d\d /gm, "")}</p>
       <div className="links">{e.sources.map(link =>
         <button key={link} disabled={hub.busy} onClick={() => hub.open(link)}>Chat · {hub.title(link)}</button>)}</div>

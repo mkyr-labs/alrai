@@ -137,9 +137,14 @@
   padding: 9px 14px;
   font-size: 13px;
 }
-.toast[role=status] { pointer-events: none; }
+.toast[role=status]:not(:has(button)) { pointer-events: none; }
+.home-overdue { color: var(--cord); font-weight: 600; }
+.tools [aria-current=page] { background: var(--canvas); border: 1px solid var(--line); }
 .workspace.panel ~ .toast { max-width: min(560px, calc(100vw - 510px)); }
 .workspace.full ~ .toast { bottom: 120px; }
+.workspace ~ .toast.reminder { inset: auto 22px 24px auto; max-width: min(440px, 85vw); white-space: pre-line; }
+.workspace:is(.panel,.full) ~ .toast.reminder { bottom: 130px; }
+.toast.reminder b { color: var(--amber); }
 .toast svg { color: var(--green); }
 .toast .btn { flex: none; }
 .toast[role=alert] { border-left: 3px solid var(--cord); }

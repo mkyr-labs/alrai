@@ -1,6 +1,8 @@
 import { Fragment, useEffect, useRef } from "react";
+import { displayTime } from "@alrai/kit/day";
+import { PlanReview } from "./PlanReview";
 import { Icon } from "./Icon";
-import { date, type Hub } from "./model";
+import type { Hub } from "./model";
 import { Markdown, plain } from "./Markdown";
 
 export function Recent({ hub, all = false }: { hub: Hub; all?: boolean }) {
@@ -9,14 +11,12 @@ export function Recent({ hub, all = false }: { hub: Hub; all?: boolean }) {
     <button className="recent" key={chat.address} aria-current={chat.address === "chat:" + hub.session || undefined}
       disabled={hub.busy} onClick={() => hub.open(chat.address)}>
       <span>{plain(chat.title)}<small>{plain(chat.preview)}</small></span>
-      <time title={date(chat.at)}>{new Date(chat.at).toLocaleString("en-US", {
-        month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false,
-      })}</time>
+      <time>{hub.date(chat.at)} · {displayTime(new Date(chat.at))}</time>
     </button>)}</>;
 }
 
 export function Entry({ hub, quick = false }: { hub: Hub; quick?: boolean }) {
-  const label = quick ? "Ask Alrai or tell it what to do…" : "Reply or ask…";
+  const label = quick ? "Ask Alrai anything…" : "Reply or ask…";
   return <div className="entry">
     <textarea ref={quick ? undefined : hub.input} rows={1} placeholder={label} aria-label={label}
       value={hub.draft} onChange={event => hub.write(event.target.value)}
@@ -76,8 +76,10 @@ export function Chat({ hub }: { hub: Hub }) {
             </div>}
             {data.turns.map((turn, i) => (
               <Fragment key={turn.id ?? i}>
-                <div className="me" title={date(turn.at)}>{turn.user}</div>
+                <div className="me" title={hub.date(turn.at)}>{turn.user}</div>
                 <Markdown text={turn.answer} />
+                {data.plan.pending.filter(item => item.turn === turn.id && item.session === hub.session)
+                  .map(item => <PlanReview key={item.id} item={item} hub={hub} />)}
                 {typeof turn.notice === "string" && <div className="mismatch">{turn.notice}</div>}
                 <div className="links">{turn.links.filter(link => data.pages.some(p => p.address === link))
                   .map(link => <button key={link} onClick={() => hub.open(link)}>{hub.title(link)}</button>)}</div>
@@ -91,7 +93,7 @@ export function Chat({ hub }: { hub: Hub }) {
                 <button className="btn" onClick={() => hub.stop(job.id)}>{job === active ? "Stop" : "Cancel"}</button>
               </div>
             </Fragment>)}
-            {!!pending.length && <button className="btn review" onClick={() => hub.memory("suggestions")}>
+            {!!pending.length && <button className="btn review" onClick={() => hub.navigate("approvals")}>
               Review {pending.length} memory {pending.length === 1 ? "suggestion" : "suggestions"} →
             </button>}
           </div>

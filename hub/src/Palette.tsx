@@ -3,7 +3,7 @@ import { Icon } from "./Icon";
 import { plain } from "./Markdown";
 import { memoryText } from "./memoryText";
 import type { Result } from "../shared";
-import { date, errorText, type Hub } from "./model";
+import { errorText, type Hub } from "./model";
 import { pages, pageIds, sections, sectionIds, type Destination } from "./navigation";
 
 const shortcuts = [
@@ -37,15 +37,15 @@ export function Palette({ close, navigate, hub }: Props) {
   }
   function preview({ address, text }: Result) {
     const fact = hub.data.facts.find(f => "memory:" + f.id === address);
-    if (fact) return fact.validUntil ? "Replaced " + date(fact.validUntil) : "Remembered " + date(fact.created);
+    if (fact) return fact.validUntil ? "Replaced " + hub.date(fact.validUntil) : "Remembered " + hub.date(fact.created);
     const chat = hub.data.chats.find(c => c.address === address);
-    if (chat) return date(chat.at) + " · " + (sourceFor(address) ? "Open original chat" : plain(chat.preview));
+    if (chat) return hub.date(chat.at) + " · " + (sourceFor(address) ? "Open original chat" : plain(chat.preview));
     return address.startsWith("memory:") ? memoryText(text.replace(/^\d{4}-\d\d-\d\d /gm, "")) : plain(text);
   }
   const matches = [
-    ...results.map(({ address }) => ({
-      id: address, title: heading(address), group: "In your files",
-      icon: address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
+    ...results.map(({ address, title, item }) => ({
+      id: address, title: item ? title : heading(address), group: item ? "Planner" : "In your files",
+      icon: item ? "planner" as const : address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
     })),
     ...shortcuts.filter(({ title, group }) =>
       (group + " " + title).toLowerCase().includes(term.toLowerCase())).slice(0, 6),
@@ -88,7 +88,9 @@ export function Palette({ close, navigate, hub }: Props) {
 
   function open(id?: string) {
     close();
-    if (!id) hub.ask(term);
+    const item = results.find(r => r.address === id)?.item;
+    if (item) hub.openPlan(item);
+    else if (!id) hub.ask(term);
     else if (id === "chat") hub.showChat();
     else if (id.includes(":")) hub.open(id);
     else navigate(id as Destination);
@@ -109,7 +111,11 @@ export function Palette({ close, navigate, hub }: Props) {
             setQuery(value); setIndex(0);
           }}
           onKeyDown={event => {
-            if (event.key === "Enter" && !loading && !event.nativeEvent.isComposing) open(selected?.id);
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!loading && !event.repeat) open(selected?.id);
+            }
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               const count = matches.length + 1;
@@ -121,18 +127,18 @@ export function Palette({ close, navigate, hub }: Props) {
       <div className="options" id="shortcuts" role="listbox" aria-label="Shortcuts">
         {loading && <p role="status">Searching…</p>}
         {error && <p role="alert">{error}</p>}
-        {!error && term && !loading && !results.length && <p role="status">No matching chats, pages or memories.</p>}
+        {!error && term && !loading && !results.length && <p role="status">No matching events, to-dos, chats, pages or memories.</p>}
         {matches.map(({ id, title, icon, group }, i) => (
           <div key={id} role="presentation">
             {group !== matches[i - 1]?.group && <h3>{group}</h3>}
             <button role="option" aria-selected={index === i} id={id} onClick={() => open(id)}>
-              <span><Icon name={icon} /></span><div>{title}
-                {results[i] && <small>{preview(results[i])}</small>}</div>
+              <span><Icon name={icon} /></span><div>{results[i]?.item?.done ? <s>{title}</s> : title}
+                {results[i] && <small>{results[i].item?.done && "Done · "}{preview(results[i])}</small>}</div>
             </button>
           </div>
         ))}
         <h3>Assistant</h3>
-        <button role="option" aria-selected={!selected} id="ask" onClick={() => open()}>
+        <button role="option" disabled={loading} aria-selected={!selected} id="ask" onClick={() => open()}>
           <span><Icon name="star" /></span>
           <div>{term ? "Ask Alrai “" + term + "”" : "Ask Alrai"}</div>
         </button>

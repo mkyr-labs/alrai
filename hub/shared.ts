@@ -1,3 +1,4 @@
+import type { Entry } from "@alrai/planner";
 import type { Actions } from "./electron/service.ts";
 
 export const starters = {
@@ -33,7 +34,7 @@ export type Snapshot = ReturnType<Actions["overview"]>;
 export type Page = Snapshot["pages"][number];
 export type Fact = Snapshot["facts"][number];
 export type Proposal = Snapshot["suggestions"][number];
-export type Result = { address: string; title: string; text: string };
+export type Result = { address: string; title: string; text: string; item?: Entry };
 
 export type Bridge = {
   [K in keyof Actions]: (

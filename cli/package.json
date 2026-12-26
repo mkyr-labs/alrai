@@ -7,6 +7,7 @@
     "@alrai/ai": "*",
     "@alrai/kit": "*",
     "@alrai/assistant": "*",
-    "@alrai/memory": "*"
+    "@alrai/memory": "*",
+    "@alrai/planner": "*"
   }
 }

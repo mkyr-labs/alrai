@@ -3,7 +3,8 @@ import type { IconName } from "./Icon";
 export const pages = {
   home: { title: "Home", heading: "Overview", hint: "Your day and recent activity will appear here." },
   memory: { title: "Memory", heading: "Your memory", hint: "Your Map and Alrai’s suggestions will appear here." },
-  planner: { title: "Planner", heading: "Coming next", hint: "Your calendar, to-dos and reminders will appear here." },
+  planner: { title: "Planner", heading: "Planner", hint: "Your calendar, to-dos and reminders." },
+  approvals: { title: "Needs your OK", heading: "Needs your OK", hint: "Review changes to Planner and your Map." },
   plugins: { title: "Find plugins", heading: "Coming later", hint: "Browse and add plugins here when the store opens." },
 };
 
