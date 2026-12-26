@@ -36,11 +36,13 @@ export type Fact = Snapshot["facts"][number];
 export type Proposal = Snapshot["suggestions"][number];
 export type Result = { address: string; title: string; text: string; item?: Entry };
 
+export type Reminder = { token: string; body: string };
+
 export type Bridge = {
   [K in keyof Actions]: (
     ...args: Parameters<Actions[K]>
   ) => Promise<Awaited<ReturnType<Actions[K]>>>;
-} & { openInstall(provider: "claude" | "codex"): Promise<void> };
+} & { dismissReminder(token: string): Promise<void>; openInstall(provider: "claude" | "codex"): Promise<void> };
 
 declare global {
   interface Window { alrai: Bridge }

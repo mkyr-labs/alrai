@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Entry } from "@alrai/planner";
 import { displayDate, localDay, setClockStyle } from "@alrai/kit/day";
-import { available, providers, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
+import { available, providers, type Reminder, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
 import { initialChat, initialPage, isSection, type Destination } from "./navigation";
 import { memoryText } from "./memoryText";
 
@@ -24,7 +24,7 @@ export function useModel() {
   function setNotice(text: string, undo?: Entry) {
     showNotice(text ? { text, undo } : undefined);
   }
-  const [reminders, setReminders] = useState<string[]>([]);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
   const [planDay, setPlanDay] = useState("");
   const [planView, setPlanView] = useState<"Day" | "Week" | "Month" | "To-dos">("Day");
   const [planFocus, setPlanFocus] = useState<Entry>();
@@ -93,7 +93,7 @@ export function useModel() {
   useEffect(() => {
     void refresh();
     window.addEventListener("focus", refresh);
-    const remind = (event: Event) => setReminders(list => [...list, (event as CustomEvent<string>).detail]);
+    const remind = (event: Event) => setReminders(list => [...list, (event as CustomEvent<Reminder>).detail]);
     window.addEventListener("alrai-reminder", remind);
     window.addEventListener("alrai-refresh", refresh);
     return () => {
@@ -252,7 +252,14 @@ export function useModel() {
   }
 
   return { toggleTask, undo: notice?.undo,
-    reminders, dismissReminder: () => setReminders(list => list.slice(1)),
+    reminders, dismissReminder: async () => {
+      const token = reminders[0]?.token;
+      if (!token) return;
+      try {
+        await window.alrai.dismissReminder(token);
+        setReminders(list => list.filter(r => r.token !== token));
+      } catch { setError("Couldn’t save the dismissal. Please try again."); }
+    },
     planDay, setPlanDay, planView, setPlanView, planFocus, setPlanFocus, openPlan,
     data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
     busy, change, error, setError, notice: notice?.text, setNotice, status, title, date, path, refresh, draft, write,

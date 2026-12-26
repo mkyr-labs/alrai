@@ -1,9 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, screen, session, shell } from "electron";
+import { existsSync, readFileSync } from "node:fs";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { dataHome, localDay, now } from "@alrai/kit";
+import { dataHome, id, localDay, now, pathIn, save } from "@alrai/kit";
 import { clockStyle, displayTime, setClockStyle } from "@alrai/kit/day";
 import { planner } from "@alrai/planner";
 import { Memory } from "@alrai/memory";
@@ -50,7 +51,25 @@ function connect() {
   const service = actions(memory, update => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:chat-update", update);
   });
-  for (const [name, run] of Object.entries({ ...service, openInstall })) {
+  const alertsById = new Map<string, string[]>();
+  const dismissed = new Set<string>();
+  const dismissalFile = () => pathIn(memory.home, "hub/reminders.json");
+  try {
+    if (existsSync(dismissalFile())) {
+      const keys = JSON.parse(readFileSync(dismissalFile(), "utf8"));
+      if (Array.isArray(keys)) for (const key of keys) if (typeof key === "string") dismissed.add(key);
+    }
+  } catch { console.warn("Could not read dismissed reminders."); }
+  function dismissReminder(token: string) {
+    const keys = alertsById.get(token);
+    if (!keys) return;
+    const today = localDay(now(memory.home));
+    for (const key of dismissed) if (key.slice(0, 10) < today) dismissed.delete(key);
+    for (const key of keys) dismissed.add(key);
+    save(dismissalFile(), JSON.stringify([...dismissed]));
+    alertsById.delete(token);
+  }
+  for (const [name, run] of Object.entries({ ...service, openInstall, dismissReminder })) {
     ipcMain.handle("alrai:" + name, async (event, ...args) => {
       if (event.senderFrame !== event.sender.mainFrame || localFile(index, event.senderFrame.url) !== "") {
         throw new Error("Open Alrai to do this.");
@@ -95,13 +114,15 @@ function connect() {
       const minute = Math.floor(Date.parse(through) / 60_000) * 60_000;
       const after = since && Date.parse(since) < minute ? since : undefined;
       const due = planner(memory.home, { command: "reminders", since: after, catchUp: !since });
-      const key = (item: typeof due[number]) => [item.id, item.day, item.time, item.reminder].join("/");
-      const reminders = due.filter(item => !previous.has(key(item)));
+      const key = (item: typeof due[number]) => [item.day, item.id, item.time, item.reminder].join("/");
+      const reminders = due.filter(item => !previous.has(key(item)) && !dismissed.has(key(item)));
       previous = new Set(due.map(key));
       since = through;
       if (!reminders.length) return;
       const body = reminders.map(item => displayTime(item.time) + " · " + item.title).join("\n");
-      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:reminder", body);
+      const token = id("alert");
+      alertsById.set(token, reminders.map(key));
+      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:reminder", { token, body });
       if (Notification.isSupported()) new Notification({ title: "Planner", body }).show();
     } catch { console.warn("Could not check Planner reminders. Will retry."); }
   }

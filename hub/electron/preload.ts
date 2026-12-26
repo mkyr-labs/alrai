@@ -25,6 +25,7 @@ const bridge: Bridge = {
   search: invoke("search"),
   accept: invoke("accept"),
   dismiss: invoke("dismiss"),
+  dismissReminder: invoke("dismissReminder"),
   forget: invoke("forget"),
   configure: invoke("configure"),
 };
