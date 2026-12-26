@@ -3,7 +3,7 @@ import { Icon } from "./Icon";
 import { plain } from "./Markdown";
 import { memoryText } from "./memoryText";
 import type { Result } from "../shared";
-import { date, errorText, type Hub } from "./model";
+import { errorText, type Hub } from "./model";
 import { pages, pageIds, sections, sectionIds, type Destination } from "./navigation";
 
 const shortcuts = [
@@ -37,9 +37,9 @@ export function Palette({ close, navigate, hub }: Props) {
   }
   function preview({ address, text }: Result) {
     const fact = hub.data.facts.find(f => "memory:" + f.id === address);
-    if (fact) return fact.validUntil ? "Replaced " + date(fact.validUntil) : "Remembered " + date(fact.created);
+    if (fact) return fact.validUntil ? "Replaced " + hub.date(fact.validUntil) : "Remembered " + hub.date(fact.created);
     const chat = hub.data.chats.find(c => c.address === address);
-    if (chat) return date(chat.at) + " · " + (sourceFor(address) ? "Open original chat" : plain(chat.preview));
+    if (chat) return hub.date(chat.at) + " · " + (sourceFor(address) ? "Open original chat" : plain(chat.preview));
     return address.startsWith("memory:") ? memoryText(text.replace(/^\d{4}-\d\d-\d\d /gm, "")) : plain(text);
   }
   const matches = [
@@ -111,7 +111,11 @@ export function Palette({ close, navigate, hub }: Props) {
             setQuery(value); setIndex(0);
           }}
           onKeyDown={event => {
-            if (event.key === "Enter" && !loading && !event.nativeEvent.isComposing) open(selected?.id);
+            if (event.key === "Enter" && !event.nativeEvent.isComposing) {
+              event.preventDefault();
+              event.stopPropagation();
+              if (!loading && !event.repeat) open(selected?.id);
+            }
             if (event.key === "ArrowDown" || event.key === "ArrowUp") {
               event.preventDefault();
               const count = matches.length + 1;

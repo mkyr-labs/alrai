@@ -11,12 +11,16 @@ alrai planner today
 alrai planner list 2026-12-28 2027-01-03
 alrai planner add "Call about the shed" 2026-12-28 15:00 --minutes 45 --reminder 15
 alrai planner add "Print insurance" 2026-12-28 --todo --repeat weekly
+alrai planner add "Review market open" 2026-12-28 09:00 --todo --repeat weekdays
+alrai planner add "Research new shoes" --todo
 alrai planner search "shed" --json
 alrai planner move ID 2026-12-29 10:00
 alrai planner done ID --on 2026-12-28
 ```
 
-Use IDs returned by add, list or search. For repeats, `--on` selects a single occurrence. The default is the next event or the most recent due date for a repeating to-do. Checking that date advances the task to its next future date, even after several missed repeats. A moved occurrence becomes an independent item. The editor labels changes that apply to the whole series. Use `alrai planner pending` to review proposals, then `alrai planner approve ID` or `alrai planner cancel ID`. A stale proposal cannot overwrite a newer edit.
+Use IDs returned by add, list or search. For repeats, `--on` selects a single occurrence. The default is the next event or the most recent due date for a repeating to-do. Checking that date advances CLI search to the next outstanding date, even after several missed repeats. The hub keeps the tick visible so you can uncheck it or choose **Undo**. A moved occurrence becomes an independent item. Turning off a repeat keeps the selected item and earlier dates, including their completion history. Weekday repeats run Monday through Friday. Untimed, nonrepeating to-dos can omit the date and appear under **To-dos**.
+
+Use `alrai planner pending` to review proposals, then `alrai planner approve ID` or `alrai planner cancel ID`. A stale proposal cannot overwrite a newer edit.
 
 ## Claude Code or Codex
 

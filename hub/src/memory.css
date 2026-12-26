@@ -156,7 +156,7 @@
 .editor form, .server { display: grid; gap: 14px; }
 .editor footer { display: flex; justify-content: end; gap: 8px; }
 .editor label, .setup label, .server label { display: grid; gap: 6px; font-size: 13px; font-weight: 600; min-width: 0; }
-.editor :is(input,textarea,select), .setup input, .server input {
+.editor .date-field, .editor :is(input,textarea,select), .setup input, .server input {
   font-size: 14px;
   font-weight: 400;
   background: var(--canvas);
@@ -164,8 +164,13 @@
   padding: 9px 12px;
   width: 100%;
 }
+.editor .date-field { position: relative; display: flex; align-items: center; min-height: 39px; }
+.editor .date-field::after { content: "▾"; margin-left: auto; }
+.editor .date-field:focus-within { outline: 2px solid var(--blue); }
+.editor .date-field input { position: absolute; inset: 0; height: 100%; cursor: pointer; opacity: 0; }
 .editor textarea { resize: vertical; max-height: 42vh; line-height: 1.5; }
-.danger { background: var(--cord); color: white; }
+.danger, button.danger:hover:enabled { background: var(--cord); color: white; }
+button.danger:hover:enabled { opacity: .84; }
 .editor [role=alert] { color: var(--cord); }
 .facts { padding: 18px 26px; display: flex; flex-direction: column; gap: 14px; }
 .facts > * { flex: none; }

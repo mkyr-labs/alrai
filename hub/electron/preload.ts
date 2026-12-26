@@ -31,6 +31,6 @@ const bridge: Bridge = {
 contextBridge.exposeInMainWorld("alrai", bridge);
 ipcRenderer.on("alrai:reminder", (_event, detail) =>
   window.dispatchEvent(new CustomEvent("alrai-reminder", { detail })));
-ipcRenderer.on("alrai:day", () => window.dispatchEvent(new Event("alrai-day")));
+ipcRenderer.on("alrai:refresh", () => window.dispatchEvent(new Event("alrai-refresh")));
 ipcRenderer.on("alrai:chat-update", (_event, detail) =>
   window.dispatchEvent(new CustomEvent("alrai-chat-update", { detail })));

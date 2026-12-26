@@ -2,14 +2,14 @@ import { summary } from '../calendar.ts'
 import { planner, type Add, type Entry } from '../index.ts'
 
 export const help = `alrai planner today | list YYYY-MM-DD [through] | search "words"
-alrai planner add "title" YYYY-MM-DD [HH:MM] [--todo] [--minutes 60] [--repeat daily|weekly|monthly] [--reminder 15] [--detail "place"]
+alrai planner add "title" [YYYY-MM-DD] [HH:MM] [--todo] [--minutes 60] [--repeat daily|weekdays|weekly|monthly] [--reminder 15] [--detail "place"]
 alrai planner move ID YYYY-MM-DD [HH:MM] [--on occurrence-date]
 alrai planner done ID [--on occurrence-date] [--undo]
 alrai planner edit ID "new title" | delete ID --confirm [--on occurrence-date] [--series]
 alrai planner pending | approve ID | cancel ID`
 
 function line(item: Entry) {
-  return [item.day, item.time, item.kind === 'todo' ? item.done ? '[x]' : '[ ]' : '', item.title, item.detail, item.id]
+  return [item.day || 'No date', item.time, item.kind === 'todo' ? item.done ? '[x]' : '[ ]' : '', item.title, item.detail, item.id]
     .filter(Boolean).join('  ')
 }
 
@@ -46,11 +46,12 @@ export function runPlanner(home: string, args: string[], json: boolean) {
   let result: Entry | undefined
   switch (command) {
     case 'add': {
-      const fields: Add = { title: arg, day: rest.shift() ?? '', kind: has('--todo') ? 'todo' : undefined,
+      const fields: Add = { title: arg, kind: has('--todo') ? 'todo' : undefined,
         minutes: Number(option('--minutes') ?? 60), detail: option('--detail'),
         repeat: option('--repeat') as Add['repeat'] }
       const lead = option('--reminder')
       if (lead !== undefined) fields.reminder = Number(lead)
+      fields.day = rest.shift()
       fields.time = rest.shift()
       check()
       result = planner(home, { command, fields })
@@ -58,7 +59,8 @@ export function runPlanner(home: string, args: string[], json: boolean) {
     }
     case 'move': {
       const occurrence = option('--on')
-      const day = rest.shift() ?? ''
+      const day = rest.shift()
+      if (!day) throw new Error(help)
       const time = rest.shift()
       check()
       result = planner(home, { command, id, occurrence, day, time })

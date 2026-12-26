@@ -19,17 +19,27 @@ export function withPlan<T>(home: string, run: (store: Store) => T) {
 
 export class Store {
   private db
-  private rows: Row[]
+  private loaded?: Row[]
+  private stops = new Map<string, string>()
   private states = new Map<string, string>()
 
   constructor(db: ReturnType<typeof database>) {
     this.db = db
-    this.rows = db.prepare('SELECT * FROM items ORDER BY day,time,title').all() as unknown as Row[]
-    for (const row of db.prepare('SELECT * FROM exceptions').all())
-      this.states.set(String(row.item) + row.day, String(row.state))
+  }
+
+  // Checking for new connector requests should not load the entire calendar.
+  private get rows() {
+    if (this.loaded) return this.loaded
+    this.loaded = this.db.prepare('SELECT * FROM items ORDER BY day,time,title').all() as unknown as Row[]
+    for (const row of this.db.prepare('SELECT * FROM exceptions').all()) {
+      if (row.state === 'stop') this.stops.set(String(row.item), String(row.day))
+      else this.states.set(String(row.item) + row.day, String(row.state))
+    }
+    return this.loaded
   }
 
   private occurrence(row: Row, day: string): Entry | undefined {
+    if (day >= (this.stops.get(row.id) ?? '9999')) return
     const state = this.states.get(row.id + day)
     if (state !== 'skip') return { ...row, start: row.day, day, done: state === 'done' }
   }
@@ -39,8 +49,10 @@ export class Store {
     if (to < from || to > shift(from, 365)) throw new Error('Choose a range of up to 366 days.')
     const result: Entry[] = []
     for (const row of this.rows) {
+      if (!row.day) continue
+      const stop = this.stops.get(row.id)
       let day = nextDay(row, from)
-      while (day && day <= to) {
+      while (day && day <= to && (!stop || day < stop)) {
         const entry = this.occurrence(row, day)
         if (entry) result.push(entry)
         if (row.repeat === 'none' || day === to) break
@@ -51,11 +63,14 @@ export class Store {
   }
 
   // Missed repeats count as one outstanding task. Once done, advance to the next date.
-  private next(row: Row, today: string) {
+  private next(row: Row, today: string, keepTick = false) {
+    if (!row.day) return this.occurrence(row, '')
+    const stop = this.stops.get(row.id)
+    if (stop && today >= stop) return
     let day = row.kind === 'todo' ? latestDue(row, today) : nextDay(row, today) ?? row.day
-    while (day) {
+    while (day && (!stop || day < stop)) {
       const item = this.occurrence(row, day)
-      if (item && (!item.done || row.repeat === 'none')) return item
+      if (item && (keepTick || !item.done || row.repeat === 'none')) return item
       day = nextDay(row, shift(day, 1)) ?? ''
     }
   }
@@ -67,7 +82,7 @@ export class Store {
       if (tasksOnly && row.kind !== 'todo') continue
       const text = (row.title + ' ' + row.detail).toLowerCase()
       if (words.every(w => text.includes(w))) {
-        const item = this.next(row, today)
+        const item = this.next(row, today, tasksOnly)
         if (item) result.push(item)
       }
     }
@@ -78,6 +93,7 @@ export class Store {
     const row = this.rows.find(r => r.id === target.id)
     if (row && (target.version === undefined || row.version === target.version)) {
       if (target.occurrence === undefined) return this.next(row, today)
+      if (!row.day && target.occurrence === '') return this.occurrence(row, '')
       date(target.occurrence)
       if (nextDay(row, target.occurrence) === target.occurrence) return this.occurrence(row, target.occurrence)
     }
@@ -127,7 +143,11 @@ export class Store {
     }
     if (change.command === 'done') {
       const done = change.done ?? true
-      state(done ? 'done' : 'open')
+      if (done) state('done')
+      else {
+        db.prepare('DELETE FROM exceptions WHERE item=? AND day=?').run(key, before.day)
+        db.prepare('UPDATE items SET version=? WHERE id=?').run(version, key)
+      }
       return { ...before, version, done }
     }
     if (change.command === 'delete') {
@@ -140,6 +160,13 @@ export class Store {
       return this.insert(after!, before.done)
     }
     const item = after!
+    // Stop at the selected date, retaining the original series and all its earlier
+    // exceptions. The last occurrence becomes an independent, editable item.
+    if (before.repeat !== 'none' && item.repeat === 'none' && before.day > before.start) {
+      db.prepare('DELETE FROM exceptions WHERE item=? AND day>=?').run(key, before.day)
+      state('stop')
+      return this.insert(item, before.done && item.kind === 'todo')
+    }
     db.prepare('UPDATE items SET version=?,kind=?,title=?,day=?,time=?,minutes=?,detail=?,colour=?,repeat=?,reminder=? WHERE id=?')
       .run(version, item.kind, item.title, item.day, item.time, item.minutes, item.detail, item.colour, item.repeat, item.reminder, key)
     if (before.repeat !== 'none' && item.repeat === 'none') {
@@ -178,5 +205,5 @@ export class Store {
 }
 
 function order(a: Entry, b: Entry) {
-  return a.day.localeCompare(b.day) || (a.time || '24:00').localeCompare(b.time || '24:00') || a.title.localeCompare(b.title)
+  return (a.day || '9999').localeCompare(b.day || '9999') || (a.time || '24:00').localeCompare(b.time || '24:00') || a.title.localeCompare(b.title)
 }

@@ -2,7 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { useAppearance } from "./appearance";
 import { Chat } from "./Chat";
 import { Home } from "./Home";
-import { Memory } from "./Memory";
+import { Approvals, Memory } from "./Memory";
 import { Icon } from "./Icon";
 import { day, tabs, useModel } from "./model";
 import { initialSearch, isSection, pages, sections, type Page } from "./navigation";
@@ -18,7 +18,7 @@ const Planner = screens[manifest.screen as keyof typeof screens];
 export function App() {
   const appearance = useAppearance();
   const model = useModel();
-  const { data, page, navigate, display, setDisplay, memory, showChat, error, setError } = model;
+  const { data, page, navigate, display, setDisplay, showChat, error, setError } = model;
   const [search, setSearch] = useState(initialSearch);
   const settings = isSection(page);
   const full = display === "full";
@@ -80,7 +80,7 @@ export function App() {
           <Icon name="search" /><span>Search everything or ask Alrai</span><kbd className="key">Ctrl K</kbd>
         </button>
         <div className="tools">
-          <button className="icon-button" aria-label={approvalLabel} title={approvalLabel} onClick={() => memory("suggestions")}>
+          <button className="icon-button" aria-label={approvalLabel} title={approvalLabel} aria-current={page === "approvals" && !full ? "page" : undefined} onClick={() => navigate("approvals")}>
             <Icon name="approvals" />{count > 0 && <span className="badge">{count}</span>}
           </button>
           <button className="icon-button" aria-label={panelLabel} title={panelLabel} aria-expanded={!closed}
@@ -90,6 +90,7 @@ export function App() {
       <main className={"workspace " + display}>
         {settings ? <Settings section={page} navigate={navigate} appearance={appearance} hub={hub} />
           : page === "home" ? <Home hub={hub} />
+          : page === "approvals" ? <Approvals hub={hub} />
           : page === "memory" ? <Memory hub={hub} />
           : page === manifest.id && Planner ? <Suspense fallback={<section className="card loading">Opening Planner…</section>}>
               {data.planError ? <section className="card placeholder"><p>{data.planError}</p>
@@ -97,13 +98,12 @@ export function App() {
               : <Planner plan={data.plan} at={data.at} selected={hub.planDay} select={hub.setPlanDay}
                 mode={hub.planView} switchMode={hub.setPlanView} focus={hub.planFocus} Editor={Editor}
                 busy={hub.busy} open={hub.setPlanFocus} close={() => hub.setPlanFocus(undefined)}
-                toggle={item => hub.change(() => window.alrai.plan({
-                  command: "done", id: item.id, version: item.version, occurrence: item.day, done: !item.done,
-                }), item.done ? "To-do reopened." : "To-do completed.")}
+                toggle={hub.toggleTask}
                 save={async change => {
                   const result = await window.alrai.plan(change);
                   if (result && change.command !== "delete" && (change.command !== "edit" || result.repeat === "none")) {
                     hub.setPlanDay(result.day === day(data.at) ? "" : result.day);
+                    if (!result.day) hub.setPlanView("To-dos");
                   }
                   await hub.refresh();
                   hub.setNotice(change.command === "delete" ? "Deleted." : "Saved to Planner.");
@@ -121,7 +121,9 @@ export function App() {
       </aside>}
       {error ? <div role="alert" className="toast">{error}
         <button className="btn" onClick={() => setError("")}>Close</button></div>
-        : hub.notice && <div role="status" className="toast"><Icon name="check" />{hub.notice}</div>}
+        : hub.notice && <div role="status" className="toast"><Icon name="check" />{hub.notice}
+            {hub.undo && <button className="btn" disabled={hub.busy} onClick={() => hub.toggleTask(hub.undo!, true)}>Undo</button>}
+          </div>}
     </div>
   );
 }

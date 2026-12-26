@@ -26,7 +26,7 @@
       "required": ["query"]
     },
     "add": {
-      "description": "Propose an event or to-do. A time is required for events and reminders.",
+      "description": "Propose an event or to-do. Events and reminders require a date and time. Only untimed nonrepeating to-dos may omit day.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "title": { "type": "string", "minLength": 1, "maxLength": 200 },
@@ -36,10 +36,10 @@
         "minutes": { "type": "integer", "minimum": 1, "maximum": 1440, "description": "Event duration, normally 60. End by midnight." },
         "detail": { "type": "string", "maxLength": 500 },
         "colour": { "type": "string", "enum": ["steel", "matcha", "brass", "indigo"] },
-        "repeat": { "type": "string", "enum": ["none", "daily", "weekly", "monthly"] },
+        "repeat": { "type": "string", "enum": ["none", "daily", "weekdays", "weekly", "monthly"] },
         "reminder": { "type": ["integer", "null"], "minimum": 0, "maximum": 1440, "description": "Minutes before start, 0 at start, null for off" }
       },
-      "required": ["title", "kind", "day"]
+      "required": ["title", "kind"]
     },
     "edit": {
       "description": "Propose a new title. A rename affects the entire series.",

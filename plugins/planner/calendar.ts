@@ -1,7 +1,7 @@
 import { localDay } from '@alrai/kit/day'
 
 export const colours = ['steel', 'matcha', 'brass', 'indigo'] as const
-export const repeats = ['none', 'daily', 'weekly', 'monthly'] as const
+export const repeats = ['none', 'daily', 'weekdays', 'weekly', 'monthly'] as const
 
 export interface Fields {
   title: string
@@ -17,7 +17,7 @@ export interface Fields {
 
 export type Entry = Fields & { id: string, version: number, start: string, done: boolean }
 export type Target = { id: string, occurrence?: string, version?: number }
-export type Add = Pick<Fields, 'title' | 'day'> & Partial<Fields>
+export type Add = Pick<Fields, 'title'> & Partial<Fields>
 export type Change =
   | { command: 'add', fields: Add }
   | (Target & (
@@ -35,23 +35,28 @@ export function describe(item: Fields) {
 
 export function scope({ before, change }: Request) {
   if (!before || before.repeat === 'none') return ''
+  if (change.command === 'edit' && change.fields.repeat === 'none') return 'Stop repeating here. Earlier dates stay.'
   return change.command === 'edit' || (change.command === 'delete' && change.series)
     ? 'Whole series' : 'This date only'
 }
 
 // Edits refer to the series anchor. A move refers to the selected occurrence.
+export function editChanges(before: Entry, after: Fields) {
+  const original = { ...before, day: after.repeat === 'none' ? before.day : before.start }
+  const labels: Record<keyof Fields, string> = {
+    title: 'Title', day: 'Date', time: 'Time', kind: 'Type', repeat: 'Repeat', detail: 'Details',
+    minutes: 'Minutes', colour: 'Colour', reminder: 'Reminder (min before)',
+  }
+  const value = (v: Fields[keyof Fields]) => v === null || v === '' ? 'none' : String(v)
+  return (Object.keys(labels) as (keyof Fields)[]).filter(key => original[key] !== after[key])
+    .map(key => ({ key, label: labels[key], from: value(original[key]), to: value(after[key]) }))
+}
+
 export function summary(request: Request) {
   const { before, after, change } = request
   if (change.command === 'edit' && before && after) {
-    const original = { ...before, day: before.start }
-    const labels: Record<keyof Fields, string> = {
-      title: 'Title', day: 'Date', time: 'Time', kind: 'Type', repeat: 'Repeat', detail: 'Details',
-      minutes: 'Minutes', colour: 'Colour', reminder: 'Reminder (min before)',
-    }
-    const value = (v: Fields[keyof Fields]) => v === null || v === '' ? 'none' : String(v)
-    const changes = (Object.keys(labels) as (keyof Fields)[]).filter(key => original[key] !== after[key])
-      .map(key => labels[key] + ' · ' + value(original[key]) + ' → ' + value(after[key]))
-    return [original.title === after.title && original.title, ...changes, scope(request)].filter(Boolean).join(' · ')
+    const changes = editChanges(before, after).map(c => c.label + ' · ' + c.from + ' → ' + c.to)
+    return [before.title === after.title && before.title, ...changes, scope(request)].filter(Boolean).join(' · ')
   }
   const details = [before, after].map(item => item && describe(item)).filter(Boolean).join(' → ')
   return [details, scope(request)].filter(Boolean).join(' · ')
@@ -81,6 +86,11 @@ export function month(day: string, n: number) {
 
 // Use the original anchor even when the previous month was shorter.
 export function latestDue(item: Fields, today: string) {
+  if (item.repeat === 'weekdays') {
+    const weekday = date(today).getDay()
+    const due = shift(today, weekday === 0 ? -2 : weekday === 6 ? -1 : 0)
+    return due >= item.day ? due : nextDay(item, today)!
+  }
   if (item.day >= today || item.repeat === 'none') return item.day
   if (item.repeat === 'daily') return today
   if (item.repeat === 'weekly')
@@ -98,6 +108,11 @@ function monthsBetween(from: string, to: string) {
 
 // Always count from the original date. Jan 31 → Feb 28 → Mar 31.
 export function nextDay(item: Fields, from: string) {
+  if (item.repeat === 'weekdays') {
+    const start = from < item.day ? item.day : from
+    const weekday = date(start).getDay()
+    return shift(start, weekday === 0 ? 1 : weekday === 6 ? 2 : 0)
+  }
   if (from <= item.day) return item.day
   if (item.repeat === 'none') return
   if (item.repeat === 'daily') return from
@@ -108,9 +123,11 @@ export function nextDay(item: Fields, from: string) {
 }
 
 export function fields(input: Add): Fields {
-  const { title, day, time = '', kind = time ? 'event' : 'todo', minutes = 60,
+  const { title, day = '', time = '', kind = time ? 'event' : 'todo', minutes = 60,
     detail = '', colour = 'steel', repeat = 'none', reminder = null } = input
-  date(day)
+  if (day !== '') date(day)
+  else if (kind !== 'todo' || time || repeat !== 'none' || reminder !== null)
+    throw new Error('Choose a date for events, times, repeats and reminders.')
   if (typeof title !== 'string' || !title.trim() || title.length > 200 || /[\r\n\0]/.test(title))
     throw new Error('Use a title of 1 to 200 characters.')
   if (typeof detail !== 'string' || detail.length > 500 || detail.includes('\0'))

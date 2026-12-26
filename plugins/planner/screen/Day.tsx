@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef } from "react";
+import { displayDate, displayTime } from "@alrai/kit/day";
 import { clock, date, minute, shift, type Entry } from "../calendar";
 
 const scale = 62 / 60;
@@ -23,8 +24,8 @@ function slots(events: Entry[]) {
   return result;
 }
 
-export function Timeline({ events, open, current, day }: {
-  events: Entry[]; open: (item: Entry) => void; current?: number; day: string;
+export function Timeline({ events, open, create, current, day }: {
+  events: Entry[]; open: (item: Entry) => void; create: (time: string) => void; current?: number; day: string;
 }) {
   const pane = useRef<HTMLDivElement>(null);
   const first = events[0]?.time;
@@ -37,22 +38,25 @@ export function Timeline({ events, open, current, day }: {
   return <div className="plan-scroll" ref={pane} tabIndex={0} aria-label="Day schedule">
     <div className="plan-hours">
       {Array.from({ length: 24 }, (_, i) =>
-        <div key={i} className="plan-hour"><time>{clock(i * 60)}</time></div>)}
+        <button key={i} className="plan-hour" aria-label={"New at " + displayTime(clock(i * 60))}
+          onClick={() => create(clock(i * 60))}><time>{displayTime(clock(i * 60))}</time></button>)}
       <div className="plan-blocks">
         {slots(events).map(({ item, group, column, start }) => {
-          const info = item.time + "–" + clock(start + item.minutes) + (item.detail ? " · " + item.detail : "");
-          return <button key={item.id} title={item.title + " · " + info} className={"plan-block " + item.colour}
+          const short = item.minutes < 42;
+          const time = displayTime(item.time) + "–" + displayTime(clock(start + item.minutes));
+          const info = time + (item.detail ? " · " + item.detail : "");
+          return <button key={item.id} title={item.title + " · " + info} className={"plan-block " + item.colour + (short ? " compact" : "")}
             onClick={() => open(item)} style={{
               top: 10 + start * scale, height: Math.max(22, item.minutes * scale),
               left: 100 * column / group.count + "%", width: "calc(" + 100 / group.count + "% - 1px)",
             }}>
             <b>{item.title}</b>
-            {item.minutes >= 38 && <small>{info}</small>}
+            <small>{short ? time : info}</small>
           </button>;
         })}
       </div>
       {current !== undefined && <div className="plan-now" style={{ top: 8 + current * scale }} />}
-      {!events.length && <span className="plan-empty">No events this day. Use + New to add one.</span>}
+      {!events.length && <span className="plan-empty">No events this day. Click an hour or use + New.</span>}
     </div>
   </div>;
 }
@@ -64,17 +68,19 @@ export function Tasks({ items, today, open, toggle, full = false, busy }: {
   return <section className={"plan-tasks" + (full ? " all-tasks" : "")}>
     <h2>To-dos <span>{count} open</span></h2>
     {!items.length && <p className="note">No to-dos yet. Choose + New to add one.</p>}
-    {[...items].sort((a,b) => Number(a.done) - Number(b.done)).map(item => {
-      const overdue = !item.done && item.day < today;
+    {items.map(item => {
+      const overdue = !item.done && item.day && item.day < today;
       const due = item.day === today;
-      const label = date(item.day).toLocaleDateString("en-US", item.day > today && item.day < shift(today, 7)
-        ? { weekday: "short" } : { month: "short", day: "numeric" });
+      const when = displayDate(item.day, today);
+      const time = displayTime(item.time);
+      const label = item.day > today && item.day < shift(today, 7)
+        ? date(item.day).toLocaleDateString("en-US", { weekday: "short" }) : when;
       return <div key={item.id} className="plan-task">
         <input aria-label={"Complete " + item.title} type="checkbox" checked={item.done} disabled={busy}
           onChange={() => toggle(item)} />
-        <button onClick={() => open(item)} title={[item.title, item.day, item.time].join(" ")}>
+        <button onClick={() => open(item)} title={[item.title, when, time].join(" ")}>
           <span>{item.done ? <s>{item.title}</s> : item.title}
-            {full && <small>{[item.day, item.time, item.repeat !== "none" && item.repeat, item.detail].filter(Boolean).join(" · ")}</small>}
+            {full && <small>{[(overdue || due || label !== when) && when, time, item.repeat !== "none" && item.repeat, item.detail].filter(Boolean).join(" · ")}</small>}
           </span>
           <small className={overdue ? "late" : due ? "due" : ""}>{overdue ? "Overdue" : due ? "Today" : label}</small>
         </button>

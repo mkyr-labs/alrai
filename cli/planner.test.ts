@@ -72,20 +72,40 @@ test('a repeating to-do catches up to the latest due date in one tick', t => {
   ] as const) {
     const day = repeat === 'monthly' ? '2026-10-31' : '2026-12-10'
     const { id } = planner(home, { command: 'add', fields: { title: repeat, day, repeat } })
-    const dates = () => planner(home, { command: 'view' }).todos.filter(item => item.id === id).map(item => item.day)
+    // Search resolves the next outstanding task. The screen keeps today's tick visible for Undo.
+    const dates = () => planner(home, { command: 'search', query: repeat }).filter(item => item.id === id).map(item => item.day)
     assert.deepEqual(dates(), [due])
     planner(home, { command: 'done', id })
     assert.deepEqual(dates(), [next])
   }
 })
 
-test('turning off a repeat keeps the opened occurrence unless the member selects another date', t => {
+test('undo reopens exactly the ticked repeat without completing or moving any other date', t => {
+  const home = fixture(t)
+  const { id } = planner(home, { command: 'add', fields: { title: 'Market open', day: '2026-12-10', repeat: 'daily' } })
+  const dates = () => planner(home, { command: 'list', from: '2026-12-27', to: '2026-12-30' })
+    .map(({ version, ...item }) => item)
+  const before = dates()
+  const ticked = planner(home, { command: 'done', id, occurrence: '2026-12-28' })
+  const current = planner(home, { command: 'view' }).todos
+  assert.deepEqual(current, [ticked])
+  planner(home, { command: 'done', id, occurrence: ticked.day, version: ticked.version, done: false })
+  assert.deepEqual(dates(), before)
+  assert.equal(planner(home, { command: 'view' }).todos[0]?.done, false)
+})
+
+test('stopping a repeat keeps earlier dates, exceptions and the chosen final occurrence', t => {
   const home = fixture(t)
   for (const day of [undefined, '2026-12-30']) {
-    const { id } = planner(home, { command: 'add', fields: { title: 'Review', day: '2026-12-10', time: '10:00', repeat: 'daily' } })
+    const title = 'Review ' + (day ?? 'today')
+    const { id } = planner(home, { command: 'add', fields: { title, day: '2026-12-22', repeat: 'weekdays' } })
+    planner(home, { command: 'done', id, occurrence: '2026-12-23' })
+    planner(home, { command: 'delete', id, occurrence: '2026-12-24' })
     planner(home, { command: 'edit', id, occurrence: '2026-12-28', fields: { repeat: 'none', ...(day && { day }) } })
     const items = planner(home, { command: 'list', from: '2026-12-10', to: '2027-01-02' })
-    assert.deepEqual(items.filter(e => e.id === id).map(e => e.day), [day ?? '2026-12-28'])
+    assert.deepEqual(items.filter(e => e.title === title).map(e => [e.day, e.done]), [
+      ['2026-12-22', false], ['2026-12-23', true], ['2026-12-25', false], [day ?? '2026-12-28', false],
+    ])
   }
 })
 

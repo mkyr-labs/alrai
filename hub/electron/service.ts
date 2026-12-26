@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { installed, localProvider, selectedProvider } from "@alrai/ai";
 import { planner, type Change, type Decision, type View } from "@alrai/planner";
 import { chat } from "@alrai/assistant";
+import { clockStyle, displayDate, displayTime } from "@alrai/kit/day";
 import { headerLinks, id, localDay, mapPath, now, pathIn, readPage, removeLeaf, save, writePage } from "@alrai/kit";
 import { Memory, sessions, turns } from "@alrai/memory";
 import { available, providers, starters, unavailable, type Settings, type Readiness, type Job, type ChatUpdate } from "../shared.ts";
@@ -127,7 +128,7 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       address, title, at: last.at, preview: last.answer.slice(0, 160),
     })).sort((a, b) => b.at.localeCompare(a.at));
     return {
-      at, plan, planError, weekStart: localDay(at, -6), settings, needsChoice, chats, jobs,
+      at, clock: clockStyle(), plan, planError, weekStart: localDay(at, -6), settings, needsChoice, chats, jobs,
       turns: session ? turns(home, string(session), () => {}) : [],
       pages: memory.mapPages().map(({ address, title, modified, text, header }) => ({
         address, title, modified, text, headerLinks: headerLinks(header).filter(link => link.startsWith("map:")),
@@ -203,10 +204,11 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
         address, title, text: text.slice(0, 120),
       }));
       try {
+        const today = localDay(now(home));
         const items = planner(home, { command: "search", query }).slice(0, 12);
         return [...items.map(item => ({
           address: "planner:" + item.id, title: item.title,
-          text: [item.kind === "todo" ? "To-do" : "Event", item.day, item.time, item.detail].filter(Boolean).join(" · "),
+          text: [item.kind === "todo" ? "To-do" : "Event", displayDate(item.day, today), displayTime(item.time), item.detail].filter(Boolean).join(" · "),
           item,
         })), ...results];
       } catch { return results; }

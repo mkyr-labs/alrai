@@ -30,7 +30,15 @@ export function Editor({ title, children, submit, close, save, danger, disabled,
         <button className="btn primary" autoFocus onClick={cancel}>Keep editing</button>
         <button className="btn danger" onClick={close}>Discard</button>
       </footer>
-    </div> : <form onSubmit={async event => {
+    </div> : <form onChange={() => setError("")} onClick={event => {
+      if ((event.target as HTMLElement).closest("button[type=button]")) setError("");
+    }} onInvalid={event => {
+      event.preventDefault();
+      const field = event.target as HTMLInputElement;
+      if (field !== field.form?.querySelector(":invalid")) return;
+      setError(field.dataset.error || field.validationMessage);
+      field.focus();
+    }} onSubmit={async event => {
       event.preventDefault();
       if (busy || disabled) return;
       setBusy(true);

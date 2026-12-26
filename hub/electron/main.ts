@@ -1,7 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, screen, session, shell } from "electron";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dataHome, localDay, now } from "@alrai/kit";
+import { clockStyle, displayTime, setClockStyle } from "@alrai/kit/day";
 import { planner } from "@alrai/planner";
 import { Memory } from "@alrai/memory";
 import { actions } from "./service.ts";
@@ -21,6 +24,18 @@ async function openInstall(provider: "claude" | "codex") {
   if (provider !== "claude" && provider !== "codex") throw new Error("Choose Claude Code or Codex.");
   const url = provider === "claude" ? "https://code.claude.com/docs/en/quickstart" : "https://learn.chatgpt.com/docs/codex/cli";
   await shell.openExternal(url);
+}
+
+// Windows lets the member override the regional 12/24-hour default.
+async function readClockStyle() {
+  const root = process.env.SystemRoot;
+  if (process.platform !== "win32" || !root || !isAbsolute(root)) return;
+  try {
+    const { stdout } = await promisify(execFile)(join(root, "System32", "reg.exe"),
+      ["query", "HKCU\\Control Panel\\International", "/v", "iTime"], { windowsHide: true, timeout: 1500 });
+    const mode = stdout.match(/^\s*iTime\s+REG_SZ\s+([01])\s*$/im)?.[1];
+    if (mode) setClockStyle({ ...clockStyle(), hour12: mode === "0" });
+  } catch { /* Use the system locale if the registry is unavailable. */ }
 }
 
 function connect() {
@@ -48,6 +63,17 @@ function connect() {
       }
     });
   }
+  function refreshWindows() {
+    for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:refresh");
+  }
+  // The stdio connector can add or resolve requests while the hub stays in focus.
+  let pending = "";
+  const approvals = setInterval(() => {
+    try {
+      const ids = planner(memory.home, { command: "pending" }).map(request => request.id).join(",");
+      if (ids !== pending) { pending = ids; refreshWindows(); }
+    } catch { console.warn("Could not check Planner approvals. Will retry."); }
+  }, 3000);
   // Memory.refresh owns the once-per-local-day check, including missed nights.
   let day = localDay(now(memory.home));
   const timer = setInterval(() => {
@@ -56,7 +82,7 @@ function connect() {
       if (today !== day) {
         memory.refresh();
         day = today;
-        for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:day");
+        refreshWindows();
       }
     } catch { console.warn("Could not refresh memory. Will retry."); }
   }, 60_000);
@@ -74,14 +100,14 @@ function connect() {
       previous = new Set(due.map(key));
       since = through;
       if (!reminders.length) return;
-      const body = reminders.map(item => item.time + " · " + item.title).join("\n");
+      const body = reminders.map(item => displayTime(item.time) + " · " + item.title).join("\n");
       for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:reminder", body);
       if (Notification.isSupported()) new Notification({ title: "Planner", body }).show();
     } catch { console.warn("Could not check Planner reminders. Will retry."); }
   }
   app.once("browser-window-created", (_, win) => win.webContents.once("did-finish-load", remind));
   const alerts = setInterval(remind, 15_000);
-  app.once("will-quit", () => { clearInterval(alerts); clearInterval(timer); memory.close(); });
+  app.once("will-quit", () => { clearInterval(approvals); clearInterval(alerts); clearInterval(timer); memory.close(); });
 }
 
 function openWindow() {
@@ -113,7 +139,8 @@ function openWindow() {
   void window.loadFile(index);
 }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
+  await readClockStyle();
   Menu.setApplicationMenu(null);
   connect();
   openWindow();

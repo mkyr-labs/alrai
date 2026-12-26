@@ -16,10 +16,11 @@
 .plan-scroll, .plan-tasks { min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .plan-scroll { padding: 0 18px 0 22px; }
 .plan-hours { position: relative; padding-top: 8px; }
-.plan-hour { display: flex; gap: 7px; height: 62px; color: var(--faint); font-size: 11px; }
-.plan-hour time { transform: translateY(-8px); font-variant-numeric: tabular-nums; }
+.plan-hour { display: flex; width: 100%; gap: 7px; height: 62px; color: var(--faint); font-size: 11px; }
+.plan-hour:hover { color: var(--text); background: var(--chip); }
+.plan-hour time { width: 56px; text-align: left; transform: translateY(-8px); font-variant-numeric: tabular-nums; }
 .plan-hour::after { content: ""; flex: 1; border-top: 1px solid var(--line); }
-.plan-blocks { position: absolute; inset: 0 0 0 58px; }
+.plan-blocks { position: absolute; inset: 0 0 0 80px; pointer-events: none; z-index: 1; }
 .steel { --mark: var(--steel); --tint: var(--steelsoft); }
 .matcha { --mark: var(--green); --tint: var(--greensoft); }
 .brass { --mark: var(--amber); --tint: var(--ambersoft); }
@@ -28,13 +29,19 @@
   border-left: 2px solid var(--mark); background: var(--tint);
   text-align: left; font-size: 13px; overflow: hidden;
 }
-.plan-block { position: absolute; padding: 0 12px; }
+.plan-block {
+  position: absolute; padding: 5px 10px 0; pointer-events: auto;
+  display: flex; flex-direction: column; align-items: stretch;
+  background: linear-gradient(var(--tint), var(--tint)), var(--canvas);
+}
+.plan-block.compact { flex-direction: row; align-items: center; gap: 8px; padding-block: 0; }
+.plan-block.compact small { margin-top: 0; flex-shrink: 0; max-width: 64%; }
 .plan-block b, .plan-block small { display: block; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .plan-block b { font-weight: 600; }
 .plan-block small { color: var(--muted); margin-top: 3px; font-size: 11px; }
-.plan-now { height: 2px; position: absolute; left: 50px; right: 0; background: var(--cord); pointer-events: none; }
+.plan-now { height: 2px; position: absolute; left: 65px; right: 0; background: var(--cord); pointer-events: none; }
 .plan-now::before { content: ""; position: absolute; width: 10px; height: 10px; border-radius: 50%; left: -5px; top: -4px; background: var(--cord); }
-.plan-empty { position: absolute; top: 524px; left: 58px; font-size: 13px; color: var(--muted); }
+.plan-empty { position: absolute; top: 524px; left: 80px; pointer-events: none; font-size: 13px; color: var(--muted); }
 .plan-tasks { padding: 18px; border-left: 1px solid var(--line); }
 .plan-tasks h2 { font-size: 13.5px; font-weight: 600; display: flex; justify-content: space-between; margin-bottom: 10px; }
 .plan-tasks h2 span { color: var(--muted); font-size: 12.5px; font-weight: 400; }
@@ -63,11 +70,17 @@
 .plan-month .plan-mini { text-overflow: ellipsis; white-space: nowrap; padding: 2px 4px; font-size: 12px; }
 .plan-month .plan-mini small { display: inline; }
 .plan-more { color: var(--blue); font-size: 12px; padding: 2px; }
+.plan-week .plan-task { align-items: flex-start; gap: 5px; }
+.plan-week .plan-task input { margin-top: 10px; }
+.plan-week .plan-task button { min-width: 0; }
+.plan-week .plan-task small { margin: 0; }
+.plan-clear { justify-self: start; margin: -6px 0 0; }
 .plan-fields { display: flex; gap: 12px; }
 .plan-fields label { flex: 1; }
 .plan-fields label:first-child { flex: 1.35; }
 .plan-scope, .plan-colours, .editor label.plan-series { display: flex; gap: 10px; align-items: center; font-size: 13px; }
 .plan-scope { justify-content: space-between; }
+.plan-scope button { flex: none; }
 .plan-colour { padding: 5px 10px; text-transform: capitalize; }
 .plan-colour[aria-pressed=true] { outline: 1px solid currentColor; }
 .editor .plan-remove { justify-self: start; color: var(--cord); }
@@ -79,7 +92,6 @@
   .plan-screen .plan-jump + .primary { margin-left: auto; }
   .plan-scroll { padding: 0 8px; }
   .plan-tasks { padding: 12px; }
-  .plan-blocks { left: 43px; }
   .plan-block { padding: 0 6px; }
 }
 @container (max-width: 620px) {
