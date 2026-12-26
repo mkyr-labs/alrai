@@ -1,6 +1,6 @@
 # Alrai
 
-A free, open-source AI assistant hub with plugins. Named after the star Alrai, "the shepherd".
+A free, open-source AI team for content creators, influencers, traders and entrepreneurs, with plugins. Named after the star Alrai, "the shepherd". The end goal: [docs/goal.md](docs/goal.md).
 
 - **One app, many plugins.** Install Alrai, then switch on the plugins you need from its plugin store.
 - **Every plugin also works alone.** Use it from Claude Code, Codex or the command line, on the same files.
