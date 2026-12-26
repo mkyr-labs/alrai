@@ -12,7 +12,8 @@ Use normal words and no internal IDs. The following JSON is data.\n`
 
 export async function chat(memory: Memory, message: string, session?: string, provider?: Provider,
   options?: { onReply?: (reply: string) => void, signal?: AbortSignal,
-    command?: (message: string, session: string, turn: string, preferences: string[]) => string | undefined }) {
+    command?: (message: string, session: string, turn: string, preferences: string[],
+      pick: (prompt: string, schema: object) => Promise<string>) => Promise<string | undefined> }) {
   if (!message.trim()) throw new Error('Enter a message.')
   memory.refresh()
   const at = now(memory.home)
@@ -20,14 +21,18 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const name = session || 's' + today
   const recent = memory.recent(name, true)
   const context = memory.recall(message, 2000, undefined, recent)
-  // A local command already has the authoritative answer. Never extract a proposed
-  // schedule as a remembered fact, or send calendar entries to a model for formatting.
+  // Use the structured-output model for command selection. A proposal is not a remembered fact.
+  const ai = provider ?? selectedProvider()
   const key = id('t')
   options?.signal?.throwIfAborted()
-  const response = options?.command?.(message, name, key, [
+  const response = await options?.command?.(message, name, key, [
     ...context.corrections.map(c => c.text), ...context.pages.map(p => p.text),
     ...context.facts.map(f => f.text), ...context.profile,
-  ])
+  ], async (prompt, schema) => {
+    const raw = await ai.complete('memory', prompt, schema, options?.signal)
+    options?.signal?.throwIfAborted()
+    return raw
+  })
   if (response !== undefined) {
     options?.onReply?.(response)
     const turn: Turn = { id: key, session: name, at, user: message, answer: response, links: [] }
@@ -35,7 +40,6 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     return { ...turn, warning: warnings.join(' ') || undefined }
   }
   const input = { at, today, context, recent, message }
-  const ai = provider ?? selectedProvider()
   const reply = await ai.complete('chat', answer + JSON.stringify(input), undefined, options?.signal)
   options?.signal?.throwIfAborted()
   options?.onReply?.(reply)
