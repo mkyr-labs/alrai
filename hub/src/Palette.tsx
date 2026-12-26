@@ -43,9 +43,9 @@ export function Palette({ close, navigate, hub }: Props) {
     return address.startsWith("memory:") ? memoryText(text.replace(/^\d{4}-\d\d-\d\d /gm, "")) : plain(text);
   }
   const matches = [
-    ...results.map(({ address }) => ({
-      id: address, title: heading(address), group: "In your files",
-      icon: address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
+    ...results.map(({ address, title, item }) => ({
+      id: address, title: item ? title : heading(address), group: item ? "Planner" : "In your files",
+      icon: item ? "planner" as const : address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
     })),
     ...shortcuts.filter(({ title, group }) =>
       (group + " " + title).toLowerCase().includes(term.toLowerCase())).slice(0, 6),
@@ -88,7 +88,9 @@ export function Palette({ close, navigate, hub }: Props) {
 
   function open(id?: string) {
     close();
-    if (!id) hub.ask(term);
+    const item = results.find(r => r.address === id)?.item;
+    if (item) hub.openPlan(item);
+    else if (!id) hub.ask(term);
     else if (id === "chat") hub.showChat();
     else if (id.includes(":")) hub.open(id);
     else navigate(id as Destination);
@@ -121,7 +123,7 @@ export function Palette({ close, navigate, hub }: Props) {
       <div className="options" id="shortcuts" role="listbox" aria-label="Shortcuts">
         {loading && <p role="status">Searching…</p>}
         {error && <p role="alert">{error}</p>}
-        {!error && term && !loading && !results.length && <p role="status">No matching chats, pages or memories.</p>}
+        {!error && term && !loading && !results.length && <p role="status">No matching events, to-dos, chats, pages or memories.</p>}
         {matches.map(({ id, title, icon, group }, i) => (
           <div key={id} role="presentation">
             {group !== matches[i - 1]?.group && <h3>{group}</h3>}

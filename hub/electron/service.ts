@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { installed, localProvider, selectedProvider } from "@alrai/ai";
+import { planner, planReply, type Change, type Decision, type View } from "@alrai/planner";
+import { planIntent } from "@alrai/planner/intent";
 import { chat } from "@alrai/assistant";
 import { headerLinks, id, localDay, mapPath, now, pathIn, readPage, removeLeaf, save, writePage } from "@alrai/kit";
 import { Memory, sessions, turns } from "@alrai/memory";
@@ -76,9 +78,10 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       const update: ChatUpdate = { jobs, finished: true };
       try {
         // Claude resolves its executable at launch. Codex uses the SDK after member sign-in.
-        if (settings.provider === "codex" && !await installed("codex")) throw new Error(unavailable("codex"));
+        if (!planIntent(job.message) && settings.provider === "codex" && !await installed("codex")) throw new Error(unavailable("codex"));
         controller.signal.throwIfAborted();
-        const result = await chat(memory, job.message, job.session, selectedProvider(), {
+        const result = await chat(memory, job.message, job.session, planIntent(job.message) ? undefined : selectedProvider(), {
+          command: planReply(home),
           signal: controller.signal,
           onReply(reply) {
             job.reply = reply;
@@ -115,14 +118,18 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
     return page;
   }
 
-  function overview(session: string) {
+  function overview(session: string, plannerDay?: string) {
     memory.refresh();
     const at = now(home);
+    let plan: View = { today: [], items: [], todos: [], pending: [] };
+    let planError = "";
+    try { plan = planner(home, { command: "view", day: plannerDay }); }
+    catch { planError = "Couldn’t open Planner. Check your Planner data folder and try again."; }
     const chats = sessions(home, () => {}).map(({ address, title, last }) => ({
       address, title, at: last.at, preview: last.answer.slice(0, 160),
     })).sort((a, b) => b.at.localeCompare(a.at));
     return {
-      at, weekStart: localDay(at, -6), settings, needsChoice, chats, jobs,
+      at, plan, planError, weekStart: localDay(at, -6), settings, needsChoice, chats, jobs,
       turns: session ? turns(home, string(session), () => {}) : [],
       pages: memory.mapPages().map(({ address, title, modified, text, header }) => ({
         address, title, modified, text, headerLinks: headerLinks(header).filter(link => link.startsWith("map:")),
@@ -135,8 +142,15 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
   return {
     overview,
     providerStatus,
+    plan(input: Change | Decision) {
+      switch (input.command) {
+        case "approve": case "cancel": return planner(home, input);
+        case "add": case "edit": case "delete": case "move": case "done": return planner(home, input);
+        default: throw new Error("Unknown Planner action.");
+      }
+    },
     chat(session: string, message: string) {
-      if (needsChoice) throw new Error("Check your AI provider in Settings before sending.");
+      if (needsChoice && !planIntent(message)) throw new Error("Check your AI provider in Settings before sending.");
       if (!string(session)) throw new Error("Start a new chat.");
       if (!string(message).trim()) throw new Error("Enter a message.");
       jobs.push({ id: id("job"), session, message });
@@ -187,9 +201,17 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       removeLeaf(home, address);
     },
     search(query: string) {
-      return memory.index.search(string(query)).map(({ address, title, text }) => ({
+      const results = memory.index.search(string(query)).map(({ address, title, text }) => ({
         address, title, text: text.slice(0, 120),
       }));
+      try {
+        const items = planner(home, { command: "search", query }).slice(0, 12);
+        return [...items.map(item => ({
+          address: "planner:" + item.id, title: item.title,
+          text: [item.kind === "todo" ? "To-do" : "Event", item.day, item.time, item.detail].filter(Boolean).join(" · "),
+          item,
+        })), ...results];
+      } catch { return results; }
     },
     async configure(input: Settings) {
       const next = preferences(input);

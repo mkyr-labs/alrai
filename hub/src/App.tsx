@@ -34,7 +34,7 @@ export function App() {
     {error && <button className="btn" onClick={() => { setError(""); void model.refresh(); }}>Try again</button>}</div>;
 
   const hub = { ...model, data };
-  const count = data.suggestions.length;
+  const count = data.suggestions.length + data.plan.pending.length;
   const approvalLabel = count ? count + (count === 1 ? " change needs" : " changes need") + " your OK" : "No pending approvals";
 
   function railButton(id: Page | "settings" | "chat") {
@@ -66,6 +66,7 @@ export function App() {
       <header className="top">
         <div className="crumb">
           <b>{full ? "Chat" : settings ? "Settings" : pages[page].title}</b>
+          {!full && page === "planner" && <><span>/</span><span>{hub.planView}</span></>}
           {!full && (settings || page === "memory") &&
             <><span>/</span><span>{settings ? sections[page].title : tabs[hub.tab]}</span></>}
         </div>

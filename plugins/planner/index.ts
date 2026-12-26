@@ -1,6 +1,8 @@
 import { localDay, now } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
 import { monday, shift, type Change, type Decision, type Entry, type Request } from './calendar.ts'
+import { ask, type Question } from './engine/ask.ts'
+import { planIntent } from './intent.ts'
 import { withPlan } from './engine/store.ts'
 
 export type * from './calendar.ts'
@@ -11,9 +13,11 @@ type Read =
   | { command: 'today' }
   | { command: 'search', query: string }
   | { command: 'reminders', since?: string }
-type Input = Read | Change | Decision | { command: 'view', day?: string }
+type Ask = { command: 'ask' } & Question
+type Input = Ask | Read | Change | Decision | { command: 'view', day?: string }
   | { command: 'pending' } | { command: 'propose', change: Change }
 
+export function planner(home: string, input: Ask): string
 export function planner(home: string, input: Read): Entry[]
 export function planner(home: string, input: Change): Entry
 export function planner(home: string, input: Decision): Entry | undefined
@@ -26,6 +30,7 @@ export function planner(home: string, input: Input) {
   const today = localDay(at)
   return withPlan(home, store => {
     switch (input.command) {
+      case 'ask': return ask(store, input, today)
       case 'today': return store.list(today, today)
       case 'list': return store.list(input.from, input.to ?? input.from)
       case 'search': return store.search(input.query, today)
@@ -59,4 +64,9 @@ export function planner(home: string, input: Input) {
       default: return store.apply(input, today)
     }
   })
+}
+
+export function planReply(home: string) {
+  return (message: string, session: string, turn: string, preferences: string[]) =>
+    planIntent(message) ? planner(home, { command: 'ask', message, session, turn, preferences }) : undefined
 }

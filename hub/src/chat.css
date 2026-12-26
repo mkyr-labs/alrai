@@ -37,6 +37,8 @@
   max-width: 420px;
 }
 .approval p { line-height: 1.45; margin-bottom: 11px; }
+.plan-review { overflow-wrap: anywhere; }
+.plan-review h3.caption { color: var(--cord); margin-bottom: 6px; }
 .approval s { color: var(--muted); }
 .approval div { display: flex; flex-wrap: wrap; gap: 7px; }
 .composer { width: calc(100% - 28px); gap: 8px; padding-bottom: 12px; }

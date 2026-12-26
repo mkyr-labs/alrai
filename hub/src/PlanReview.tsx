@@ -1,0 +1,46 @@
+import { useState } from "react";
+import type { Fields, Request } from "@alrai/planner";
+import type { Hub } from "./model";
+import { Editor } from "./Review";
+
+function when(item: Fields) {
+  const day = new Date(item.day + "T12:00").toLocaleDateString("en-US", {
+    weekday: "short", month: "short", day: "numeric", year: "numeric",
+  });
+  return [day, item.time].filter(Boolean).join(" · ");
+}
+
+export function PlanReview({ item, hub }: { item: Request; hub: Hub }) {
+  const { id, before, after, change } = item;
+  const [editing, setEditing] = useState(false);
+  const [day, setDay] = useState(after?.day ?? "");
+  const [time, setTime] = useState(after?.time ?? "");
+  const move = change.command === "move";
+  const verb = { move: "Move", add: "Add", edit: "Edit", done: "Complete", delete: "Delete" }[change.command];
+  const approve = () => window.alrai.plan({ command: "approve", id, day, time });
+  return <section className="card approval plan-review">
+    <h3 className="caption">Needs your OK</h3>
+    <p>{verb} <b>{before?.title ?? after?.title}</b><br />
+      {before && (after ? <s>{when(before)}</s> : when(before))}
+      {before && after && " → "}{after && when({ ...after, day, time })}
+      {after?.kind === "event" && <small> · {after.minutes} min</small>}
+      {after && after.repeat !== "none" && <small> · {after.repeat}</small>}
+      {after?.reminder != null && <small> · Reminder {after.reminder ? after.reminder + " min before" : "at start"}</small>}
+      {after?.detail && <><br />{after.detail}</>}
+    </p>
+    <div>
+      <button className="btn primary" disabled={hub.busy}
+        onClick={() => hub.change(approve, "Planner updated.")}>{move ? "Move it" : change.command === "done" ? "Mark done" : verb + " it"}</button>
+      {move && <button className="btn" onClick={() => setEditing(true)}>Other time</button>}
+      <button className="btn" disabled={hub.busy}
+        onClick={() => hub.change(() => window.alrai.plan({ command: "cancel", id }), "Cancelled. Your plan hasn’t changed.")}>Cancel</button>
+    </div>
+    {editing && after && <Editor title={"Move " + after.title} submit="Move it" close={() => {
+      setEditing(false); setDay(after.day); setTime(after.time);
+    }} save={async () => { await approve(); await hub.refresh(); hub.setNotice("Planner updated."); }}>
+      <label>Date<input type="date" required value={day} onChange={event => setDay(event.target.value)} /></label>
+      <label>Time<input type="time" required={after.kind === "event" || after.reminder !== null}
+        value={time} onChange={event => setTime(event.target.value)} /></label>
+    </Editor>}
+  </section>;
+}

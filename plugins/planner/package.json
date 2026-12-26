@@ -6,6 +6,7 @@
   "license": "MIT",
   "exports": {
     ".": "./index.ts",
+    "./intent": "./intent.ts",
     "./cli": "./cli/index.ts",
     "./screen": "./screen/index.tsx"
   },

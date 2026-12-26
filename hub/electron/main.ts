@@ -1,7 +1,8 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, screen, session, shell } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeTheme, Notification, screen, session, shell } from "electron";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dataHome, localDay, now } from "@alrai/kit";
+import { planner } from "@alrai/planner";
 import { Memory } from "@alrai/memory";
 import { actions } from "./service.ts";
 
@@ -57,7 +58,21 @@ function connect() {
       }
     } catch { console.warn("Could not refresh memory. Will retry."); }
   }, 60_000);
-  app.once("will-quit", () => { clearInterval(timer); memory.close(); });
+  let since: string | undefined;
+  function remind() {
+    try {
+      const through = now(memory.home);
+      const reminders = planner(memory.home, { command: "reminders", since });
+      since = through;
+      if (!reminders.length) return;
+      const body = reminders.map(item => item.time + " · " + item.title).join("\n");
+      for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:reminder", body);
+      if (Notification.isSupported()) new Notification({ title: "Planner", body }).show();
+    } catch { console.warn("Could not check Planner reminders. Will retry."); }
+  }
+  app.once("browser-window-created", (_, win) => win.webContents.once("did-finish-load", remind));
+  const alerts = setInterval(remind, 15_000);
+  app.once("will-quit", () => { clearInterval(alerts); clearInterval(timer); memory.close(); });
 }
 
 function openWindow() {

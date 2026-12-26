@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef } from "react";
+import { PlanReview } from "./PlanReview";
 import { Icon } from "./Icon";
 import { date, type Hub } from "./model";
 import { Markdown, plain } from "./Markdown";
@@ -78,6 +79,8 @@ export function Chat({ hub }: { hub: Hub }) {
               <Fragment key={turn.id ?? i}>
                 <div className="me" title={date(turn.at)}>{turn.user}</div>
                 <Markdown text={turn.answer} />
+                {data.plan.pending.filter(item => item.turn === turn.id && item.session === hub.session)
+                  .map(item => <PlanReview key={item.id} item={item} hub={hub} />)}
                 {typeof turn.notice === "string" && <div className="mismatch">{turn.notice}</div>}
                 <div className="links">{turn.links.filter(link => data.pages.some(p => p.address === link))
                   .map(link => <button key={link} onClick={() => hub.open(link)}>{hub.title(link)}</button>)}</div>

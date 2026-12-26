@@ -1,20 +1,15 @@
 import { Entry, Recent } from "./Chat";
 import { day, type Hub } from "./model";
 import { Review } from "./Review";
-import { plain } from "./Markdown";
-
-function todayTitle(title: string) {
-  const text = plain(title);
-  return text.length > 54 ? text.slice(0, 54).replace(/\s+\S*$/, "") + "…" : text;
-}
+import { PlanReview } from "./PlanReview";
 
 export function Home({ hub }: { hub: Hub }) {
   const { pages, facts, suggestions, chats, at, weekStart } = hub.data;
   const now = new Date(at);
   const greeting = now.getHours() < 12 ? "morning" : now.getHours() < 18 ? "afternoon" : "evening";
   const recent = facts.filter(f => !f.validUntil && day(f.created) >= weekStart && day(f.created) <= day(at));
-  const today = chats.filter(c => day(c.at) === day(at));
-  const count = suggestions.length;
+  const { today, pending } = hub.data.plan;
+  const count = suggestions.length + pending.length;
   const roots = pages.filter(p => !p.address.includes("/"));
   const topics = pages.map(p => p.address.split("/").at(-1));
   const prompts = topics.includes("markets") || topics.includes("strategies")
@@ -37,6 +32,7 @@ export function Home({ hub }: { hub: Hub }) {
       </div>}
     </div>
     <div className="chips">
+      <button className="btn" onClick={() => hub.ask("Plan my day")}>Plan my day</button>
       {prompts.map(prompt =>
         <button className="btn" key={prompt} onClick={() => hub.ask(prompt)}>{prompt}</button>)}
     </div>
@@ -44,17 +40,19 @@ export function Home({ hub }: { hub: Hub }) {
       <section className="card box">
         <h2 className="caption">Needs your OK {count > 0 && <span className="count">{count}</span>}
           <button onClick={() => hub.memory("suggestions")}>See all</button></h2>
-        {suggestions.slice(0, 2).map(item => <Review key={item.id} item={item} hub={hub} />)}
-        {!count && <p className="hint">No changes waiting. You’ll see suggestions for your Map here.</p>}
+        {pending.slice(0, 2).map(item => <PlanReview key={item.id} item={item} hub={hub} />)}
+        {suggestions.slice(0, Math.max(0, 2 - pending.length)).map(item => <Review key={item.id} item={item} hub={hub} />)}
+        {!count && <p className="hint">No changes waiting. You’ll see suggestions for your Map and plan here.</p>}
       </section>
       <section className="card box">
-        <h2 className="caption">Today<button onClick={() => hub.navigate("planner")}>Planner · Coming next</button></h2>
-        {today.slice(0, 4).map(chat => <button key={chat.address} className="learn" onClick={() => hub.open(chat.address)}>
-          <time>{new Date(chat.at).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}</time>
-          <span>{todayTitle(chat.title)}</span>
+        <h2 className="caption">Today<button onClick={() => hub.openPlan()}>Open Planner</button></h2>
+        {today.slice(0, 6).map(item => <button key={item.id} className="learn" onClick={() => hub.openPlan(item)}>
+          <time>{item.time || "To-do"}</time>
+          <span>{item.done ? <s>{item.title}</s> : item.title}</span>
+          {item.kind === "todo" && <small>{item.done ? "Done" : item.time && "To-do"}</small>}
         </button>)}
-        {!today.length && <p className="hint">No chats yet today.</p>}
-        <button className="subtle" disabled={hub.busy} onClick={() => hub.showChat(crypto.randomUUID())}>+ New chat</button>
+        {!today.length && <p className="hint">{hub.data.planError || "Nothing planned for today."}</p>}
+        {today.length > 6 && <button className="subtle" onClick={() => hub.openPlan()}>See all {today.length} items</button>}
       </section>
       <section className="card box">
         <h2 className="caption">Alrai learned this week<button onClick={() => hub.memory("facts")}>Alrai's memory</button></h2>

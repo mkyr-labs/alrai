@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { starters, type Page } from "../shared";
 import { date, tabs, type Hub } from "./model";
 import { AddAll, Editor, Review } from "./Review";
+import { PlanReview } from "./PlanReview";
 import { Facts } from "./Facts";
 import { Markdown } from "./Markdown";
 
@@ -178,7 +179,7 @@ export function Memory({ hub }: { hub: Hub }) {
       <div className="tabs">
         {(Object.keys(tabs) as (keyof typeof tabs)[]).map(key =>
           <button key={key} aria-pressed={tab === key} onClick={() => hub.memory(key)}>
-            {tabs[key]}{key === "suggestions" && " " + data.suggestions.length}
+            {tabs[key]}{key === "suggestions" && " " + (data.suggestions.length + data.plan.pending.length)}
           </button>)}
       </div>
       {tab === "map" && page && <button className="btn primary" onClick={() => edit("add")}>+ Add to memory</button>}
@@ -188,9 +189,10 @@ export function Memory({ hub }: { hub: Hub }) {
     {tab === "suggestions" && <div className="scroll">
       <section className="reviews">
         <div className="reviewHead"><h2>Needs your OK</h2><AddAll hub={hub} /></div>
+        {data.plan.pending.map(item => <PlanReview key={item.id} item={item} hub={hub} />)}
         <p className="hint">Only approved changes go on your Map. Dismissing a suggestion keeps the fact in Alrai’s memory.</p>
         {data.suggestions.map(item => <Review key={item.id} item={item} hub={hub} detail />)}
-        {!data.suggestions.length && <div className="empty"><strong>You’re all caught up</strong>No changes waiting for your OK.</div>}
+        {!data.plan.pending.length && !data.suggestions.length && <div className="empty"><strong>You’re all caught up</strong>No changes waiting for your OK.</div>}
       </section>
     </div>}
     {editor && <MapEditor {...editor} hub={hub} close={() => setEditor(undefined)} />}

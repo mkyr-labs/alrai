@@ -1,4 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import type { Entry } from "@alrai/planner";
+import { planIntent } from "@alrai/planner/intent";
+import { localDay } from "@alrai/kit/day";
 import { available, providers, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
 import { initialChat, initialPage, isSection, type Destination } from "./navigation";
 import { memoryText } from "./memoryText";
@@ -8,8 +11,7 @@ export function date(at: string | number) {
 }
 
 export function day(at: string) {
-  const d = new Date(at);
-  return [d.getFullYear(), d.getMonth() + 1, d.getDate()].map(n => String(n).padStart(2, "0")).join("-");
+  return localDay(at);
 }
 
 export function errorText(error: unknown) {
@@ -24,6 +26,9 @@ export function useModel() {
   const [data, setData] = useState<Snapshot>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [planDay, setPlanDay] = useState("");
+  const [planView, setPlanView] = useState<"Day" | "Week" | "Month" | "To-dos">("Day");
+  const [planFocus, setPlanFocus] = useState<Entry>();
   const [page, setPage] = useState(initialPage);
   const [display, setDisplay] = useState<"closed" | "panel" | "full">(initialChat);
   const [tab, setTab] = useState<Tab>("map");
@@ -57,7 +62,7 @@ export function useModel() {
     const ticket = ++request.current;
     try {
       if (!window.alrai) throw new Error("Open Alrai on your desktop to use your chats and memory.");
-      const next = await window.alrai.overview(session);
+      const next = await window.alrai.overview(session, planDay);
       if (ticket === request.current) setData({
         ...next,
         facts: next.facts.map(f => ({ ...f, text: memoryText(f.text) })),
@@ -65,7 +70,7 @@ export function useModel() {
         suggestions: next.suggestions.map(s => ({ ...s, reason: memoryText(s.reason) })),
       });
     } catch (e) { setError(errorText(e)); }
-  }, [session]);
+  }, [session, planDay]);
 
   function restore(session: string, text: string) {
     setDrafts(old => ({ ...old, [session]: [text, old[session]].filter(Boolean).join("\n") }));
@@ -87,9 +92,12 @@ export function useModel() {
   useEffect(() => {
     void refresh();
     window.addEventListener("focus", refresh);
+    const remind = (event: Event) => setNotice("Reminder · " + (event as CustomEvent<string>).detail);
+    window.addEventListener("alrai-reminder", remind);
     window.addEventListener("alrai-day", refresh);
     return () => {
       window.removeEventListener("focus", refresh);
+      window.removeEventListener("alrai-reminder", remind);
       window.removeEventListener("alrai-day", refresh);
     };
   }, [refresh]);
@@ -125,6 +133,13 @@ export function useModel() {
     }
     setDisplay(full || window.innerWidth < 940 ? "full" : "panel");
     requestAnimationFrame(() => input.current?.focus());
+  }
+
+  function openPlan(item?: Entry) {
+    navigate("planner");
+    setPlanDay(item?.day ?? "");
+    setPlanView("Day");
+    setPlanFocus(item);
   }
 
   function open(address: string) {
@@ -167,7 +182,8 @@ export function useModel() {
     if (!draft.trim() || lock.current || checking || !data) return;
     setError("");
     let status = readiness;
-    if (!data.needsChoice && !available(status)) {
+    const localCommand = planIntent(draft);
+    if (!localCommand && !data.needsChoice && !available(status)) {
       // The member may have started the server since the last status check.
       const ticket = ++attempt.current;
       setChecking(true);
@@ -177,7 +193,7 @@ export function useModel() {
       if (ticket !== attempt.current) return;
       setReadiness(status);
     }
-    if (data.needsChoice || !available(status)) {
+    if (!localCommand && (data.needsChoice || !available(status))) {
       navigate("providers");
       setSetupNeeded(true);
       return;
@@ -214,7 +230,8 @@ export function useModel() {
     return data?.facts.find(f => "memory:" + f.id === address)?.text ?? "Missing link";
   }
 
-  return { data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
+  return { planDay, setPlanDay, planView, setPlanView, planFocus, setPlanFocus, openPlan,
+    data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
     busy, change, error, setError, notice, setNotice, status, title, path, refresh, draft, write,
     ask, session, showChat, input, send, stop, readiness, ready, recheck, checking, setupNeeded };
 }
