@@ -75,8 +75,8 @@ export function actions(memory: Memory) {
     return {
       at, weekStart: localDay(at, -6), settings, needsChoice, chats,
       turns: session ? turns(home, string(session), () => {}) : [],
-      pages: memory.mapPages().map(({ address, title, modified, text, links }) => ({
-        address, title, modified, text, links,
+      pages: memory.mapPages().map(({ address, title, modified, text }) => ({
+        address, title, modified, text,
         related: memory.index.links(address).map(({ address, missing }) => ({ address, missing })),
       })),
       facts: memory.facts(true), episodes: memory.episodes(), suggestions: memory.suggestions(),
@@ -88,7 +88,6 @@ export function actions(memory: Memory) {
     async chat(session: string, message: string) {
       if (needsChoice) throw new Error("Check your AI provider in Settings before sending.");
       if (!string(session)) throw new Error("Start a new chat.");
-      memory.recent(session); // validate the session before contacting a provider
       const result = await chat(memory, string(message), session, selectedProvider());
       return result.warning;
     },

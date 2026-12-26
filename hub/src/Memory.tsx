@@ -39,7 +39,7 @@ function Tree({ hub, selected }: { hub: Hub; selected: Page }) {
 
   function draw(page: Page, level: number) {
     const key = page.address;
-    const children = pages.filter(p => p.address.slice(0, p.address.lastIndexOf("/")) === key && p.address.includes("/"));
+    const children = pages.filter(p => p.address.startsWith(key + "/") && !p.address.slice(key.length + 1).includes("/"));
     const folded = collapsed.includes(key);
     return <div key={key}>
       <div className={"branch" + (level ? "" : " root")} style={{ paddingLeft: 4 + level * 14 }}

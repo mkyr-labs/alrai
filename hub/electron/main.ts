@@ -26,7 +26,10 @@ function connect() {
       if (busy && !read) throw new Error("Wait for the current reply to finish.");
       if (!read) busy = true;
       try {
-        return await Reflect.apply(run, undefined, args);
+        return { result: await Reflect.apply(run, undefined, args) };
+      } catch (error) {
+        // Electron logs rejected handlers, including user-entered names and file paths.
+        return { error: error instanceof Error ? error.message : "Couldn’t finish that change." };
       } finally {
         if (!read) busy = false;
       }

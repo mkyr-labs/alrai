@@ -3,7 +3,11 @@ import { contextBridge, ipcRenderer } from "electron";
 
 // Only these methods cross the isolated world boundary. No IPC handle or path API.
 function invoke<K extends keyof Bridge>(key: K): Bridge[K] {
-  return ((...args: unknown[]) => ipcRenderer.invoke("alrai:" + key, ...args)) as Bridge[K];
+  return (async (...args: unknown[]) => {
+    const reply = await ipcRenderer.invoke("alrai:" + key, ...args);
+    if (reply.error) throw new Error(reply.error);
+    return reply.result;
+  }) as Bridge[K];
 }
 
 const bridge: Bridge = {

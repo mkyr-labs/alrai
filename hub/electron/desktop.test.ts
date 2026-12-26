@@ -1,0 +1,81 @@
+// Run separately from the headless checks. Both clients use the same local fake.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { once } from "node:events";
+import { transformWithEsbuild } from "vite";
+import { run } from "../../cli/run.ts";
+
+const dir = mkdtempSync(join(tmpdir(), "alrai-desktop-"));
+const desktop = join(dir, "desktop");
+const server = createServer(async (req, res) => {
+  let body = "";
+  for await (const chunk of req) body += chunk;
+  const input = JSON.parse(body);
+  const prompt = input.messages.at(-1).content;
+  const { context, message } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  const previous = context.facts[0];
+  const day = message.match(/\d+(?:st|th)/)?.[0];
+  const text = "Pit wants invoices on the " + day;
+  const content = input.response_format ? JSON.stringify({
+    summary: message, usedFacts: !day && previous ? [previous.id] : [],
+    facts: day ? [{
+      about: "map:business/clients/pit", key: "invoice-day", kind: "detail", text,
+      quote: message, confidence: 1, action: previous ? "change" : "add",
+      reason: "Client request", replaces: previous?.id ?? "", oldLine: previous?.text ?? "",
+    }] : [],
+  }) : day ? "Got it." : previous?.text ?? "Unknown";
+  res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+});
+
+try {
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  const address = server.address();
+  assert(address && typeof address !== "string");
+  process.env.ALRAI_PROVIDER = "local";
+  process.env.ALRAI_LOCAL_URL = "http://127.0.0.1:" + address.port;
+  process.env.ALRAI_NOW = "2026-01-10";
+  process.env.ALRAI_HOME = join(dir, "cli");
+
+  const entry = join(dir, "window.mjs");
+  const source = readFileSync(new URL("./window.test.ts", import.meta.url), "utf8");
+  writeFileSync(entry, (await transformWithEsbuild(source, "window.test.ts")).code);
+  const electron = createRequire(import.meta.url)("electron") as string;
+  const child = spawn(electron, ["--disable-gpu", "--user-data-dir=" + join(dir, "profile"), entry], {
+    env: { ...process.env, ALRAI_HOME: desktop }, stdio: "inherit", windowsHide: true,
+  });
+  const [code] = await once(child, "exit");
+  assert.equal(code, 0);
+
+  const cli = async (...args: string[]) => JSON.parse(await run([...args, "--json"]));
+  const session = join(desktop, "chat", readdirSync(join(desktop, "chat"))[0]);
+  const transcript = readFileSync(session, "utf8").trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(transcript.length, 4);
+  assert.equal(transcript.filter(t => t.notice).length, 1);
+  for (const child of ["clients", "finance", "projects"]) await cli("map", "set", "business/" + child, "");
+  for (const [i, turn] of transcript.entries()) {
+    const reply = await cli("chat", turn.user);
+    assert.equal(reply.answer, [turn.answer, turn.notice].filter(Boolean).join("\n"));
+    if (!i) await cli("memory", "accept", (await cli("memory", "suggestions"))[0].id);
+  }
+  const facts = await cli("memory", "show");
+  assert.equal(facts[0].text, "Pit wants invoices on the 15th");
+  await cli("memory", "forget", facts[0].id);
+  const state = async () => ({
+    pages: (await cli("map", "list")).map(({ address, text }: { address: string; text: string }) => [address, text]),
+    facts: (await cli("memory", "show")).map(({ text, validUntil }: { text: string; validUntil: string }) => [text, validUntil]),
+    pending: await cli("memory", "suggestions"),
+  });
+  const expected = await state();
+  process.env.ALRAI_HOME = desktop;
+  assert.deepEqual(await state(), expected);
+  console.log("Desktop and CLI agree after setup, chat, approval, correction and forget.");
+} finally {
+  server.close();
+  rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
+}

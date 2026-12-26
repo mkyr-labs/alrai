@@ -48,7 +48,7 @@ export function Review({ item, hub, detail = false }: { item: Proposal; hub: Hub
     <button className="source" onClick={() => hub.open(item.source)} disabled={hub.busy}>
       Memory suggestion · View chat
     </button>
-    <p>{verb} <b>{title}</b><br />
+    <p>{verb} {exists ? <button className="pageLink" onClick={() => hub.open(item.about)}>{title}</button> : <b>{title}</b>}<br />
       {item.beforeText && <s>{item.beforeText}</s>}
       {item.action === "change" && item.beforeText && " → "}
       {item.afterText}

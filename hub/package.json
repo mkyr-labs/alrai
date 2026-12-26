@@ -10,6 +10,7 @@
     "check": "tsc --noEmit && tsc --noEmit -p electron",
     "build": "npm run check && vite build --config electron/build.ts && vite build --config electron/build.ts --mode preload && vite build --base ./",
     "start": "npm run build && electron .",
+    "test:desktop": "npm run build && node electron/desktop.test.ts",
     "dev": "vite --host 127.0.0.1",
     "preview": "vite preview --host 127.0.0.1 --strictPort"
   },

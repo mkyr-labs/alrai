@@ -129,6 +129,8 @@
 .reviews h2 { margin-bottom: 8px; }
 .approval { max-width: none; margin-bottom: 9px; padding: 10px 12px; font-size: 13.5px; }
 .approval .source { color: var(--muted); font-size: 11px; margin-bottom: 3px; }
+.approval .pageLink { text-align: left; font-weight: 600; overflow-wrap: anywhere; }
+.approval .pageLink:hover { text-decoration: underline; }
 .approval .btn { padding: 4px 10px; }
 .approval p { margin-bottom: 9px; }
 .approval .quiet { border-color: transparent; }
