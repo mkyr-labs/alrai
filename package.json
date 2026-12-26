@@ -4,7 +4,7 @@
   "type": "module",
   "license": "MIT",
   "engines": { "node": ">=24" },
-  "workspaces": ["kit", "engines/*", "plugins/*", "hub", "cli"],
+  "workspaces": ["kit", "engines/*", "plugins/*", "cli"],
   "scripts": {
     "alrai": "node cli/alrai.ts",
     "smoke": "node cli/smoke.ts",
