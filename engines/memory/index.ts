@@ -189,7 +189,9 @@ export class Memory {
     if (matchStatement(body, [item.text])) return next
     const reason = item.reason.trim() || 'The member gave an updated detail.'
     if (change || (prior && (old || item.replaces || previous?.status === 'accepted' || previous?.action === 'change'))) {
-      if (item.action !== 'remove' && (!page || (!old && !item.oldLine.trim() && !original))) {
+      // A pending addition was never written, even if the page already has other notes.
+      const waitingAdd = previous?.status === 'pending' && previous.action === 'add'
+      if (item.action !== 'remove' && (!page || (!old && (waitingAdd || (!item.oldLine.trim() && !original))))) {
         this.propose(next, 'add', '', reason, true)
       } else {
         this.propose(next, item.action === 'remove' ? 'remove' : 'change', old ?? '',
@@ -232,6 +234,9 @@ export class Memory {
         text = substitute(old, s.beforeText, after)
       }
       writePage(this.home, s.about, text)
+      if (edited !== undefined && after) {
+        this.db.prepare('UPDATE facts SET text=? WHERE id=?').run(after, s.fact)
+      }
       this.db.prepare("UPDATE suggestions SET status='accepted', afterText=? WHERE id=?").run(after, key)
       return s
     })

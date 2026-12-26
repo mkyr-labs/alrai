@@ -213,3 +213,25 @@ test('deleting one data folder leaves independent owners intact and marks missin
   assert.deepEqual(f.memory.facts(), [])
   assert.equal(f.memory.index.search('Fresh')[0]?.address, 'map:business')
 })
+
+test('correcting a waiting addition on an existing page leaves one addition with the latest wording', async t => {
+  const { memory, home } = fixture(t)
+  writePage(home, pit, 'Sports brand.\n')
+  await say(memory, 'Invoices on the 1st', 'client')
+  await say(memory, 'Invoices on the 15th', 'client')
+  const pending = memory.suggestions()
+  assert.deepEqual(pending.map(s => [s.action, s.afterText]), [['add', 'Invoices on the 15th']])
+  memory.decide(pending[0]!.id, 'accept')
+  assert.equal(readPage(home, pit)?.text, 'Sports brand.\nInvoices on the 15th\n')
+})
+
+test('approving edited wording updates the same fact, lookup and page together', async t => {
+  const { memory, home } = fixture(t)
+  await say(memory, 'Invoices on the 1st', 'client')
+  const proposal = memory.suggestions()[0]!
+  const edited = 'Invoices on the 15th'
+  memory.decide(proposal.id, 'accept', edited)
+  assert.deepEqual(memory.facts().map(f => [f.id, f.text]), [[proposal.fact, edited]])
+  assert.equal(readPage(home, pit)?.text, edited + '\n')
+  assert.ok(memory.index.search('15th').some(item => item.address === 'memory:' + proposal.fact))
+})
