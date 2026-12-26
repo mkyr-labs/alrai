@@ -1,3 +1,3 @@
 # hub
 
-The Alrai desktop app: the window, the assistant (chat, memory, skills, routines) and the app store (find, install, switch off apps).
+The Alrai desktop app: the window, the assistant (chat, memory, skills, routines) and the plugin store (find, install, switch off plugins).

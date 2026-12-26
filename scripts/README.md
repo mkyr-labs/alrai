@@ -1,3 +1,3 @@
 # scripts
 
-Build and release, plus the separation check: no app reaches into another, and each app builds on its own.
+Build and release, plus the separation check: no plugin reaches into another, and each plugin builds on its own.

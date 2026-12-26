@@ -1,3 +1,3 @@
 # catalog
 
-The list of apps the Alrai app store shows. Later its own repo, so community builders can add their apps.
+The list of plugins the Alrai plugin store shows. Later its own repo, so community builders can add their plugins.
