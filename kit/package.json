@@ -2,5 +2,5 @@
   "name": "@alrai/kit",
   "private": true,
   "type": "module",
-  "exports": "./index.ts"
+  "exports": { ".": "./index.ts", "./day": "./day.ts" }
 }

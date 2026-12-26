@@ -1,0 +1,12 @@
+{
+  "name": "Planner",
+  "id": "planner",
+  "version": "0.1.0",
+  "screen": "@alrai/planner/screen",
+  "commands": [
+    "today", "list", "view", "search", "reminders", "ask",
+    "add", "edit", "move", "done", "delete",
+    "propose", "pending", "approve", "cancel"
+  ],
+  "reads": []
+}

@@ -1,0 +1,166 @@
+import { database, id, transaction } from '@alrai/kit'
+import { date, fields, nextDay, shift, type Change, type Entry, type Fields, type Request, type Target } from '../calendar.ts'
+
+type Row = Fields & { id: string, version: number }
+
+export function withPlan<T>(home: string, run: (store: Store) => T) {
+  const db = database(home, 'planner/planner.sqlite')
+  try {
+    db.exec(`CREATE TABLE IF NOT EXISTS items(
+      id TEXT PRIMARY KEY, version INTEGER NOT NULL, kind TEXT, title TEXT, day TEXT, time TEXT,
+      minutes INTEGER, detail TEXT, colour TEXT, repeat TEXT, reminder INTEGER);
+      CREATE TABLE IF NOT EXISTS exceptions(
+        item TEXT REFERENCES items ON DELETE CASCADE, day TEXT, state TEXT, PRIMARY KEY(item,day));
+      CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, proposal TEXT NOT NULL);`)
+    return transaction(db, () => run(new Store(db)))
+  } finally { db.close() }
+}
+
+export class Store {
+  private db
+  private rows: Row[]
+  private states = new Map<string, string>()
+
+  constructor(db: ReturnType<typeof database>) {
+    this.db = db
+    this.rows = db.prepare('SELECT * FROM items ORDER BY day,time,title').all() as unknown as Row[]
+    for (const row of db.prepare('SELECT * FROM exceptions').all())
+      this.states.set(String(row.item) + row.day, String(row.state))
+  }
+
+  private occurrence(row: Row, day: string): Entry | undefined {
+    const state = this.states.get(row.id + day)
+    if (state !== 'skip') return { ...row, start: row.day, day, done: state === 'done' }
+  }
+
+  list(from: string, to: string) {
+    date(to)
+    if (to < from || to > shift(from, 365)) throw new Error('Choose a range of up to 366 days.')
+    const result: Entry[] = []
+    for (const row of this.rows) {
+      let day = nextDay(row, from)
+      while (day && day <= to) {
+        const entry = this.occurrence(row, day)
+        if (entry) result.push(entry)
+        if (row.repeat === 'none' || day === to) break
+        day = nextDay(row, shift(day, 1))
+      }
+    }
+    return result.sort(order)
+  }
+
+  // One outstanding date per repeating task. A missed task stays visible until checked.
+  private next(row: Row, today: string) {
+    let day = row.kind === 'todo' ? row.day : nextDay(row, today) ?? row.day
+    while (day) {
+      const item = this.occurrence(row, day)
+      if (item && (!item.done || row.repeat === 'none')) return item
+      day = nextDay(row, shift(day, 1)) ?? ''
+    }
+  }
+
+  search(query: string, today: string, tasksOnly = false) {
+    const words = query.trim().toLowerCase().split(/\s+/)
+    const result: Entry[] = []
+    for (const row of this.rows) {
+      if (tasksOnly && row.kind !== 'todo') continue
+      const text = (row.title + ' ' + row.detail).toLowerCase()
+      if (words.every(w => text.includes(w))) {
+        const item = this.next(row, today)
+        if (item) result.push(item)
+      }
+    }
+    return result.sort(order)
+  }
+
+  private get(target: Target, today: string) {
+    const row = this.rows.find(r => r.id === target.id)
+    if (row && (target.version === undefined || row.version === target.version)) {
+      if (target.occurrence === undefined) return this.next(row, today)
+      date(target.occurrence)
+      if (nextDay(row, target.occurrence) === target.occurrence) return this.occurrence(row, target.occurrence)
+    }
+  }
+
+  preview(change: Change, today: string): Pick<Request, 'before' | 'after' | 'change'> {
+    if (change.command === 'add') return { change, after: fields(change.fields) }
+    const before = this.get(change, today)
+    if (!before) throw new Error('This item changed or was removed. Reopen it and try again.')
+    const target = { id: before.id, version: before.version, occurrence: before.day }
+    switch (change.command) {
+      case 'delete':
+        if (change.series !== undefined && typeof change.series !== 'boolean') throw new Error('Choose which dates to delete.')
+        return { change: { ...change, ...target }, before }
+      case 'done':
+        if (before.kind !== 'todo' || (change.done !== undefined && typeof change.done !== 'boolean'))
+          throw new Error('Choose a to-do to check off.')
+        return { change: { ...change, ...target }, before }
+      case 'move':
+        return { change: { ...change, ...target }, before,
+          after: fields({ ...before, day: change.day, time: change.time ?? before.time, repeat: 'none' }) }
+      case 'edit':
+        return { change: { ...change, ...target }, before, after: fields({ ...before, day: before.start, ...change.fields }) }
+      default: throw new Error('Unknown Planner change.')
+    }
+  }
+
+  private insert(item: Fields) {
+    const key = id('p')
+    this.db.prepare('INSERT INTO items VALUES (?,1,?,?,?,?,?,?,?,?,?)')
+      .run(key, item.kind, item.title, item.day, item.time, item.minutes, item.detail, item.colour, item.repeat, item.reminder)
+    return { ...item, id: key, version: 1, start: item.day, done: false }
+  }
+
+  apply(change: Change, today: string): Entry {
+    const { before, after } = this.preview(change, today)
+    if (!before) return this.insert(after!)
+    const key = before.id
+    const db = this.db
+    const version = before.version + 1
+    const state = (value: string) => {
+      db.prepare('INSERT OR REPLACE INTO exceptions VALUES (?,?,?)').run(key, before.day, value)
+      db.prepare('UPDATE items SET version=? WHERE id=?').run(version, key)
+    }
+    if (change.command === 'done') {
+      const done = change.done ?? true
+      state(done ? 'done' : 'open')
+      return { ...before, version, done }
+    }
+    if (change.command === 'delete') {
+      if (before.repeat !== 'none' && !change.series) state('skip')
+      else db.prepare('DELETE FROM items WHERE id=?').run(key)
+      return before
+    }
+    if (change.command === 'move' && before.repeat !== 'none') {
+      state('skip')
+      return this.insert(after!)
+    }
+    const item = after!
+    db.prepare('UPDATE items SET version=?,kind=?,title=?,day=?,time=?,minutes=?,detail=?,colour=?,repeat=?,reminder=? WHERE id=?')
+      .run(version, item.kind, item.title, item.day, item.time, item.minutes, item.detail, item.colour, item.repeat, item.reminder, key)
+    if (item.kind !== before.kind) db.prepare('DELETE FROM exceptions WHERE item=? AND state <> ?').run(key, 'skip')
+    else if (before.repeat === 'none' && item.day !== before.day)
+      db.prepare('UPDATE exceptions SET day=? WHERE item=? AND day=?').run(item.day, key, before.day)
+    return { ...item, version, id: key, start: item.day, done: item.kind === 'todo' && before.done }
+  }
+
+  propose(change: Change, today: string, session = '', turn = '') {
+    const request = { ...this.preview(change, today), session, turn, id: id('r') }
+    this.db.prepare('INSERT INTO requests VALUES (?,?)').run(request.id, JSON.stringify(request))
+    return request
+  }
+
+  pending(): Request[] {
+    return this.db.prepare('SELECT proposal FROM requests ORDER BY rowid').all().map(row => JSON.parse(String(row.proposal)))
+  }
+
+  take(key: string) {
+    const row = this.db.prepare('DELETE FROM requests WHERE id=? RETURNING proposal').get(key)
+    if (!row) throw new Error('That request is no longer waiting for approval.')
+    return JSON.parse(String(row.proposal)) as Request
+  }
+}
+
+function order(a: Entry, b: Entry) {
+  return a.day.localeCompare(b.day) || (a.time || '24:00').localeCompare(b.time || '24:00') || a.title.localeCompare(b.title)
+}
