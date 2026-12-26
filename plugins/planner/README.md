@@ -1,3 +1,25 @@
 # Planner
 
-Calendar, to-dos and goals. Follows [the plugin contract](../../docs/plugin-contract.md).
+Planner stores events, to-dos, repeat exceptions and pending requests in `Documents/Alrai/planner/planner.sqlite`. SQLite keeps a change and its approval together even when the CLI and hub are open at once. The plan uses local calendar dates and wall times. A 10:00 call stays at 10:00 when you travel. Monthly dates fall on the last day of shorter months, then return to the original date. Events can end at midnight. Reminders use minutes before the start and appear while the desktop is open.
+
+## Command line
+
+From the repository root with Node 24 or later, run `npm ci`. Use `npm run alrai -- planner help` or the workspace `alrai` command. These commands do not need a running hub or AI provider.
+
+```sh
+alrai planner today
+alrai planner list 2026-12-28 2027-01-03
+alrai planner add "Call about the shed" 2026-12-28 15:00 --minutes 45 --reminder 15
+alrai planner add "Print insurance" 2026-12-28 --todo --repeat weekly
+alrai planner search "shed" --json
+alrai planner move ID 2026-12-29 10:00
+alrai planner done ID --on 2026-12-28
+```
+
+Use IDs returned by add, list or search. For repeats, `--on` selects a single occurrence. The default is the next event or earliest outstanding to-do. A moved occurrence becomes an independent item. The editor labels changes that apply to the whole series. Use `alrai planner pending` to review proposals, then `alrai planner approve ID` or `alrai planner cancel ID`. A stale proposal cannot overwrite a newer edit.
+
+## Claude Code or Codex
+
+Register a local stdio MCP server named `planner` with command `node` and one argument, the absolute path to `plugins/planner/connector/index.ts`. Install [the skill](connector/SKILL.md) as `alrai-planner/SKILL.md` in your client's skills directory. Use the same `ALRAI_HOME` environment variable for all clients if you override the default. The connector starts no HTTP listener.
+
+The connector reads immediately. It asks for approval through the client's form when supported. Otherwise the proposal waits in the hub and CLI. The model has no approval command. Hub chat also handles local English requests such as “Plan my day”, “What's on tomorrow?”, “Remind me to print insurance tomorrow at 09:00” and “Move the shed call to tomorrow morning”. These use the member's current plan directly.
