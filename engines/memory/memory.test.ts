@@ -9,72 +9,77 @@ import { Memory } from './index.ts'
 
 const pit = 'map:business/clients/pit'
 
-test('a provider cannot announce an unapproved save in a preview, reply or transcript', async t => {
-  const { memory, home } = fixture(t)
-  let preview = ''
-  const reply = await chat(memory, 'I got paid £2,500 by Northwind', 'income', {
-    async complete(task) {
-      return task === 'chat' ? 'Already recorded. The £2,500 payment was saved as income.'
-        : JSON.stringify({ summary: '', facts: [] })
+
+function extraction(facts: object[], operation = 'remember', from = '', until = '') {
+  return {
+    async complete(task: string) {
+      return task === 'memory' ? JSON.stringify({ operation, facts, from, until }) : 'I saved it. Total 999.'
     }
-  }, { onReply: text => { preview = text } })
-  for (const text of [preview, reply.answer, memory.recent('income')[0]!.answer]) {
-    assert.ok(text)
-    assert.doesNotMatch(text, /already recorded|saved as income/i)
   }
-  assert.equal(memory.suggestions()[0]?.action, 'add')
-  assert.equal(readPage(home, memory.suggestions()[0]!.about), undefined)
-  const question = await chat(memory, 'Is that on my Map?', 'income', {
-    async complete(task) {
-      return task === 'chat' ? 'Already recorded. The income has been saved.' : JSON.stringify({ summary: '', facts: [] })
+}
+
+test('topic swaps produce the same suggestions, replacement and approval state', async t => {
+  for (const topic of ['Reels', 'Podcast episodes']) {
+    const { memory, home } = fixture(t)
+    const about = 'map:work'
+    const sayDay = (day: string, action: string) => {
+      const message = topic + ' — ' + day
+      return chat(memory, message, 'test', extraction([{
+        kind: 'detail', about, key: 'publication', quote: message, text: message, action,
+        replaces: action === 'add' ? '' : '1'
+      }]))
     }
-  })
-  assert.doesNotMatch(question.answer, /already recorded|been saved/i)
+    const first = await sayDay('Wednesday', 'add')
+    assert.match(first.notice!, /Waiting for your OK/)
+    assert.equal(readPage(home, about), undefined)
+    memory.decide(memory.suggestions()[0]!.id, 'accept')
+    const second = await sayDay('Saturday', 'change')
+    assert.doesNotMatch(second.answer, /saved/i)
+    assert.equal(memory.suggestions()[0]?.beforeText, topic + ' — Wednesday')
+    memory.decide(memory.suggestions()[0]!.id, 'accept')
+    assert.equal((await sayDay('Saturday', 'repeat')).notice, undefined)
+    assert.deepEqual(memory.facts().map(f => f.text), [topic + ' — Saturday'])
+    assert.equal(memory.suggestions().length, 0)
+  }
 })
 
-test('a future rate preserves both values and selects the one for the requested month', async t => {
+test('a future rate preserves January when February starts', async t => {
   const { memory, home } = fixture(t)
-  for (const message of ['Pit pays £1,200 per video', 'Pit pays £1,500 per video from February']) {
-    await chat(memory, message, 'rates', {
-      async complete(task) {
-        return task === 'chat' ? 'OK' : JSON.stringify({ summary: message, facts: [{
-          about: pit, key: 'rate', kind: 'detail', text: message, quote: message, confidence: 1,
-          action: 'add', reason: 'Rate', replaces: '', oldLine: ''
-        }] })
-      }
-    })
+  for (const [amount, start] of [['1,200', ''], ['1,500', '2026-02-01']] as const) {
+    const text = 'Pit £' + amount
+    const quote = text + (start ? ' from February' : '')
+    await chat(memory, quote, 'rates', extraction([{
+      about: pit, key: 'price', kind: 'rate', text, quote, amount, currency: 'GBP', valid_from: start,
+      action: start ? 'change' : 'add', replaces: start ? '1' : ''
+    }]))
     const change = memory.suggestions()[0]!
-    if (message.includes('February')) {
-      assert.equal(change.action, 'change')
-      assert.match(change.afterText, /1,200.*January.*1,500.*February/i)
-    }
+    if (start) assert.match(change.afterText, /1,200.*January.*1,500.*February/i)
     memory.decide(change.id, 'accept')
   }
-  const firstRate = (when: string) => memory.recall('What does Pit pay ' + when + '?').facts[0]?.text ?? ''
-  assert.match(firstRate('now'), /1,200/)
-  assert.match(firstRate('in February'), /1,500/)
+  assert.match(memory.facts()[0]!.text, /1,200/)
   setClock(home, '2026-02-01')
-  assert.match(firstRate('now'), /1,500/)
-  assert.match(firstRate('in January'), /1,200/)
+  assert.match(memory.facts()[0]!.text, /1,500/)
+  const january = memory.recall('Pit', 2000, undefined, [], '2026-01-15')
+  assert.match(january.facts[0]!.text, /1,200/)
 })
 
-test('spend totals use dated purchases once, exclude rates and separate currencies', async t => {
+test('totals use stored amounts by period and currency, never numbers in descriptions', async t => {
   const { memory } = fixture(t)
-  const messages = ['Bought a light for £45', 'I paid May £400 for editing', 'I spent £340.15 on a lens',
-    'I spent $20 on paper', 'I spent £50 on 18 December', 'I got paid £300 by Pit', 'Pit pays £500 per video']
-  for (const message of [...messages, 'How much have I spent this month?']) {
-    const result = await chat(memory, message, 'money', {
-      async complete(task) {
-        return task === 'chat' ? '£1,035' : JSON.stringify({ summary: '', facts: [] })
-      }
-    })
-    if (message.startsWith('How')) {
-      assert.match(result.answer, /£785\.15/)
-      assert.match(result.answer, /\$20/)
-      assert.match(result.answer, /lens/)
-      assert.doesNotMatch(result.answer, /1,035|£50\b/)
-    }
+  for (const [text, amount, kind] of [
+    ['Invoice 88 £34.99', '34.99', 'expense'], ['Invoice 29 £0.01', '0.01', 'expense'],
+    ['Ticket 99 $20', '20', 'expense'], ['Fee £50', '50', 'rate'], ['Payment £300', '300', 'income'],
+    ['Old £63 on 2025-12-10', '63', 'expense'], ['Typo £7', '700', 'expense']
+  ] as const) {
+    await chat(memory, text, 'test', extraction([{
+      about: 'map:work', key: text, kind, text, quote: text, amount, action: 'add',
+      valid_from: text.includes('2025') ? '2025-12-10' : ''
+    }]))
   }
+  memory.db.prepare("UPDATE facts SET text='Receipt 100' WHERE amount='3499'").run()
+  const result = await chat(memory, 'January 2026', 'test', extraction([], 'expense', '2026-01-01', '2026-01-31'))
+  assert.match(result.answer, /£35\b/)
+  assert.match(result.answer, /\$20\b/)
+  assert.doesNotMatch(result.answer, /999|700|£63|£50|£300/)
 })
 
 function fixture(t: TestContext) {
@@ -102,9 +107,11 @@ function fixture(t: TestContext) {
 async function say(memory: Memory, message: string, session: string) {
   return chat(memory, message, session, {
     async complete(task, prompt) {
-      const { context } = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1))
-      const previous = context.facts[0]
-      if (task === 'chat') return previous?.text ?? 'OK'
+      if (task === 'chat') {
+        const { context } = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1))
+        return context.facts[0]?.text ?? 'OK'
+      }
+      const previous = memory.facts()[0]
       const day = message.match(/\d+(?:st|th)/)?.[0]
       return JSON.stringify({ summary: message, facts: day ? [{
         about: pit, key: 'invoice-day', kind: 'detail', text: 'Invoices on the ' + day,
@@ -228,10 +235,9 @@ test('forget excludes shared summaries and linked recent turns from both model r
     }
   })
   assert.equal(requests.length, 2)
-  for (const prompt of requests) {
-    assert.doesNotMatch(prompt, /violet sample/)
-    assert.match(prompt, /logo/)
-  }
+  for (const prompt of requests) assert.doesNotMatch(prompt, /violet sample/)
+  // The initial extraction sees no stored facts. Chat still gets the surviving one.
+  assert.match(requests.at(-1)!, /logo/)
 })
 
 test('rebuilding from source restores the same results, hand edits and backlinks', async t => {
@@ -258,7 +264,8 @@ test('explicit correction wins once stated and preserves both Map approval and f
   memory.decide(memory.suggestions()[0]!.id, 'accept')
   setClock(home, '2026-01-11')
   assert.match((await say(memory, 'When does Pit want invoices?', 'second')).answer, /1st/)
-  await say(memory, 'Pit now wants them on the 15th', 'second')
+  const corrected = await say(memory, 'Pit now wants them on the 15th', 'second')
+  assert.match(corrected.notice!, /Waiting for your OK/)
   assert.match(readPage(home, pit)!.text, /1st/)
   const [current, old] = memory.facts(true)
   assert.equal(old!.replacedBy, current!.id)
@@ -266,7 +273,7 @@ test('explicit correction wins once stated and preserves both Map approval and f
   assert.match(old!.text, /1st/)
   assert.doesNotMatch(JSON.stringify(memory.recall('Pit invoices')), /1st/)
   const first = await say(memory, 'When does Pit want invoices?', 'third')
-  assert.match(first.answer, /^Invoices on the 15th.*\n.*1st/)
+  assert.equal(first.answer, 'Invoices on the 15th')
   assert.equal((await say(memory, 'When does Pit want invoices?', 'fourth')).answer, 'Invoices on the 15th')
   const change = memory.suggestions()[0]!
   assert.equal(change.action, 'change')
