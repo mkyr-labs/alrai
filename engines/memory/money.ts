@@ -88,7 +88,9 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
       (!subject || f.person?.toLowerCase() === subject || f.person?.toLowerCase().startsWith(subject + ' ')) &&
       (!query.from || query.from <= day) && (!query.until || query.until >= day)
   })
-  if (subject && !items.length && facts.some(f => f.kind === 'rate' && f.person?.toLowerCase() === subject)) return
+  // A named contact can have a quoted fee without any matching payments.
+  // Leave the lookup to recall instead of reporting an unrelated total.
+  if (subject && !items.length && facts.some(f => f.person?.toLowerCase() === subject)) return
   const totals = new Map<string, bigint>()
   for (const f of items) {
     const unit = f.currency || currency

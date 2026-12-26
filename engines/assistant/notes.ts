@@ -125,7 +125,10 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
   if (plan.type === 'question') {
     // A broad topic can appear in the subject field. Only a named party
     // should limit a total to that party's transactions.
-    if (plan.subject && (plan.operation === 'income' || plan.operation === 'expense')) {
+    const name = line(plan.subject).toLowerCase()
+    const recognized = name && context.facts.some(f =>
+      f.person?.toLowerCase() === name || f.person?.toLowerCase().startsWith(name + ' '))
+    if (name && !recognized && (plan.operation === 'income' || plan.operation === 'expense')) {
       const prompt = 'Does the question limit the result to one specific person or company? Return their exact name, or "" for a category or general total.\n'
       const scope = JSON.parse(await ai.complete('memory', prompt + message, object({ name: string }), signal))
       plan.subject = line(scope.name)

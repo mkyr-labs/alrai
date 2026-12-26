@@ -64,7 +64,12 @@ export function ground(item: Observation, input: Source) {
     (quoted(f.person, person) || quoted(person, f.person)) && (quoted(message, person) || quoted(message, f.person)))
   const named = matching.length === 1 && (item.kind === 'ending' || item.kind === 'rate' &&
     (item.action !== 'add' || start && start > localDay(at) || matching[0]!.amount === item.amount)) ? matching[0] : undefined
-  const prior = named ?? context.facts.find(f => f.id === item.replaces && item.action !== 'add' &&
+  // A model can return an ID for one property alongside the exact text
+  // of another. Prefer a unique, complete statement from the same contact.
+  const cited = context.facts.filter(f => item.oldLine && f.text === item.oldLine && sameKind(f) &&
+    person && f.person && words(f.person) === words(person))
+  const ref = item.replaces && cited.length === 1 ? cited[0]!.id : item.replaces
+  const prior = named ?? context.facts.find(f => f.id === ref && item.action !== 'add' &&
     (sameKind(f) || (item.kind === 'person' && f.kind === 'rate' && person && f.person && quoted(f.person, person))) &&
     (f.key === item.key || f.text === item.oldLine))
   if (prior) {
