@@ -17,7 +17,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const today = localDay(at)
   const name = session || 's' + today
   const recent = memory.recent(name)
-  const context = memory.recall(message)
+  const context = memory.recall(message, 2000, undefined, recent)
   const input = { at, today, context, recent, message }
   const ai = provider ?? selectedProvider()
   const reply = await ai.complete('chat', answer + JSON.stringify(input))
@@ -30,8 +30,10 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     warnings.push('Chat saved, but memory extraction failed. ' +
       (error instanceof SyntaxError ? 'Invalid structured response.' : String(error)))
   }
-  const pending = memory.suggestions().filter(s => !s.mentioned &&
-    context.corrections.some(c => c.id === s.id) && !notes.facts.some(f => f.replaces === s.fact))
+  const pending = memory.suggestions().filter(s => !s.mentioned && !notes.facts.some(f => f.replaces === s.fact) &&
+    context.corrections.some(c => c.id === s.id &&
+      (notes.usedFacts?.includes(s.fact) || notes.usedPages?.includes(s.about) || reply.includes(c.text) ||
+       message.toLowerCase().includes(s.about.split('/').at(-1)!.replace(/^map:/, '').replaceAll('-', ' ')))))
   const notices = pending.map(s => s.beforeText
     ? `Your ${label(s.about)} page still says “${s.beforeText}”. A change is waiting for review.`
     : `Your ${label(s.about)} page may disagree. I couldn't match the old line. Please review the page.`)

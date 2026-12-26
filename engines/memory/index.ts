@@ -24,6 +24,18 @@ function findLine(body: string[], candidates: unknown[]) {
   }
 }
 
+// A narrow contradiction rule for the same statement with a different schedule.
+// Keep distinct subjects, actions and one-off events separate.
+function scheduleSlot(f: Fact) {
+  if (!f.explicit || f.kind === 'event') return
+  const value = /\b(?:\d{1,2}(?:st|nd|rd|th)|(?:mon|tues|wednes|thurs|fri|satur|sun)days?|\d{1,2}:\d\d(?:\s?[ap]m)?)\b/gi
+  if (f.text.match(value)?.length !== 1) return
+  const pattern = words(f.text.replace(value, ' scheduledvalue ')).split(' ')
+    .filter(w => !['now', 'instead', 'the'].includes(w)).join(' ')
+  const subject = pattern === 'scheduledvalue' ? words(f.key).replace(/\b(date|day|time)\b/g, '').trim() : pattern
+  if (subject) return f.about + '\n' + subject
+}
+
 export class Memory {
   readonly home: string
   readonly db: DatabaseSync
@@ -107,8 +119,8 @@ export class Memory {
       .map(t => ({ at: t.at, day: localDay(t.at), user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
   }
 
-  recall(question: string, budget = 2000, related?: Related) {
-    return recall(this, question, budget, related)
+  recall(question: string, budget = 2000, related?: Related, recent: Pick<Turn, 'user' | 'answer'>[] = []) {
+    return recall(this, question, budget, related, recent)
   }
 
   // A single, immutable log record contains both messages. Models cannot write files.
@@ -239,16 +251,30 @@ export class Memory {
     const at = now(this.home)
     transaction(this.db, () => {
       const seen = new Map<string, Fact>()
+      const schedules = new Map<string, Fact>()
       this.db.exec('UPDATE facts SET profile=0 WHERE profile=1')
       let count = 0
       for (const f of this.facts()) {
         const key = f.about + '\n' + normalize(f.text)
-        const later = seen.get(key)
+        const slot = scheduleSlot(f)
+        const later = seen.get(key) ?? (slot && schedules.get(slot))
         if (later) {
           this.replace(f.id, later.id, later.validFrom)
+          if (slot && normalize(later.text) !== normalize(f.text)) {
+            const body = lines(map.find(p => p.address === f.about)?.text ?? '')
+            const old = findLine(body, [f.text])
+            if (old && !findLine(body, [later.text])) {
+              const proposal = this.db.prepare('SELECT id, action, status FROM suggestions WHERE fact=?').get(later.id)
+              if (!proposal) this.propose(later.id, 'change', old, 'A newer statement changed this schedule.', true)
+              else if (proposal.status === 'pending' && proposal.action === 'add') {
+                this.db.prepare("UPDATE suggestions SET action='change',beforeText=?,correction=1 WHERE fact=?").run(old, later.id)
+              }
+            }
+          }
           continue
         }
         seen.set(key, f)
+        if (slot) schedules.set(slot, f)
         if (f.days < 2 || f.confidence < 0.8 || localDay(f.lastSeen) < localDay(at, -60) || !['preference', 'pattern'].includes(f.kind)) continue
         if (count++ < 6) this.db.prepare('UPDATE facts SET profile=1 WHERE id=?').run(f.id)
         if (!this.db.prepare('SELECT 1 FROM suggestions WHERE fact=?').get(f.id)
