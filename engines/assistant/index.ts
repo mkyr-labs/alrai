@@ -1,6 +1,6 @@
 import { id, label, localDay, now } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { Memory, type Notes, type Turn } from '@alrai/memory'
+import { isQuestion, Memory, type Notes, type Turn } from '@alrai/memory'
 import { instruction, parseNotes, schema } from './notes.ts'
 
 const answer = `You are Alrai, a personal assistant. Answer the member's latest message concisely in their language. Use no tools.
@@ -16,7 +16,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const at = now(memory.home)
   const today = localDay(at)
   const name = session || 's' + today
-  const recent = memory.recent(name)
+  const recent = memory.recent(name, true)
   const context = memory.recall(message, 2000, undefined, recent)
   const input = { at, today, context, recent, message }
   const ai = provider ?? selectedProvider()
@@ -25,7 +25,17 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const warnings: string[] = []
   try {
     const raw = await ai.complete('memory', instruction + JSON.stringify({ ...input, reply }), schema)
-    notes = parseNotes(raw, message => warnings.push(message))
+    const question = isQuestion(message)
+    notes = parseNotes(raw, warning => { if (!question) warnings.push(warning) })
+    // A provider can mistake its own reply for a new statement by the member.
+    if (question && notes.facts.length) {
+      for (const item of notes.facts) {
+        const source = context.facts.find(f => f.about === item.about && f.text === item.text)
+        if (source && item.quote && reply.includes(item.quote)) notes.usedFacts?.push(source.id)
+      }
+      notes.facts = []
+      notes.summary = message.slice(0, 360)
+    }
   } catch (error) {
     warnings.push('Chat saved, but memory extraction failed. ' +
       (error instanceof SyntaxError ? 'Invalid structured response.' : String(error)))
@@ -34,7 +44,9 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     context.corrections.some(c => c.id === s.id &&
       (notes.usedFacts?.includes(s.fact) || notes.usedPages?.includes(s.about) || reply.includes(c.text) ||
        message.toLowerCase().includes(s.about.split('/').at(-1)!.replace(/^map:/, '').replaceAll('-', ' ')))))
-  const notices = pending.map(s => s.beforeText
+  const notices = pending.map(s => s.action === 'add'
+    ? `Your updated detail for ${label(s.about)} is waiting for approval.`
+    : s.beforeText
     ? `Your ${label(s.about)} page still says “${s.beforeText}”. A change is waiting for review.`
     : `Your ${label(s.about)} page may disagree. I couldn't match the old line. Please review the page.`)
   const turn: Turn = {

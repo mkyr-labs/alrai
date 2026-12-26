@@ -2,6 +2,7 @@ import { label, localDay, now, terms, type Page, type Related } from '@alrai/kit
 import type { Memory } from './index.ts'
 import type { Context, Fact } from './types.ts'
 import type { Turn } from './sessions.ts'
+import { locate, matchStatement, substitute } from './statements.ts'
 
 const filler = new Set('a an and are as at be by can do does for from has he her his how i in is it me my of on or our she that the their them they this to was we what when where which who with you'.split(' '))
 
@@ -51,13 +52,16 @@ export function recall(memory: Memory, question: string, budget: number, related
   const recent = /\b(lately|recently|recent|catch me up)\b/i.test(question)
   const freshness = (date: string) => 1 / (1 + Math.max(0, clock - Date.parse(date)) / (86400000 * 21))
   const score = (addr: string) => Number(hits.has(addr)) * 4 + Number(linked.has(addr)) * 2 + (recentHits.get(addr) ?? 0)
-  const facts = memory.facts().filter(f => Date.parse(f.validFrom) <= clock)
-  const suggestions = memory.suggestions().filter(s => s.correction)
   const map = memory.mapPages()
+  const pending = memory.suggestions().filter(s => s.correction)
+  const stale = new Set(pending.filter(s => s.beforeText &&
+    !locate(map.find(p => p.address === s.about)?.text ?? '', s.beforeText)).map(s => s.fact))
+  const suggestions = pending.filter(s => !stale.has(s.fact))
+  const facts = memory.facts().filter(f => Date.parse(f.validFrom) <= clock && !stale.has(f.id))
   const edits = memory.db.prepare("SELECT fact,afterText FROM suggestions WHERE status='accepted'").all()
   for (const f of facts) {
     const edited = edits.find(e => e.fact === f.id)?.afterText
-    if (edited && map.find(p => p.address === f.about)?.text.split(/\r?\n/).includes(String(edited))) f.text = String(edited)
+    if (edited && matchStatement(map.find(p => p.address === f.about)?.text ?? '', [edited])) f.text = String(edited)
     if (f.profile) include(result.profile, label(f.about) + ': ' + f.text)
   }
 
@@ -71,13 +75,16 @@ export function recall(memory: Memory, question: string, budget: number, related
   function addFact(f: Fact) {
     const pending = suggestions.find(s => s.fact === f.id)
     if (pending) include(result.corrections, { id: pending.id, about: f.about, text: f.text })
-    const { id, about, key, text, validFrom, explicit } = f
-    include(result.facts, { id, about, key, text, validFrom, explicit })
+    const { id, about, key, text, validFrom } = f
+    include(result.facts, { id, about, key, text, validFrom })
   }
 
   function addPage(page: Page) {
-    const hidden = suggestions.filter(s => s.about === page.address)
-    const text = page.text.split(/\r?\n/).filter(line => !hidden.some(s => s.beforeText === line))
+    let body = page.text
+    for (const s of suggestions) {
+      if (s.about === page.address && s.beforeText && locate(body, s.beforeText)) body = substitute(body, s.beforeText, '')
+    }
+    const text = body.split(/\r?\n/)
     const relevant = text.filter(line => overlap(line))
     include(result.pages, {address: page.address, text: [...new Set([...relevant, ...text])].join('\n').slice(0, 900)})
   }

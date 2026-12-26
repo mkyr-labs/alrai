@@ -67,7 +67,7 @@ export interface Episode {
 export interface Context {
   profile: string[]
   pages: {address: string, text: string}[]
-  facts: Pick<Fact, 'id' | 'about' | 'key' | 'text' | 'validFrom' | 'explicit'>[]
+  facts: Pick<Fact, 'id' | 'about' | 'key' | 'text' | 'validFrom'>[]
   episodes: {at: string, summary: string}[]
   corrections: {id: string, about: string, text: string}[]
 }

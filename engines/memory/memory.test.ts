@@ -102,6 +102,55 @@ test('rebuild skips malformed pages and partial chat lines and recreates a damag
   assert.deepEqual(f.memory.recent('first').map(t => t.user), ['First exchange', 'Next exchange'])
 })
 
+test('accepting a change preserves the other text in a paragraph and the rest of the page', async t => {
+  const { memory, home } = fixture(t)
+  await say(memory, 'Pit wants invoices on the 1st', 'first')
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  const paragraph = 'Keep this. Invoices on the 1st. ' + 'Keep this too. '.repeat(48)
+  const original = 'Intro\r\n' + paragraph + '\r\nOutro'
+  writePage(home, pit, original)
+  await chat(memory, 'Pit now wants invoices on the 20th', 'later', {
+    async complete(task) {
+      return task === 'chat' ? 'Understood' : JSON.stringify({ summary: 'New date', facts: [{
+        about: pit, key: 'invoice-day', kind: 'detail', text: 'Invoices on the 20th',
+        quote: 'Pit now wants invoices on the 20th', confidence: 1, action: 'change',
+        reason: 'Client request', replaces: memory.facts()[0]!.id, oldLine: paragraph
+      }] })
+    }
+  })
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  assert.equal(readPage(home, pit)!.text, original.replace('1st', '20th'))
+})
+
+test('forget excludes shared summaries and linked recent turns from both model requests', async t => {
+  const { memory } = fixture(t)
+  const secret = 'violet sample'
+  await chat(memory, 'Pit chose the violet sample and a logo', 'first', {
+    async complete(task) {
+      return task === 'chat' ? 'Okay' : JSON.stringify({
+        summary: 'Pit chose the violet sample and a logo',
+        facts: [secret, 'logo'].map(text => ({
+          about: pit, key: text, kind: 'detail', text, quote: text, confidence: 1,
+          action: 'none', reason: '', replaces: '', oldLine: ''
+        }))
+      })
+    }
+  })
+  memory.forget(memory.facts().find(f => f.key === secret)!.id)
+  const requests: string[] = []
+  await chat(memory, 'What did Pit choose?', 'first', {
+    async complete(task, prompt) {
+      requests.push(prompt)
+      return task === 'chat' ? 'A logo' : JSON.stringify({ summary: 'Logo', facts: [] })
+    }
+  })
+  assert.equal(requests.length, 2)
+  for (const prompt of requests) {
+    assert.doesNotMatch(prompt, /violet sample/)
+    assert.match(prompt, /logo/)
+  }
+})
+
 test('rebuilding from source restores the same results, hand edits and backlinks', async t => {
   const f = fixture(t)
   await say(f.memory, 'My client Pit wants invoices on the 1st', 'first')
