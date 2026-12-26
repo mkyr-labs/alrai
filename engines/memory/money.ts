@@ -73,7 +73,7 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     if (percentages.length !== 1 || prices.length > 1) return
     const rate = prices[0]
     const percent = percentages[0]
-    if (percent?.amount && !query.subject) return { answer: display(percent.amount) + '%', ids: [percent.id] }
+    if (percent?.amount && !query.subject && !query.from && !query.until) return { answer: display(percent.amount) + '%', ids: [percent.id] }
     if (!rate?.amount || !percent?.amount) return
     const result = (BigInt(rate.amount) * BigInt(percent.amount) + 5000n) / 10000n
     const unit = rate.currency || currency

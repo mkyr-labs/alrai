@@ -10,7 +10,7 @@ for (const locale of locales) {
   }
 }
 
-function tokens(text: string) {
+function tokens(text: string): string[] {
   return text.toLowerCase().match(/[\p{L}]+|\d+/gu) ?? []
 }
 
@@ -19,7 +19,8 @@ function tokens(text: string) {
 export function requestedPeriod(query: Query, text: string, at: string) {
   const parts = tokens(text)
   const months = parts.map(w => names.get(w)).filter(m => m !== undefined)
-  if (months.length === 1 && !query.from && !query.until) {
+  if (months.length === 1 && ((!query.from && !query.until) ||
+      (query.from && !supportedDay(query.from, text, at, true)))) {
     const year = parts.find(w => /^(?:19|20)\d\d$/.test(w)) ?? localDay(at).slice(0, 4)
     query.from = year + '-' + String(months[0]).padStart(2, '0') + '-01'
     query.until = localDay(new Date(Number(year), months[0]!, 0, 12).toISOString())
@@ -27,6 +28,12 @@ export function requestedPeriod(query: Query, text: string, at: string) {
   return (!query.from || supportedDay(query.from, text, at, true)) &&
     (!query.until || supportedDay(query.until, text, at, true)) &&
     (!query.from || !query.until || query.from <= query.until)
+}
+
+export function mentionsToday(text: string) {
+  const parts = tokens(text)
+  return locales.some(locale =>
+    parts.includes(new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(0, 'day').toLowerCase()))
 }
 
 export function validDay(day: string) {

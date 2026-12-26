@@ -1,5 +1,5 @@
 import { localDay, terms } from '@alrai/kit'
-import { supportedDay } from './dates.ts'
+import { mentionsToday, supportedDay } from './dates.ts'
 import { currencies, minor, numbers } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
@@ -36,7 +36,7 @@ export function ground(item: Observation, input: Source) {
   const units = currencies(message)
   const supplied = currencies(item.quote).filter(u => units.includes(u))
   if (!supplied.length && units.length === 1) supplied.push(units[0]!)
-  if (supplied.length === 1 && !evidence.length && item.currency) item.kind = 'currency'
+  if (currencies(item.quote).length === 1 && supplied.length === 1 && !evidence.length && item.currency) item.kind = 'currency'
   const requested = currencies(item.currency?.toUpperCase() ?? '')[0]
   item.currency = supplied.find(u => u === requested) ?? (supplied.length === 1 ? supplied[0] : null)
   if (item.kind === 'currency' && !item.currency) return
@@ -52,11 +52,12 @@ export function ground(item: Observation, input: Source) {
   const end = item.validUntil
   if (start && !supportedDay(start, item.quote, at)) {
     if (supportedDay(start, message, at)) item.quote = message
+    else if (item.kind === 'payment' && mentionsToday(message)) item.validFrom = localDay(at)
     else if (!/^\d{4}-/.test(start) && item.kind !== 'payment') item.validFrom = ''
     else return
   }
   if (end && (!supportedDay(end, item.quote, at) || end <= (start || localDay(at)) || item.kind === 'payment')) item.validUntil = ''
-  if (item.kind === 'payment' && start && start > localDay(at)) return
+  if (item.kind === 'payment' && item.validFrom && item.validFrom > localDay(at)) return
   const sameKind = (f: Context['facts'][number]) => f.kind === item.kind ||
     item.kind === 'ending' && f.kind === 'rate'
   const person = item.person
@@ -71,7 +72,7 @@ export function ground(item: Observation, input: Source) {
   const ref = item.replaces && cited.length === 1 ? cited[0]!.id : item.replaces
   const prior = named ?? context.facts.find(f => f.id === ref && item.action !== 'add' &&
     (sameKind(f) || (item.kind === 'person' && f.kind === 'rate' && person && f.person && quoted(f.person, person))) &&
-    (f.key === item.key || f.text === item.oldLine))
+    (f.key === item.key || words(f.text) === words(item.oldLine)))
   if (prior) {
     item.replaces = prior.id
     if (item.kind === 'ending' || item.kind === 'rate' && prior.amount && item.amount !== prior.amount) item.action = 'change'
@@ -114,7 +115,15 @@ export function ground(item: Observation, input: Source) {
     if (old && next) item.text = prior.text.replace(old.raw, next.raw)
   }
   if (item.person && !quoted(item.text, item.person)) item.text = item.person + ' — ' + item.text
-  if (item.action === 'none' && !prior) item.action = 'add'
+  // A repeated, quoted value of a specific property needs no second
+  // approval, even when the provider changed its surrounding prose.
+  const repeated = !monetary && evidence.length && context.facts.find(f =>
+    f.about === item.about && f.key === item.key && quoted(f.text, item.quote) &&
+    (!item.person || !f.person || words(f.person) === words(item.person)))
+  if (repeated && item.action !== 'remove') {
+    item.action = 'none'
+    item.replaces = repeated.id
+  } else if (item.action === 'none' && !prior) item.action = 'add'
   if (item.kind === 'payment' && !prior) {
     item.action = 'add'
     item.oldLine = ''

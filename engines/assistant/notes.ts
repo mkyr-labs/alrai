@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { mapPath, terms } from '@alrai/kit'
-import { ground, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { ground, mentionsToday, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -52,14 +52,26 @@ other = debt, gift or no actual payment. Compact JSON.\n`
 
 // A price is not proof of a transaction. Require the model to identify
 // the transfer separately, without access to previous amounts or totals.
-async function checkPayments(ai: Provider, message: string, rows: { kind: string, quote: string }[], signal?: AbortSignal) {
+async function checkPayments(ai: Provider, { message, today }: Input, rows: { kind: string, quote: string, valid_from: string }[], signal?: AbortSignal) {
   const money = rows.filter(f => ['rate', 'income', 'expense'].includes(f.kind))
   if (!money.length) return
   const quotes = money.map(f => f.quote)
   const { events } = JSON.parse(await ai.complete('memory', verify + JSON.stringify({ message, quotes }), transfers, signal))
   for (const [i, row] of money.entries()) {
     const event = events[i]
-    if (!event || !quoted(row.quote, event.event) || !/\d/.test(event.event)) {
+    // The verification may quote the whole sentence or paraphrase it.
+    // Agreement confirms the classification only. Amount and date must
+    // still pass the independent checks on the member's original quote.
+    const agrees = row.kind === 'income' && event?.effect === 'received' ||
+      row.kind === 'expense' && event?.effect === 'spent'
+    if (agrees) continue
+    // A rate alone must not become a cash transfer on the strength of
+    // a conflicting interpretation of the same words.
+    const excerpt = line(event?.event)
+    const dated = row.valid_from && (row.valid_from !== today || mentionsToday(message) || message.includes(today))
+    if (row.kind === 'rate' && !dated && !quoted(row.quote, excerpt)) continue
+    if (!excerpt || !/\d/.test(excerpt) || !quoted(message, excerpt) ||
+        !(quoted(row.quote, excerpt) || quoted(excerpt, row.quote))) {
       if (row.kind !== 'rate') row.kind = 'detail'
       continue
     }
@@ -67,6 +79,9 @@ async function checkPayments(ai: Provider, message: string, rows: { kind: string
       event.effect === 'spent' ? 'expense' : 'detail'
   }
 }
+
+const single = object({ property: string, value: string, action: choice('add', 'change', 'repeat', 'ignore') })
+const fallback = `What property of the member does the message describe? Extract a short property name, the current value and an action. Use add for new information, change for a different value of a known property, repeat for an identical one, ignore for questions or small talk. Compact JSON.\n`
 
 interface Input {
   today: string
@@ -139,16 +154,30 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
   const result = JSON.parse(await ai.complete('memory', instruction + JSON.stringify(data), proposal, signal))
   const observations = result.facts.slice(0, 8).filter((f: {kind: string, quote: string}) =>
     !['income', 'expense', 'rate'].includes(f.kind) || /\d/.test(f.quote))
-  if (!observations.length) return parseNotes({ operation: 'remember', facts: [] }, input)
-  await checkPayments(ai, message, observations, signal)
   const words = new Set(terms(message + ' ' + plan.summary).filter(w => w.length >= 4))
   const known = context.facts.map(({ about, kind, key, text }, i) => ({ id: String(i + 1), kind, about, key, text }))
     .filter(f => terms(f.text + ' ' + f.key).some(w => words.has(w))).slice(0, 6)
   const pages = context.pages.map(p => p.address)
+  if (result.facts.length && !observations.length) return parseNotes({ operation: 'remember', facts: [] }, input)
+  if (!observations.length) {
+    // When the small model only summarized a statement, let it choose
+    // whether to retain the original sentence without rewriting it.
+    const row = JSON.parse(await ai.complete('memory', fallback + JSON.stringify({ pages, known, message }), single, signal))
+    const source = row.action === 'add' ? undefined : known.find(f =>
+      f.key.toLowerCase() === line(row.property).toLowerCase()) ?? (known.length === 1 ? known[0] : undefined)
+    const facts = row.action === 'ignore' || source?.kind === 'payment' ? [] : [{
+      action: source ? row.action : 'add', replaces: source?.id ?? '', about: source?.about ?? 'map:notes',
+      key: source?.key ?? row.property, kind: source?.kind ?? 'detail',
+      quote: line(row.value) && quoted(message, row.value) ? row.value : message, text: message
+    }]
+    return parseNotes({ operation: 'remember', facts }, input)
+  }
+  await checkPayments(ai, input, observations, signal)
   const request = { pages, known, observations: observations.map(({ text, kind }: Observation) => ({ kind, text })) }
   const filed = JSON.parse(await ai.complete('memory', file + JSON.stringify(request), placement(observations.length), signal))
   const facts = observations.map((f: Observation, i: number) => {
     const row = { ...filed.facts[i], ...f }
+    if (row.about === 'map:address' && !pages.includes(row.about)) row.about = 'map:notes'
     const branch = row.kind === 'income' ? 'income' : row.kind === 'expense' ? 'spending' : ''
     const address = 'map:business/finance/' + branch
     if (branch && pages.includes(address)) row.about = address

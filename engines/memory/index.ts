@@ -14,7 +14,7 @@ export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
 export { calculation, currencyFor, supportedAmounts } from './money.ts'
-export { requestedPeriod } from './dates.ts'
+export { mentionsToday, requestedPeriod } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
