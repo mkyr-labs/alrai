@@ -5,7 +5,7 @@ import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
 import { changedDay, matchStatement, substitute } from './statements.ts'
 import { datedLine, midnight } from './dates.ts'
-import { measureText } from './money.ts'
+import { measureText, samePayment } from './money.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
@@ -13,8 +13,8 @@ export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
-export { calculation, currencyFor, supportedAmounts } from './money.ts'
-export { mentionsToday, requestedPeriod } from './dates.ts'
+export { calculation, currencyFor } from './money.ts'
+export { period, requestedPeriod } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
@@ -65,16 +65,37 @@ export class Memory {
   // Removing the whole Map must not erase the independent memory.
   evidence(pages: Page[]) {
     const changes = this.db.prepare("SELECT * FROM suggestions WHERE status IN ('accepted','pending')").all()
+    const facts = this.facts(true)
     const stale = new Set(changes.filter(s => {
       const page = pages.find(p => p.address === s.about)
       const line = String(s.status === 'accepted' ? s.afterText : s.beforeText)
-      return page && line && !matchStatement(page.text, [line]) && !lines(page.text).includes(line)
+      if (!page || !line || matchStatement(page.text, [line]) || lines(page.text).includes(line)) return false
+      const fact = facts.find(f => f.id === s.fact)
+      if (s.status === 'accepted' && fact?.kind === 'payment') {
+        const match = lines(page.text).filter(l => samePayment(fact, l) &&
+          !changes.some(other => other !== s && other.about === s.about && other.afterText === l))
+        if (match.length === 1) {
+          fact.text = match[0]!
+          return false
+        }
+      }
+      return true
     }).map(s => s.fact))
-    return this.facts(true).filter(f => !stale.has(f.replacedBy ?? f.id))
+    return facts.filter(f => f.replacedBy ? true : !stale.has(f.id))
   }
 
   suggestions(): Suggestion[] {
     return this.db.prepare("SELECT * FROM suggestions WHERE status='pending' ORDER BY rowid").all() as unknown as Suggestion[]
+  }
+
+  approval(fact: string) {
+    const row = this.db.prepare("SELECT status,about,afterText FROM suggestions WHERE fact=? ORDER BY rowid DESC").get(fact)
+    if (row?.status === 'pending') return 'Waiting for your OK: ' + label(String(row.about)) + '.'
+    const page = row && readPage(this.home, String(row.about))
+    if (page && row?.status === 'accepted' && row.afterText && matchStatement(page.text, [row.afterText])) {
+      return 'Saved to ' + label(String(row.about)) + '.'
+    }
+    return 'I can’t confirm that on your Map.'
   }
 
   private currentSummaries() {
@@ -114,7 +135,10 @@ export class Memory {
     const episodes: Item[] = this.episodes().map(e => ({
       address: 'memory:' + e.id, title: e.scope + ' ' + e.name, text: e.summary, file, links: e.sources
     }))
-    this.index.sync([...map, ...sessions(this.home, this.warn), ...facts, ...episodes], rebuild)
+    const addresses = new Set(facts.map(f => f.address))
+    const chats = sessions(this.home, this.warn)
+    for (const chat of chats) chat.links = chat.links.filter(link => !link.startsWith('memory:') || addresses.has(link))
+    this.index.sync([...map, ...chats, ...facts, ...episodes], rebuild)
   }
 
   recent(session: string, forPrompt = false) {
@@ -144,12 +168,12 @@ export class Memory {
       }
       const created = this.suggestions().filter(s => s.turn === turn.id)
       if (created.length) {
-        const dated = created.find(s => s.afterText && notes.facts.some(f => f.validFrom && f.validFrom > localDay(turn.at) && s.about === f.about))
-        if (dated) turn.answer = dated.afterText
         const pages = [...new Set(created.map(s => label(s.about)))]
         turn.notice = 'Waiting for your OK: ' + pages.join(', ') + '.'
         this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE turn=?').run(turn.id)
       }
+      const uncertain = notes.facts.find(f => f.kind === 'undated')
+      if (uncertain) turn.notice = 'What day did that payment happen?'
       append(this.home, turn)
     })
     this.refresh()
@@ -163,9 +187,9 @@ export class Memory {
     const end = item.validUntil ? midnight(item.validUntil) : null
     const all = this.facts(true)
     const current = all.filter(f => f.about === about && (!f.validUntil || f.validUntil > start))
-    const payment = item.kind === 'payment'
+    const payment = item.kind === 'payment' || item.kind === 'undated'
     const target = current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id) &&
-      (f.kind === 'payment') === payment)
+      (f.kind === 'payment' || f.kind === 'undated') === payment)
     const change = item.action === 'change' || item.action === 'remove'
     const additional = item.action === 'add' && !target
     let key = target?.key ?? normalize(item.key)
@@ -201,6 +225,7 @@ export class Memory {
         turn.id, at, effective, end, item.confidence, at,
         item.amount ?? null, item.currency ?? null, item.flow ?? null, item.person ?? null, item.role ?? null)
 
+    if (item.kind === 'undated') return next
     const page = map.find(p => p.address === about)
     const body = page?.text ?? ''
     const original = previous?.status === 'accepted' ? previous.afterText : previous?.beforeText
@@ -262,7 +287,9 @@ export class Memory {
       }
       writePage(this.home, s.about, text)
       if (edited !== undefined && after) {
-        this.db.prepare('UPDATE facts SET text=?, amount=NULL, currency=NULL, flow=NULL, person=NULL, role=NULL WHERE id=?').run(after, s.fact)
+        const fact = this.facts(true).find(f => f.id === s.fact)!
+        const reset = samePayment(fact, after) ? '' : ', amount=NULL, currency=NULL, flow=NULL, person=NULL, role=NULL'
+        this.db.prepare('UPDATE facts SET text=?' + reset + ' WHERE id=?').run(after, s.fact)
       }
       this.db.prepare("UPDATE suggestions SET status='accepted', afterText=? WHERE id=?").run(after, key)
       return s
@@ -275,6 +302,14 @@ export class Memory {
     transaction(this.db, () => {
       const fact = this.facts(true).find(f => f.id === key)
       if (!fact) throw new Error('Unknown fact.')
+      // A fact may have been visible to a reply without being cited by the model.
+      // Keep these dependencies separate from unrelated user statements.
+      const hide = this.db.prepare("INSERT OR IGNORE INTO state(name,value) VALUES (?, '1')")
+      for (const session of sessions(this.home, this.warn)) {
+        for (const turn of turns(this.home, session.last.session, this.warn)) {
+          if (turn.links.includes('memory:' + key)) hide.run('forgotten:' + turn.id)
+        }
+      }
       // Keep the original transcript visible to the member. Never feed these turns back to a model.
       this.db.prepare(`INSERT OR IGNORE INTO state(name,value)
         SELECT 'forgotten:' || turn, '1' FROM mentions WHERE fact=?`).run(key)

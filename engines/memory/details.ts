@@ -1,5 +1,5 @@
 import { localDay, terms } from '@alrai/kit'
-import { mentionsToday, supportedDay } from './dates.ts'
+import { period, supportedDay } from './dates.ts'
 import { currencies, minor, numbers } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
@@ -30,6 +30,7 @@ export function ground(item: Observation, input: Source) {
     item.text = item.quote = message
   }
   const evidence = numbers(item.quote)
+  const isPayment = item.kind === 'payment'
   const supported = (number: ReturnType<typeof numbers>[number]) =>
     original.some(n => n.amount === number.amount && n.unit === number.unit)
   if (!evidence.every(supported)) return
@@ -48,16 +49,25 @@ export function ground(item: Observation, input: Source) {
   if (monetary) item.currency ||= currency || null
   if (!monetary && item.kind !== 'currency') item.currency = null
   if (!monetary && item.kind !== 'percent') item.amount = null
+  const short = message.length <= 360 && !/[\r\n]/.test(message)
   const start = item.validFrom
   const end = item.validUntil
-  if (start && !supportedDay(start, item.quote, at)) {
-    if (supportedDay(start, message, at)) item.quote = message
-    else if (item.kind === 'payment' && mentionsToday(message)) item.validFrom = localDay(at)
-    else if (!/^\d{4}-/.test(start) && item.kind !== 'payment') item.validFrom = ''
-    else return
+  if (isPayment) {
+    const range = period(item.quote, at, true) ?? period(message, at, true)
+    const day = range?.from ?? (start || localDay(at))
+    if (!day || (range && range.until !== day) || day > localDay(at) || (!range && day !== localDay(at))) {
+      item.kind = 'undated'
+      item.validFrom = ''
+    } else item.validFrom = day
+    item.validUntil = ''
+    if (short && original.filter(n => n.amount === item.amount).length === 1 &&
+        (item.quote.length < message.length / 2 || !/\p{L}{4}/u.test(item.text))) {
+      item.text = message
+    }
+  } else {
+    if (start && !supportedDay(start, item.quote, at) && !supportedDay(start, message, at)) item.validFrom = ''
+    if (end && (!supportedDay(end, item.quote, at) || end <= (item.validFrom || localDay(at)))) item.validUntil = ''
   }
-  if (end && (!supportedDay(end, item.quote, at) || end <= (start || localDay(at)) || item.kind === 'payment')) item.validUntil = ''
-  if (item.kind === 'payment' && item.validFrom && item.validFrom > localDay(at)) return
   const sameKind = (f: Context['facts'][number]) => f.kind === item.kind ||
     item.kind === 'ending' && f.kind === 'rate'
   const person = item.person
@@ -107,7 +117,7 @@ export function ground(item: Observation, input: Source) {
   const differs = (a: typeof values, b: typeof values) => a.some(n => !b.some(v => n.unit === v.unit && n.amount === v.amount))
   if (item.text.length > item.quote.length * 2 + 60 || !related || (!monetary && differs(evidence, values)) || differs(values, evidence) ||
       currencies(item.text).some(u => u !== item.currency && !supplied.includes(u)) ||
-      (item.amount && !values.some(n => n.amount === item.amount))) item.text = item.quote
+      (item.amount && !values.some(n => n.amount === item.amount))) item.text = isPayment && short ? message : item.quote
   if ((item.kind === 'rate' || item.kind === 'percent') && prior?.amount &&
       item.amount && item.amount !== prior.amount && (!prior.currency || prior.currency === item.currency)) {
     const old = numbers(prior.text).find(v => v.amount === prior.amount)
@@ -124,7 +134,7 @@ export function ground(item: Observation, input: Source) {
     item.action = 'none'
     item.replaces = repeated.id
   } else if (item.action === 'none' && !prior) item.action = 'add'
-  if (item.kind === 'payment' && !prior) {
+  if (isPayment && !prior) {
     item.action = 'add'
     item.oldLine = ''
   }

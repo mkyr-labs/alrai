@@ -4,7 +4,7 @@ export interface Measures {
   // Decimal amount in whole hundredths. Keep SQLite and model JSON free of floats.
   amount?: string | null
   currency?: string | null
-  flow?: 'income' | 'expense' | null
+  flow?: 'income' | 'expense' | 'refund' | null
   person?: string | null
   role?: string | null
 }
@@ -21,7 +21,7 @@ export interface Observation extends Measures {
   validUntil?: string
   about: string
   key: string
-  kind: 'preference' | 'decision' | 'event' | 'unpaid' | 'ending' | 'detail' | 'pattern' | 'payment' | 'rate' | 'person' | 'currency' | 'percent'
+  kind: 'preference' | 'decision' | 'event' | 'unpaid' | 'ending' | 'detail' | 'pattern' | 'undated' | 'payment' | 'rate' | 'person' | 'currency' | 'percent'
   text: string
   confidence: number
   quote: string
@@ -32,6 +32,7 @@ export interface Observation extends Measures {
 }
 
 export interface Notes {
+  secret?: boolean
   query?: Query
   summary: string
   facts: Observation[]

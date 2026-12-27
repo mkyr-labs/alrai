@@ -3,7 +3,7 @@ import type { Memory } from './index.ts'
 import type { Context, Fact } from './types.ts'
 import type { Turn } from './sessions.ts'
 import { locate, substitute } from './statements.ts'
-import { selectVersions } from './dates.ts'
+import { period, selectVersions } from './dates.ts'
 import { currencyFor, measureText } from './money.ts'
 
 const filler = new Set('a an and are as at be by can do does for from has he her his how i in is it me my of on or our she that the their them they this to was we what when where which who with you'.split(' '))
@@ -41,6 +41,7 @@ export function recall(memory: Memory, question: string, budget: number, related
   }
   const clock = Date.parse(now(memory.home))
   const at = new Date(clock).toISOString()
+  day ??= period(question, at)?.until
   const freshness = (date: string) => 1 / (1 + Math.max(0, clock - Date.parse(date)) / (86400000 * 21))
   const score = (addr: string) => Number(hits.has(addr)) * 4 + Number(linked.has(addr)) * 2 + (recentHits.get(addr) ?? 0)
   const map = memory.mapPages()
@@ -71,6 +72,15 @@ export function recall(memory: Memory, question: string, budget: number, related
 
   function addPage(page: Page) {
     let body = page.text
+    // A current Map line cannot stand in for its historical version.
+    if (day) {
+      for (const f of facts.filter(f => f.about === page.address && f.replacedBy)) {
+        const newer = memory.facts(true).filter(v => v.about === f.about && v.key === f.key && v.validFrom > f.validFrom)
+        for (const v of newer) {
+          if (locate(body, v.text)) body = substitute(body, v.text, f.text)
+        }
+      }
+    }
     for (const s of suggestions) {
       if (s.about === page.address && s.beforeText && locate(body, s.beforeText)) body = substitute(body, s.beforeText, '')
     }

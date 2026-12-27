@@ -1,39 +1,13 @@
-import { localDay } from '@alrai/kit'
+import { clockStyle, localDay } from '@alrai/kit/day'
 import type { Fact, Query } from './types.ts'
 
 const locales = ['en', 'de', 'fr', 'es', 'it', 'pt', 'nl']
-const names = new Map<string, number>()
+const months = new Map<string, number>(), weekdays = new Map<string, number>()
 for (const locale of locales) {
-  for (const month of ['short', 'long'] as const) {
-    const format = new Intl.DateTimeFormat(locale, { month })
-    for (let i = 0; i < 12; i++) names.set(format.format(new Date(2024, i, 1)).toLowerCase().replace(/\.$/, ''), i + 1)
-  }
-}
-
-function tokens(text: string): string[] {
-  return text.toLowerCase().match(/[\p{L}]+|\d+/gu) ?? []
-}
-
-// A named month without a day is still usable if the model omitted the
-// bounds. Never extend a model's explicit date range to additional months.
-export function requestedPeriod(query: Query, text: string, at: string) {
-  const parts = tokens(text)
-  const months = parts.map(w => names.get(w)).filter(m => m !== undefined)
-  if (months.length === 1 && ((!query.from && !query.until) ||
-      (query.from && !supportedDay(query.from, text, at, true)))) {
-    const year = parts.find(w => /^(?:19|20)\d\d$/.test(w)) ?? localDay(at).slice(0, 4)
-    query.from = year + '-' + String(months[0]).padStart(2, '0') + '-01'
-    query.until = localDay(new Date(Number(year), months[0]!, 0, 12).toISOString())
-  }
-  return (!query.from || supportedDay(query.from, text, at, true)) &&
-    (!query.until || supportedDay(query.until, text, at, true)) &&
-    (!query.from || !query.until || query.from <= query.until)
-}
-
-export function mentionsToday(text: string) {
-  const parts = tokens(text)
-  return locales.some(locale =>
-    parts.includes(new Intl.RelativeTimeFormat(locale, { numeric: 'auto' }).format(0, 'day').toLowerCase()))
+  const format = new Intl.DateTimeFormat(locale, { month: 'long' })
+  for (let i = 0; i < 12; i++) months.set(format.format(new Date(2024, i, 1)).toLowerCase(), i)
+  const day = new Intl.DateTimeFormat(locale, { weekday: 'long' })
+  for (let i = 0; i < 7; i++) weekdays.set(day.format(new Date(2024, 0, 7 + i)).toLowerCase(), i)
 }
 
 export function validDay(day: string) {
@@ -41,41 +15,96 @@ export function validDay(day: string) {
     new Date(day).toISOString().slice(0, 10) === day
 }
 
-// Check a resolved calendar value against its source. Relative words are
-// calendar data only. They never decide which action to take.
-export function supportedDay(day: string, text: string, at: string, boundary = false) {
-  if (!validDay(day)) return false
-  if (text.includes(day) || day === localDay(at)) return true
-  const date = new Date(day + 'T12:00:00')
+interface Period { from: string, until: string }
+function one(day: string): Period {
+  return validDay(day) ? { from: day, until: day } : { from: '', until: '' }
+}
+function calendar(year: number, month: number, day: number) {
+  return localDay(new Date(year, month, day, 12).toISOString())
+}
+function exact(year: number, month: number, day: number) {
+  const value = calendar(year, month, day)
+  return Number(value.slice(8)) === day && Number(value.slice(5, 7)) === month + 1 ? one(value) : one('')
+}
+
+// A day is local. A period is inclusive and must not silently become its first day.
+export function period(text: string, at: string, payment = false): Period | undefined {
   const today = new Date(at)
-  const parts = tokens(text)
-  const years = parts.filter(w => /^(?:19|20)\d\d$/.test(w))
-  const year = date.getFullYear()
-  if (years.length ? !years.includes(String(year)) : Math.abs(year - today.getFullYear()) > 1) return false
-  const month = date.getMonth() + 1
-  const number = date.getDate()
-  const monthEnd = new Date(year, month, 0).getDate()
-  if (parts.some(w => names.get(w) === month)) {
-    if (number === 1 || (boundary && number === monthEnd)) return true
-    if (parts.some(w => Number(w) === number)) return true
+  const y = today.getFullYear(), m = today.getMonth()
+  const iso = text.match(/\b\d{4}-\d\d-\d\d\b/)
+  if (iso) return one(iso[0])
+  const numeric = text.match(/\b(\d{1,2})[./-](\d{1,2})[./-](\d{4})\b/)
+  if (numeric) {
+    const order = new Intl.DateTimeFormat(clockStyle().locale, { month: 'numeric', day: 'numeric' })
+      .formatToParts(today).find(p => p.type === 'day' || p.type === 'month')?.type
+    const monthFirst = order === 'month'
+    return exact(Number(numeric[3]), Number(numeric[monthFirst ? 1 : 2]) - 1, Number(numeric[monthFirst ? 2 : 1]))
   }
-  if (boundary && years.includes(String(year)) && ((number === 1 && month === 1) || (number === 31 && month === 12))) return true
+  const lower = text.toLowerCase()
+  const ago = lower.match(/\b(\d+)\s+(days?|weeks?)\s+ago\b|\bvor\s+(\d+)\s+(tag(?:e|en)?|wochen?)\b/)
+  if (ago) {
+    const days = Number(ago[1] ?? ago[3]) * ((ago[2] ?? ago[4])!.startsWith('w') ? 7 : 1)
+    return days <= 36500 ? one(localDay(at, -days)) : one('')
+  }
+  const words = lower.match(/[\p{L}]+|\d+/gu) ?? []
+  const weekday = words.map(w => weekdays.get(w)).find(d => d !== undefined)
+  if (weekday !== undefined) {
+    let offset = (today.getDay() - weekday + 7) % 7
+    if (offset === 0 && /\b(last|letzten)\b/i.test(text)) offset = 7
+    return one(localDay(at, -offset))
+  }
   for (const locale of locales) {
     const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
-    const contains = (offset: number, unit: Intl.RelativeTimeFormatUnit) =>
-      text.toLowerCase().includes(relative.format(offset, unit).toLowerCase())
-    for (const offset of [-1, 0, 1]) {
-      if (day === localDay(at, offset) && contains(offset, 'day')) return true
-      if (!boundary) continue
-      if (contains(offset, 'month') && (year - today.getFullYear()) * 12 + month - today.getMonth() - 1 === offset &&
-          (number === 1 || number === monthEnd)) return true
-      if (contains(offset, 'year') && year === today.getFullYear() + offset &&
-          ((number === 1 && month === 1) || (number === 31 && month === 12))) return true
-      const monday = -((today.getDay() + 6) % 7) + offset * 7
-      if (contains(offset, 'week') && (day === localDay(at, monday) || day === localDay(at, monday + 6))) return true
+    for (const delta of [0, -1, 1]) {
+      const has = (unit: Intl.RelativeTimeFormatUnit) => (' ' + words.join(' ') + ' ').includes(
+        ' ' + relative.format(delta, unit).toLowerCase().replace(/[^\p{L}]+/gu, ' ') + ' ')
+      if (has('day')) return one(localDay(at, delta))
+      if (has('week')) {
+        const monday = delta * 7 - (today.getDay() + 6) % 7
+        return { from: localDay(at, monday), until: localDay(at, monday + 6) }
+      }
+      if (has('month')) return { from: calendar(y, m + delta, 1), until: calendar(y, m + delta + 1, 0) }
+      if (has('year')) return { from: calendar(y + delta, 0, 1), until: calendar(y + delta, 11, 31) }
     }
   }
-  return false
+  const ordinal = lower.match(/\b(\d{1,2})(?:st|nd|rd|th)\b/)
+  const year = text.match(/(?<![£€$\d])\b(?:19|20)\d{2}\b(?!\s*(?:[£€$]|[A-Z]{3}\b))/)?.[0]
+  for (const match of text.matchAll(/\p{L}+/gu)) {
+    const name = match[0]
+    const month = months.get(name.toLowerCase())
+    if (month === undefined) continue
+    const before = text.slice(0, match.index).match(/(?:^|[^\d£$€.,])(\d{1,2})(?:st|nd|rd|th|\.)?\s+$/i)
+    const after = text.slice(match.index + name.length).match(/^\s+(\d{1,2})(?:st|nd|rd|th)?\b/i)
+    const day = Number(before?.[1] ?? after?.[1])
+    if (name.toLowerCase() === 'may' && !day && !year && !/\b(?:in|from|for|during|until|since|of)\s+May\b/.test(text)) continue
+    const target = year ? Number(year) : y - Number(payment && month > m)
+    if (day) return exact(target, month, day)
+    return { from: calendar(target, month, 1), until: calendar(target, month + 1, 0) }
+  }
+  if (ordinal) {
+    const day = Number(ordinal[1])
+    const target = new Date(y, m - Number(payment && day > today.getDate()), 1)
+    return exact(target.getFullYear(), target.getMonth(), day)
+  }
+  if (year && (!payment || /\b(?:in|im|jahr)\s+(?:19|20)\d{2}\b/i.test(text))) return { from: year + '-01-01', until: year + '-12-31' }
+}
+
+export function requestedPeriod(query: Query, text: string, at: string) {
+  const range = period(text, at)
+  if (range) {
+    if (!range.from) return false
+    query.from = range.from
+    query.until = range.until
+  } else {
+    query.from = query.until = ''
+  }
+  return true
+}
+
+export function supportedDay(day: string, text: string, at: string) {
+  if (!validDay(day)) return false
+  const range = period(text, at)
+  return range ? day === range.from || text.includes(day) : day === localDay(at)
 }
 
 export function midnight(day: string) {
@@ -90,12 +119,9 @@ export function datedLine(before: string, after: string, effective: string) {
 }
 
 export function selectVersions(versions: Fact[], at: string, day?: string) {
-  // Keep unrelated facts available when a date was requested for one property.
-  const scheduled = new Set(versions.filter(f => f.validFrom > f.created).map(f => f.about + '\n' + f.key))
+  const replaced = new Set(versions.filter(f => f.replacedBy || f.validFrom > f.created).map(f => f.about + '\n' + f.key))
   return versions.filter(f => {
-    if (!day || !scheduled.has(f.about + '\n' + f.key)) return f.validFrom <= at && (!f.validUntil || f.validUntil > at)
-    const start = localDay(f.validFrom)
-    return (start <= day || start.slice(0, 7) === day.slice(0, 7) && f.created === f.validFrom) &&
-      (!f.validUntil || localDay(f.validUntil) > day)
+    if (!day || !replaced.has(f.about + '\n' + f.key)) return f.validFrom <= at && (!f.validUntil || f.validUntil > at)
+    return localDay(f.validFrom) <= day && (!f.validUntil || localDay(f.validUntil) > day)
   })
 }

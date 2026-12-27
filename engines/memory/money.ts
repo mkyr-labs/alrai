@@ -34,8 +34,9 @@ export function numbers(text: string) {
   })
 }
 
-export function display(amount: string | bigint, currency = '') {
+export function display(amount: string | bigint, currency = ''): string {
   const symbol = Object.keys(units).find(u => units[u] === currency) ?? (currency ? currency + ' ' : '')
+  if (BigInt(amount) < 0n) return '−' + display(-BigInt(amount), currency)
   const cents = BigInt(amount)
   return symbol + (cents / 100n).toLocaleString('en-GB') + (cents % 100n ? '.' + String(cents % 100n).padStart(2, '0') : '')
 }
@@ -47,19 +48,19 @@ export function measureText(f: Pick<Fact, 'text' | 'amount' | 'currency'>, fallb
   return value ? f.text.replace(value.raw, display(f.amount, currency)) : f.text
 }
 
-// Free-form chat has no authority to calculate new monetary amounts.
-export function supportedAmounts(sentence: string, evidence: string) {
-  if (!currencies(sentence).length && !sentence.includes('%')) return true
-  const values = numbers(evidence)
-  return numbers(sentence).every(n => values.some(v => n.amount === v.amount))
+export function samePayment(fact: Fact, text: string) {
+  const units = currencies(text)
+  return fact.kind === 'payment' && !!fact.amount &&
+    (!units.length || !fact.currency || units.includes(fact.currency)) &&
+    numbers(text).some(n => n.amount === fact.amount && !n.unit)
 }
 
 export function calculation(query: Query, versions: Fact[], at: string, message: string, currency: string) {
-  const facts = selectVersions(versions, at, query.from)
+  const facts = selectVersions(versions, at, query.until || query.from)
   if (query.operation === 'recall' && query.from) {
     const prices = facts.filter(f => f.kind === 'rate' && f.amount && f.person &&
       message.toLowerCase().includes(f.person.toLowerCase()) &&
-      (f.validUntil || f.validFrom > f.created))
+      (f.validUntil || versions.some(v => v.replacedBy === f.id)))
     if (prices.length === 1) {
       const rate = prices[0]!
       return { answer: query.from + ' — ' + measureText(rate, currency), ids: [rate.id] }
@@ -84,7 +85,7 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
   const subject = query.subject?.toLowerCase()
   const items = facts.filter(f => {
     const day = localDay(f.validFrom)
-    return f.kind === 'payment' && f.flow === query.operation && f.amount &&
+    return f.kind === 'payment' && (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund') && f.amount &&
       (!subject || f.person?.toLowerCase() === subject || f.person?.toLowerCase().startsWith(subject + ' ')) &&
       (!query.from || query.from <= day) && (!query.until || query.until >= day)
   })
@@ -94,7 +95,7 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
   const totals = new Map<string, bigint>()
   for (const f of items) {
     const unit = f.currency || currency
-    totals.set(unit, (totals.get(unit) ?? 0n) + BigInt(f.amount!))
+    totals.set(unit, (totals.get(unit) ?? 0n) + (f.flow === 'refund' ? -1n : 1n) * BigInt(f.amount!))
   }
   const total = [...totals].map(([unit, amount]) => display(amount, unit)).join(' / ')
   const lines = items.map(f => '• ' + localDay(f.validFrom) + ' — ' + measureText(f, currency))
