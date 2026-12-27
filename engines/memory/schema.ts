@@ -1,3 +1,6 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { transaction } from '@alrai/kit'
+
 // Raw exchanges stay in chat/*.jsonl. This database owns only derived memories.
 export const schema = `
   CREATE TABLE IF NOT EXISTS facts (
@@ -22,3 +25,15 @@ export const schema = `
   );
   CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 `
+
+export function openSchema(db: DatabaseSync) {
+  db.exec(schema)
+  // Older homes have the same validity columns and no structured values.
+  // Never infer historical payments by reparsing old text.
+  transaction(db, () => {
+    const existing = new Set(db.prepare('PRAGMA table_info(facts)').all().map(row => row.name))
+    for (const column of ['amount', 'currency', 'flow', 'person', 'role']) {
+      if (!existing.has(column)) db.exec('ALTER TABLE facts ADD COLUMN ' + column + ' TEXT')
+    }
+  })
+}

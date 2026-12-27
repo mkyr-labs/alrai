@@ -1,9 +1,31 @@
 export type Action = 'add' | 'change' | 'remove'
 
-export interface Observation {
+export interface Measures {
+  // Decimal amount in whole hundredths. Keep SQLite and model JSON free of floats.
+  amount?: string | null
+  currency?: string | null
+  flow?: 'income' | 'expense' | 'refund' | null
+  person?: string | null
+  role?: string | null
+}
+
+export interface Query {
+  operation: 'remember' | 'recall' | 'rate' | 'income' | 'expense' | 'percent' | 'status'
+  from?: string
+  until?: string
+  subject?: string
+  scope?: 'all' | 'party' | 'topic'
+  period?: string
+  request?: string
+}
+
+export interface Observation extends Measures {
+  when?: string
+  validFrom?: string
+  validUntil?: string
   about: string
   key: string
-  kind: 'preference' | 'decision' | 'event' | 'detail' | 'pattern'
+  kind: 'preference' | 'decision' | 'event' | 'unpaid' | 'ending' | 'detail' | 'pattern' | 'undated' | 'payment' | 'rate' | 'person' | 'currency' | 'percent'
   text: string
   confidence: number
   quote: string
@@ -14,13 +36,16 @@ export interface Observation {
 }
 
 export interface Notes {
+  paymentIssue?: 'target' | 'details'
+  secret?: boolean
+  query?: Query
   summary: string
   facts: Observation[]
   usedFacts?: string[]
   usedPages?: string[]
 }
 
-export interface Fact {
+export interface Fact extends Measures {
   id: string
   about: string
   key: string
@@ -67,7 +92,7 @@ export interface Episode {
 export interface Context {
   profile: string[]
   pages: {address: string, text: string}[]
-  facts: Pick<Fact, 'id' | 'about' | 'key' | 'text' | 'validFrom'>[]
+  facts: Pick<Fact, 'id' | 'about' | 'key' | 'text' | 'validFrom' | 'validUntil' | 'kind' | keyof Measures>[]
   episodes: {at: string, summary: string}[]
   corrections: {id: string, about: string, text: string}[]
 }
