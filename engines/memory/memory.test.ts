@@ -147,7 +147,7 @@ test('a follow-up changing the 12th to the 15th replaces the original invoice da
     async complete(task, prompt) {
       if (task === 'chat') return 'Invoices on the 15th.'
       const input = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1))
-      assert.match(input.recent.at(-1), /12th/)
+      assert.match(input.recent.at(-1).user, /12th/)
       return JSON.stringify({ type: 'correction', facts: [{
         about: pit, key: 'date', action: 'change', replaces: input.known[0].id,
         kind: 'detail', quote: 'Invoices on the 15th.', text: 'Invoices on the 15th.'

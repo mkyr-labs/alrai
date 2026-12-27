@@ -1,4 +1,4 @@
-import { id, localDay, now } from '@alrai/kit'
+import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
 import { calculation, currencyFor, Memory, period, quoted, type Notes, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
@@ -23,7 +23,10 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const evidence = memory.evidence(memory.mapPages())
   const contact = context.facts.find(f => f.person && (quoted(message, f.person) ||
     f.person.split(' ').some(w => w.length >= 4 && quoted(message, w))))?.person
-  const payment = context.facts.find(f => f.kind === 'payment' && (!contact || f.person === contact))
+  const payments = context.facts.filter(f => f.kind === 'payment')
+  const candidates = payments.filter(f => contact ? f.person === contact :
+    terms(message).some(w => w.length >= 4 && quoted(f.text, w)))
+  const payment = candidates.length === 1 ? candidates[0] : undefined
   const status = payment && memory.approval(payment.id)
   const totals = (['income', 'expense'] as const).flatMap(operation => {
     const result = calculation({ operation, ...range, subject: contact ?? '' }, evidence, at, message, currency)
@@ -32,7 +35,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), status: payment && { text: payment.text, status },
     totals: totals.filter(t => t.ids.length).map(t => ({ operation: t.operation, total: t.answer.split('\n')[0] })), message }
   const draft = await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal)
-  const reply = privateInput || sensitive(draft) ? 'Please keep passwords, keys and card numbers private.' :
+  const privateTurn = privateInput || sensitive(draft)
+  const reply = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
     draft.trim() === '[STATUS]' ? status ?? 'I can’t confirm that on your Map.' :
     safeReply(draft, status)
   signal?.throwIfAborted()
@@ -47,12 +51,18 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     if (!signal?.aborted) warning = 'I couldn’t check this message for new details.'
   }
   const query = notes.query
-  const subject = query?.subject && quoted(message, query.subject) &&
-    evidence.some(f => f.person && quoted(f.person, query.subject!)) ? query.subject : contact ?? ''
+  const requested = query?.subject
+  const referenced = requested && (quoted(message, requested) ||
+    recent.slice(-3).some(t => quoted(t.user, requested)))
+  const subject = referenced ? requested : contact ?? ''
   const result = query && query.operation !== 'remember' && range?.from !== '' &&
     calculation({ ...query, ...range, subject }, evidence, at, message, currency)
-  const answer = query?.operation === 'status' ? status ?? 'I can’t confirm that on your Map.' :
-    result ? result.answer : reply
+  let answer = result ? result.answer : reply
+  if (query?.operation === 'status') {
+    const matches = subject ? payments.filter(f => quoted(f.person ?? '', subject) || quoted(f.text, subject)) : candidates
+    const target = matches.length === 1 ? matches[0] : !subject && payments.length === 1 ? payments[0] : undefined
+    answer = target ? memory.approval(target.id) : 'I can’t confirm that on your Map.'
+  }
   if (result) notes.usedFacts = result.ids
   const turn: Turn = {
     id: id('t'), session: name, at, user: message, answer,
@@ -61,7 +71,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
       ...context.facts.filter(f => notes.usedFacts?.includes(f.id)).map(f => f.about),
       ...context.pages.filter(p => notes.usedPages?.includes(p.address)).map(p => p.address)])]
   }
-  if (privateInput || notes.secret || sensitive(draft)) {
+  if (privateTurn || notes.secret) {
     turn.user = '[Private credential omitted]'
     turn.answer = 'Please keep passwords, keys and card numbers private.'
     notes = { facts: [], summary: '' }
