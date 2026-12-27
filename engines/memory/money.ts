@@ -100,13 +100,14 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     return { answer: display(result, unit) + ' (' + display(percent.amount) + '% × ' + display(rate.amount, unit) + ').',
       ids: [rate.id, percent.id] }
   }
-  if (query.operation !== 'income' && query.operation !== 'expense') return
+  if (query.operation !== 'income' && query.operation !== 'gross' && query.operation !== 'expense') return
   if (query.from === '' || query.until === '') return { answer: 'Which dates should I use?', ids: [] }
   const subject = query.subject?.toLowerCase()
   const topic = query.scope === 'topic'
   const matches = new Set(query.matches)
   const transfers = facts.filter(f => f.kind === 'payment' && f.amount &&
-    (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund'))
+    (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund' ||
+      query.operation === 'gross' && f.flow === 'income' && !f.amount.startsWith('-')))
   // A short name can be present in approved wording even if the
   // extracted full name was not in the original quote.
   const party = (f: Fact) => {
@@ -138,15 +139,27 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     matches.has(f.id) && f.kind === 'rate' && f.amount && inPeriod(f) &&
     !items.some(p => sameAmount(p, f.text) &&
       terms(p.text).some(w => w.length >= 4 && !/\d/.test(w) && terms(f.text).includes(w)))) : []
-  if (topic && !items.length && !rates.length) return
+  if (topic && !items.length && !rates.length) {
+    return { answer: 'I couldn’t verify which payments belong to that category.', ids: [] }
+  }
   const totals = new Map<string, bigint>()
   for (const f of items) {
     const unit = f.currency || currency
     totals.set(unit, (totals.get(unit) ?? 0n) + (f.flow === 'refund' ? -1n : 1n) * BigInt(f.amount!))
   }
-  const total = [...totals].map(([unit, amount]) => display(amount, unit)).join(' / ')
-  const lines = items.map(f => '• ' + date(f) + ' — ' + measureText(f, currency))
-  const costs = rates.map(f => 'Charge unconfirmed: ' + measureText(f, currency))
-  return { answer: [total || 'I don’t have any matching payments to total.', ...lines, ...costs].join('\n'),
-    ids: [...items, ...rates].map(f => f.id) }
+  const formatted = () => [...totals].map(([unit, amount]) => display(amount, unit)).join(' / ')
+  const lines = [formatted() || 'I don’t have any matching payments to total.']
+  if (rates.length) {
+    for (const f of rates) {
+      const unit = f.currency || currency
+      totals.set(unit, (totals.get(unit) ?? 0n) + BigInt(f.amount!))
+    }
+    lines.push('Including unconfirmed charges: ' + formatted())
+  }
+  for (const f of items) {
+    const text = measureText(f, currency)
+    lines.push('• ' + (text.startsWith(date(f)) ? text : date(f) + ' — ' + text))
+  }
+  for (const f of rates) lines.push('Charge unconfirmed: ' + measureText(f, currency))
+  return { answer: lines.join('\n'), ids: [...items, ...rates].map(f => f.id) }
 }

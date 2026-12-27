@@ -19,14 +19,13 @@ function approval(memory: Memory, facts: Context['facts'], question: string, sub
 function prepareQuery(query: Query, facts: Context['facts'], recent: { user: string }[], at: string) {
   if (!query.request || query.operation === 'remember' || query.operation === 'recall') return
   const question = query.request
-  const total = query.operation === 'income' || query.operation === 'expense'
+  const total = query.operation === 'income' || query.operation === 'gross' || query.operation === 'expense'
   const requested = query.subject
-  const referenced = requested && (quoted(question, requested) ||
-    recent.slice(-3).some(t => quoted(t.user, requested)))
+  const referenced = requested && recent.slice(-3).some(t => quoted(t.user, requested))
   const contact = facts.find(f => f.person && (quoted(question, f.person) ||
     f.person.split(' ').some(w => w.length >= 4 && quoted(question, w))))?.person
   const shortName = requested && terms(requested).find(w => w.length >= 4 && quoted(question, w))
-  query.subject = referenced ? requested : shortName || contact || ''
+  query.subject = requested && quoted(question, requested) ? requested : shortName || contact || (referenced ? requested : '')
   if (total && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
   const range = period(question, at, total)
   const phrase = total && query.period

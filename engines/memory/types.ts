@@ -10,7 +10,7 @@ export interface Measures {
 }
 
 export interface Query {
-  operation: 'remember' | 'recall' | 'rate' | 'income' | 'expense' | 'percent' | 'status'
+  operation: 'remember' | 'recall' | 'rate' | 'income' | 'gross' | 'expense' | 'percent' | 'status'
   from?: string
   until?: string
   subject?: string

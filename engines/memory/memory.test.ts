@@ -143,6 +143,21 @@ test('period totals use the party in the approved line and only matching IDs for
   const payouts = await moneyChat(memory, 'what have my prop firm payouts added up to in q1 so far', [],
     { scope: 'topic', subject: 'prop firm', period: 'Q1 2027', matches }, '[INCOME]')
   assert.equal(payouts.answer.split('\n')[0], '$4,200')
+  const charges = 'tradingview 60 and the data feed 35 were both PAID today. thats 95 usd'
+  await moneyChat(memory, charges, [
+    { ...payment('tradingview 60', '60', 'today', 'expense'), action: 'change' },
+    { ...payment('the data feed 35', '35', 'today', 'expense'), action: 'change' }
+  ], { type: 'correction' })
+  const started = 'started descript today, video editing tool, 24 eur a month'
+  await moneyChat(memory, started, [payment(started, '24', '', 'rate')])
+  const software = memory.facts().filter(f => f.flow === 'expense' || f.kind === 'rate').map(f => f.id)
+  const book = 'bought a book, 35 usd, not software'
+  await moneyChat(memory, book, [{ ...payment(book, '35', '', 'expense'), key: 'book' }])
+  assert.equal(memory.facts().filter(f => f.flow === 'expense').length, 3)
+  const spend = await moneyChat(memory, 'what did i spend on software in february so far', [],
+    { operation: 'expense', scope: 'topic', subject: 'software', matches: software }, '[EXPENSE]')
+  assert.match(spend.answer, /^\$95\nIncluding unconfirmed charges: \$95 \/ €24/)
+  assert.doesNotMatch(spend.answer, /book/)
 })
 
 test('a price and unit sales in one message produce dated gross and net receipts', async t => {
@@ -163,6 +178,8 @@ test('a price and unit sales in one message produce dated gross and net receipts
   assert.equal(gross.answer.split('\n')[0], '$894')
   const net = await moneyChat(memory, 'whats my course net for q1 so far, january plus february', [], query)
   assert.equal(net.answer.split('\n')[0], '$1,192')
+  const beforeRefunds = await moneyChat(memory, 'gross for q1?', [], { ...query, operation: 'gross' })
+  assert.equal(beforeRefunds.answer.split('\n')[0], '$1,341')
   assert.equal(memory.facts().filter(f => f.kind === 'payment').length, 3)
 })
 

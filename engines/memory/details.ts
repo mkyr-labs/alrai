@@ -19,6 +19,7 @@ interface Source {
   singleFact: boolean
   quantity: string
   price: string
+  priceQuote: string
   returned: boolean
 }
 
@@ -87,7 +88,8 @@ export function ground(item: Observation, input: Source) {
       item.amount = rate.amount
       item.currency ||= rate.currency
     } else if (quantity) {
-      if (!value || !original.some(n => n.amount === value && !n.unit && n.raw !== input.quantity)) return
+      const source = quoted(message, input.priceQuote) ? [...evidence, ...numbers(input.priceQuote)] : evidence
+      if (!value || !source.some(n => n.amount === value && !n.unit && n.raw !== input.quantity)) return
       item.amount = value
     }
   }
@@ -120,8 +122,8 @@ export function ground(item: Observation, input: Source) {
     const receipt = sentences.length === 1 ? item.quote :
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
-    const range = quantity && when ? period(when, at, true) : undefined
-    const month = range?.from.endsWith('-01') && range.from !== range.until && range.from.slice(0, 7) === range.until.slice(0, 7)
+    const range = quantity ? period(when || receipt, at, true) : undefined
+    const month = range?.from.endsWith('-01') && range.until.slice(8) >= '28' && range.from.slice(0, 7) === range.until.slice(0, 7)
     const day = range && month && range.from <= localDay(at) ? range.from.slice(0, 7) :
       outside ? '' : paymentDay(when, receipt, at, fallback)
     if (transfer && !correcting && (day !== oldDay || item.action === 'none' && item.amount !== transfer.amount)) {
