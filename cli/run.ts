@@ -1,10 +1,13 @@
 import { runPlanner, help as plannerHelp } from '@alrai/planner/cli'
+import { account } from './login.ts'
 import type { Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
 import { Memory } from '@alrai/memory'
 import { dataHome, label, localDay, now, readPage, setClock, writePage } from '@alrai/kit'
 
 const help = `alrai chat "message" [--session name]
+alrai login chatgpt | openrouter
+alrai logout chatgpt | openrouter
 alrai memory suggestions | show | profile | episodes | reflect
 alrai memory accept ID ["edited line"] | reject ID | forget ID
 alrai map list | show address | set address "page body" [links...]
@@ -27,6 +30,10 @@ export async function run(args: string[], provider?: Provider) {
   const [command, sub, arg, value, ...other] = args.filter(v => v !== '--json')
   if (!command || command === '--help' || command === 'help') return help
   const home = dataHome()
+  if (command === 'login' || command === 'logout') {
+    if ((sub !== 'chatgpt' && sub !== 'openrouter') || arg !== undefined) throw new Error(help)
+    return account(home, sub, command === 'login', json)
+  }
   if (command === 'planner') return runPlanner(home, args.slice(1).filter(v => v !== '--json'), json)
   if (command === 'clock' && sub === 'set') setClock(home, required(arg, 'an ISO date or time'))
   if (command === 'clock' && sub === 'reset') setClock(home, 'reset')

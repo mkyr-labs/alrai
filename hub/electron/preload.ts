@@ -27,6 +27,12 @@ const bridge: Bridge = {
   dismiss: invoke("dismiss"),
   dismissReminder: invoke("dismissReminder"),
   forget: invoke("forget"),
+  login: invoke("login"),
+  loginRedirect: invoke("loginRedirect"),
+  copyLoginLink: invoke("copyLoginLink"),
+  logout: invoke("logout"),
+  planModels: invoke("planModels"),
+  manageUsage: invoke("manageUsage"),
   configure: invoke("configure"),
   forgetKey: invoke("forgetKey"),
 };
