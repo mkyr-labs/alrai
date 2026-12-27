@@ -115,7 +115,7 @@ export function parseNotes(data: Partial<Query> & {
     // provider copies the whole message into request. Only use its clause.
     const embedded = data.type === 'mixed' || /[?？]/.test(input.message)
     if (embedded && quoted(quote, input.message)) continue
-    if (request && quoted(quote, request) && data.type === 'mixed') continue
+    if (!flow && request && quoted(quote, request) && data.type === 'mixed') continue
     let about: string
     // Providers sometimes express a new Map branch as a rooted path.
     // Strip only its root marker. mapPath still checks every component.
@@ -165,10 +165,15 @@ export function parseNotes(data: Partial<Query> & {
     if (checked && (f.action !== 'repeat' || checked.action === 'none' ||
         checked.kind === 'payment' || checked.kind === 'undated')) notes.facts.push(checked)
   }
-  if (transfers.length > notes.facts.filter(f => f.kind === 'payment' || f.kind === 'undated').length) {
+  // Some providers echo older observations as well. Only ask about
+  // missing current details, never about an unrelated prior turn.
+  const current = (f: Record<string, unknown>) => quoted(input.message, line(f?.quote))
+  const expected = notes.facts.length ? transfers.filter(current) : transfers
+  if (expected.length > notes.facts.filter(f => f.kind === 'payment' || f.kind === 'undated').length) {
     notes.paymentIssue ??= 'details'
   }
-  if (!notes.facts.length || notes.facts.length < data.facts.length) notes.missingFact = true
+  const fresh = data.facts.filter(f => current(f) && f.action !== 'repeat')
+  if (!notes.facts.length || notes.facts.length < fresh.length) notes.missingFact = true
   // Keep the member's other clauses available for recall even if the
   // classifier misses a fact. Never turn the paragraph into a Map line.
   if (data.type) notes.summary = (data.type === 'statement' && !/[?？]/.test(message) && notes.facts.length
