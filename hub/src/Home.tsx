@@ -1,3 +1,4 @@
+import { ProviderStatus } from "./SignIn";
 import { displayDate, displayTime } from "@alrai/kit/day";
 import { Entry, Recent } from "./Chat";
 import { day, type Hub } from "./model";
@@ -46,7 +47,7 @@ export function Home({ hub }: { hub: Hub }) {
       </div>
       {hub.display === "closed" && <div className="quick">
         <Entry hub={hub} quick />
-        <button className="chat-status" onClick={() => hub.navigate("providers")}><i className="diamond" />{hub.status}</button>
+        <ProviderStatus hub={hub} />
       </div>}
     </div>
     <div className="chips">

@@ -156,5 +156,18 @@
 .providers .tag { margin-left: 8px; font-size: 11px; color: var(--blue); background: var(--bluesoft); padding: 2px 6px; border-radius: 2px; }
 .providers .steps ol { padding: 6px 20px 14px 36px; line-height: 1.7; color: var(--muted); font-size: 13px; }
 .providers .server { padding-top: 0; grid-template-columns: repeat(auto-fit,minmax(min(224px,100%),1fr)); }
-.providerActions { display: flex; flex-wrap: wrap; gap: 8px; }
+.providerActions, .providerStatus { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.providers > .providerActions { margin-top: 12px; }
+.providers .planModels select { display: block; margin: 0; font-weight: 400; }
+.providers .steps .signIn { padding: 0 18px 14px; }
+.providers .steps .signIn p { padding: 4px 0 10px; }
+.signIn label { display: grid; gap: 5px; font-size: 13px; margin-bottom: 12px; }
+.signIn input { padding: 8px; border: 1px solid var(--line); background: var(--canvas); }
+.signIn dialog.card { margin: auto; }
+.signIn dialog h2 { font-size: 18px; padding: 0; }
+.signIn dialog p { margin: 8px 0; }
+.providers .steps [role="alert"] { color: var(--cord); font-size: 13px; }
+.usageLink { color: var(--blue); font-size: 12px; text-decoration: underline; }
+.quick .providerStatus .chat-status { margin-top: 0; }
+.quick .providerStatus { margin-top: 5px; }
 .shell[data-ready=false] :is(.ai-status,.chat-status) .diamond, .connection[data-ready=false] .diamond { background: var(--amber); }

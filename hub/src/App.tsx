@@ -9,6 +9,8 @@ import { initialSearch, isSection, pages, sections, type Page } from "./navigati
 import { Palette } from "./Palette";
 import { Editor } from "./Review";
 import manifest from "@alrai/planner/manifest";
+import { planLimit } from "@alrai/ai/catalog";
+import { ManageUsage } from "./SignIn";
 import { Settings } from "./Settings";
 
 // Only bundled screens are loadable. No arbitrary path or module from IPC.
@@ -120,6 +122,7 @@ export function App() {
         <button className="btn" onClick={hub.dismissReminder}>Dismiss{hub.reminders.length > 1 && " · " + hub.reminders.length}</button>
       </aside>}
       {error ? <div role="alert" className="toast">{error}
+        {error.includes(planLimit) && <ManageUsage hub={hub} primary />}
         <button className="btn" onClick={() => setError("")}>Close</button></div>
         : hub.notice && <div role="status" className="toast"><Icon name="check" />{hub.notice}
             {hub.undo && <button className="btn" disabled={hub.busy} onClick={() => hub.toggleTask(hub.undo!, true)}>Undo</button>}

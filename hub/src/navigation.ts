@@ -10,7 +10,7 @@ export const pages = {
 
 export const sections = {
   appearance: { title: "Appearance", icon: "appearance", group: "", hint: "Theme, light and dark mode" },
-  providers: { title: "AI providers", icon: "providers", group: "AI Assistant", hint: "Claude Code, Codex, local model or API key for OpenAI, Anthropic or OpenRouter" },
+  providers: { title: "AI providers", icon: "providers", group: "AI Assistant", hint: "Sign in with ChatGPT, Claude Code, Codex, local model or API key for OpenAI, Anthropic or OpenRouter" },
 } satisfies Record<string, { title: string; icon: IconName; group: string; hint: string }>;
 
 export type Section = keyof typeof sections;

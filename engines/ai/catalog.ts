@@ -1,3 +1,7 @@
+export const planLimit = "Your ChatGPT plan's limit is reached. Wait for it to reset or pick another AI in Settings."
+export const usageURL = 'https://chatgpt.com/settings/usage'
+export const signIns = ['chatgpt', 'openrouter'] as const
+
 export const apiProviders = {
   openai: {
     name: 'OpenAI', env: 'OPENAI_API_KEY', keys: 'https://platform.openai.com/api-keys',

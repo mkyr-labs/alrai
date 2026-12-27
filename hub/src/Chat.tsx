@@ -1,3 +1,4 @@
+import { ProviderStatus } from "./SignIn";
 import { Fragment, useEffect, useRef } from "react";
 import { displayTime } from "@alrai/kit/day";
 import { PlanReview } from "./PlanReview";
@@ -100,9 +101,7 @@ export function Chat({ hub }: { hub: Hub }) {
         </div>
         <div className="composer">
           <Entry hub={hub} />
-          <button className="chat-status" onClick={() => hub.navigate("providers")}>
-            <i className="diamond" />{hub.status}
-          </button>
+          <ProviderStatus hub={hub} />
         </div>
       </section>
     </aside>

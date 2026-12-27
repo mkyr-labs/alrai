@@ -53,7 +53,7 @@ export function useModel() {
     setReadiness("Checking…");
     window.alrai.providerStatus(config)
       .then(value => { if (active) setReadiness(value); })
-      .catch(() => { if (active) setReadiness(isApi(config.provider) ? "Not set" : "Not running"); });
+      .catch(() => { if (active) setReadiness(isApi(config.provider) || config.provider === "chatgpt" ? "Not set" : "Not running"); });
     window.addEventListener("focus", recheck);
     return () => { active = false; window.removeEventListener("focus", recheck); };
   }, [config?.provider, config?.server, config?.model, checkNo, recheck]);
@@ -206,7 +206,7 @@ export function useModel() {
       const ticket = ++attempt.current;
       setChecking(true);
       try { status = await window.alrai.providerStatus(data.settings); }
-      catch { status = isApi(data.settings.provider) ? "Not set" : data.settings.provider === "local" ? "Not running" : "Not found"; }
+      catch { status = isApi(data.settings.provider) || data.settings.provider === "chatgpt" ? "Not set" : data.settings.provider === "local" ? "Not running" : "Not found"; }
       finally { setChecking(false); }
       if (ticket !== attempt.current) return;
       setReadiness(status);
