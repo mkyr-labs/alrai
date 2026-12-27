@@ -2,11 +2,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { Codex } from '@openai/codex-sdk'
-import { execFile } from 'node:child_process'
-import { localProvider } from './local.ts'
+import childProcess from 'node:child_process'
+import { apiProvider, localProvider } from './http.ts'
+import { apiProviders, isApi } from './catalog.ts'
+import { installedProvider } from './pi.ts'
 import { findProgram } from './install.ts'
 
-export { localProvider }
+export { apiProvider, localProvider }
+export { checkKey, KeyRejected } from './http.ts'
 export { installed } from './install.ts'
 
 export type Task = 'chat' | 'memory'
@@ -23,11 +26,19 @@ function environment(config: string) {
 }
 
 export function selectedProvider(): Provider {
-  switch (process.env.ALRAI_PROVIDER || 'claude') {
+  const id = process.env.ALRAI_PROVIDER || 'claude'
+  if (isApi(id)) {
+    const defaults = apiProviders[id]
+    return apiProvider(id, {
+      chat: process.env.ALRAI_CHAT_MODEL || defaults.chat,
+      memory: process.env.ALRAI_MEMORY_MODEL || defaults.memory,
+    }, process.env[defaults.env]?.trim() ?? '')
+  }
+  switch (id) {
     case 'claude': return claudeProvider()
     case 'codex': return codexProvider()
     case 'local': return localProvider()
-    default: throw new Error('Choose claude, codex or local for ALRAI_PROVIDER.')
+    default: throw new Error('Choose claude, codex, local, openai, anthropic or openrouter for ALRAI_PROVIDER.')
   }
 }
 
@@ -45,42 +56,40 @@ export function claudeProvider(models = {
   chat: process.env.ALRAI_CHAT_MODEL || 'claude-sonnet-5-6',
   memory: process.env.ALRAI_MEMORY_MODEL || 'claude-haiku-5-5'
 }): Provider {
-  return {
-    async complete(task, prompt, schema, signal) {
-      const program = await findProgram('claude')
-      signal?.throwIfAborted()
-      if (!program) throw new Error('Claude Code not found. Just installed it? Restart Alrai.')
-      const { file, prefix } = program
-      const args = [...prefix, '--print', '--model', models[task], '--output-format', 'json',
-        '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']
-      if (schema) args.push('--json-schema', JSON.stringify(schema))
-      const dir = mkdtempSync(join(tmpdir(), 'alrai-'))
-      try {
-        return await new Promise<string>((resolve, reject) => {
-          const child = execFile(file, args, {
-            cwd: dir, env: environment('CLAUDE_CONFIG_DIR'), windowsHide: true, shell: false,
-            timeout: 90_000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8', signal
-          }, (error, stdout, stderr) => {
-            if (error?.code === 'ENOENT') return reject(new Error('Claude Code not found. Just installed it? Restart Alrai.'))
-            if (error?.killed) return reject(new Error('Claude Code timed out after 90 seconds.'))
-            if (error && /not logged in|please (?:run .*login|sign in|log in)|authentication (?:failed|required)|unauthorized|invalid api key/i.test(stdout + stderr)) {
-              return reject(new Error('Claude Code is not signed in. Sign in to Claude Code and try again.'))
-            }
-            try {
-              const response = JSON.parse(stdout)
-              const value = schema ? JSON.stringify(response.structured_output) : response.result
-              if (!error && !response.is_error && typeof value === 'string' && value.trim()) return resolve(value.trim())
-            } catch { /* Do not echo raw provider output or private context into logs. */ }
-            reject(new Error(`Claude Code ${task} (${models[task]}) failed. Check sign-in, model access and CLI version.`))
-          })
-          // A failed launch can close stdin before the write. The callback reports the failure.
-          child.stdin?.on('error', () => {}).end(prompt)
+  return installedProvider('claude', models, async (task, prompt, schema, signal) => {
+    const program = await findProgram('claude')
+    signal?.throwIfAborted()
+    if (!program) throw new Error('Claude Code not found. Just installed it? Restart Alrai.')
+    const { file, prefix } = program
+    const args = [...prefix, '--print', '--model', models[task], '--output-format', 'json',
+      '--safe-mode', '--tools', '', '--strict-mcp-config', '--disable-slash-commands', '--no-session-persistence']
+    if (schema) args.push('--json-schema', JSON.stringify(schema))
+    const dir = mkdtempSync(join(tmpdir(), 'alrai-'))
+    try {
+      return await new Promise<string>((resolve, reject) => {
+        const child = childProcess.execFile(file, args, {
+          cwd: dir, env: environment('CLAUDE_CONFIG_DIR'), windowsHide: true, shell: false,
+          timeout: 90_000, maxBuffer: 2 * 1024 * 1024, encoding: 'utf8', signal
+        }, (error, stdout, stderr) => {
+          if (error?.code === 'ENOENT') return reject(new Error('Claude Code not found. Just installed it? Restart Alrai.'))
+          if (error?.killed) return reject(new Error('Claude Code timed out after 90 seconds.'))
+          if (error && /not logged in|please (?:run .*login|sign in|log in)|authentication (?:failed|required)|unauthorized|invalid api key/i.test(stdout + stderr)) {
+            return reject(new Error('Claude Code is not signed in. Sign in to Claude Code and try again.'))
+          }
+          try {
+            const response = JSON.parse(stdout)
+            const value = schema ? JSON.stringify(response.structured_output) : response.result
+            if (!error && !response.is_error && typeof value === 'string' && value.trim()) return resolve(value.trim())
+          } catch { /* Do not echo raw provider output or private context into logs. */ }
+          reject(new Error(`Claude Code ${task} (${models[task]}) failed. Check sign-in, model access and CLI version.`))
         })
-      } finally {
-        cleanup(dir)
-      }
+        // A failed launch can close stdin before the write. The callback reports the failure.
+        child.stdin?.on('error', () => {}).end(prompt)
+      })
+    } finally {
+      cleanup(dir)
     }
-  }
+  })
 }
 
 export function codexProvider(models = {
@@ -92,24 +101,22 @@ export function codexProvider(models = {
     configOverrides: ['mcp_servers={}', 'features.shell_tool=false', 'features.apps=false',
       'features.multi_agent=false', 'history.persistence="none"', 'project_doc_max_bytes=0']
   })
-  return {
-    async complete(task, prompt, schema, signal) {
-      const dir = mkdtempSync(join(tmpdir(), 'alrai-'))
-      try {
-        const thread = client.startThread({
-          model: models[task], sandboxMode: 'read-only', approvalPolicy: 'never', skipGitRepoCheck: true,
-          workingDirectory: dir, webSearchMode: 'disabled', networkAccessEnabled: false
-        })
-        const timeout = AbortSignal.timeout(90_000)
-        const result = await thread.run(prompt, { outputSchema: schema, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
-        if (!result.finalResponse.trim()) throw new Error('Empty response.')
-        return result.finalResponse.trim()
-      } catch (error) {
-        const detail = error instanceof Error && error.name === 'AbortError' ? ' timed out.' : ' failed.'
-        throw new Error(`Codex ${task} (${models[task]})${detail} Check your login, connection and model access.`, { cause: error })
-      } finally {
-        cleanup(dir)
-      }
+  return installedProvider('codex', models, async (task, prompt, schema, signal) => {
+    const dir = mkdtempSync(join(tmpdir(), 'alrai-'))
+    try {
+      const thread = client.startThread({
+        model: models[task], sandboxMode: 'read-only', approvalPolicy: 'never', skipGitRepoCheck: true,
+        workingDirectory: dir, webSearchMode: 'disabled', networkAccessEnabled: false
+      })
+      const timeout = AbortSignal.timeout(90_000)
+      const result = await thread.run(prompt, { outputSchema: schema, signal: signal ? AbortSignal.any([signal, timeout]) : timeout })
+      if (!result.finalResponse.trim()) throw new Error('Empty response.')
+      return result.finalResponse.trim()
+    } catch (error) {
+      const detail = error instanceof Error && error.name === 'AbortError' ? ' timed out.' : ' failed.'
+      throw new Error(`Codex ${task} (${models[task]})${detail} Check your login, connection and model access.`, { cause: error })
+    } finally {
+      cleanup(dir)
     }
-  }
+  })
 }

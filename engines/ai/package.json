@@ -2,8 +2,9 @@
   "name": "@alrai/ai",
   "private": true,
   "type": "module",
-  "exports": "./index.ts",
+  "exports": { ".": "./index.ts", "./catalog": "./catalog.ts" },
   "dependencies": {
+    "@earendil-works/pi-ai": "1.12.0",
     "@openai/codex-sdk": "0.180.0"
   }
 }

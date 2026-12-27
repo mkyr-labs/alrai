@@ -144,6 +144,13 @@
 .providers .steps .restartHint { padding: 0 18px 14px; color: var(--muted); }
 .providers .steps code { color: var(--text); background: var(--chip); padding: 1px 4px; }
 .providers .preference + .preference { border-top: 1px solid var(--line); }
+.providers .provider { padding-block: 9px; }
+.providers .server.keys { padding-top: 8px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.providers .keys [role="alert"] { grid-column: 1 / -1; margin: -8px 0 0; font-size: 13px; color: var(--cord); }
+@container (max-width: 700px) {
+  .providers .server.keys { grid-template-columns: minmax(0, 1fr); }
+}
+.providers .keys label:first-child { grid-column: 1 / -1; }
 .providers .provider:has(:checked) { background: var(--chip); }
 .providers .connection { font-size: 12px; }
 .providers .tag { margin-left: 8px; font-size: 11px; color: var(--blue); background: var(--bluesoft); padding: 2px 6px; border-radius: 2px; }

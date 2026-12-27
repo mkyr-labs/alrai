@@ -73,7 +73,17 @@ Use `alrai map list`, `map show <address>` or `map set <address> "complete page 
 
 The CLI and hub can call `chat(memory, message, session, provider)` in `@alrai/assistant`. Open a `Memory` with the selected home and close it after use. A long-running caller should refresh it on day changes and after external file edits.
 
-Select the provider with `ALRAI_PROVIDER`. Override either model with `ALRAI_CHAT_MODEL` and `ALRAI_MEMORY_MODEL`. Clear those overrides when switching providers.
+All providers go through pi-ai inside `engines/ai/`. Alrai registers only the chosen provider and its chat and memory models. The installed programs keep their own sign-in.
+
+**Desktop.** In Settings → AI providers, select a provider and save it. `hub/providers.json` holds the selection, local settings and model names. For an API provider, **Get a key** opens its own key page. Save checks the key with that provider without sending a chat. Ready means the key is saved and readable. Model access and credit limits can still prevent a call. A rejected replacement leaves the previous key in place.
+
+Only the desktop main process stores and retrieves keys. It uses [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) (DPAPI on Windows) and writes base64 ciphertext to `hub/keys/<provider>.enc`. Alrai refuses to save a key without system encryption. Copying the data home to another PC may require entering the key again. **Remove saved key** deletes the local copy. To revoke the key, use the provider's site.
+
+**CLI.** Select the provider with `ALRAI_PROVIDER`. The CLI reads API keys from its environment and never opens desktop key files. Override either model with `ALRAI_CHAT_MODEL` and `ALRAI_MEMORY_MODEL`. Clear those overrides when switching providers.
+
+- `openai` uses `OPENAI_API_KEY`. The defaults are `gpt-5.4-mini` for chat and `gpt-5.4-nano` for memory.
+- `anthropic` uses `ANTHROPIC_API_KEY` with `claude-sonnet-5-6` and `claude-haiku-5-5`. For business use under [Anthropic's commercial terms](https://www.anthropic.com/legal/commercial-terms).
+- `openrouter` uses `OPENROUTER_API_KEY` with `openai/gpt-5.4-mini` and `openai/gpt-5.4-nano`. [OpenRouter](https://openrouter.ai/terms) requires users to be 18 or older. Each model's own terms still apply.
 
 - `claude` (default) uses the member's installed `claude` on PATH. Chat uses `claude-sonnet-5-6` and extraction uses `claude-haiku-5-5`. The provider pipes the prompt to [Claude Code print mode](https://code.claude.com/docs/en/cli-reference) with built-in tools and session persistence disabled. Extraction reads the [structured response](https://code.claude.com/docs/en/headless). No Claude SDK is bundled.
 - `codex` uses `gpt-6.1-terra` and `gpt-6-luna` through the Codex SDK. Only `engines/ai/` imports it. It starts fresh read-only threads.
@@ -86,6 +96,8 @@ $env:ALRAI_LOCAL_MODEL = 'Qwen3.5-4B-Q4_K_M'
 ```
 
 The address and model shown are the local defaults. Match the port to your server and the model name to its alias. Chat and memory use the same local model unless overridden. The provider sends both requests to `/v1/chat/completions`, disables thinking for Qwen, and supplies a JSON schema for extraction. It accepts only HTTP on `127.0.0.1`, refuses redirects and reports a stopped server without switching providers.
+
+API usage can cost money. Each API key goes only to its provider's fixed HTTPS endpoint. Redirects are blocked. Choose a memory model that supports structured JSON output.
 
 Alrai never reads or copies login files. The selected provider receives the message, recent turns and recalled context. Its account usage and retention settings apply.
 

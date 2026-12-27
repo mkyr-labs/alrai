@@ -1,5 +1,6 @@
 // Run separately from the headless checks. Both clients use the same local fake.
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { setTimeout as delay } from "node:timers/promises";
@@ -56,10 +57,15 @@ try {
   const source = readFileSync(new URL("./window.test.ts", import.meta.url), "utf8");
   writeFileSync(entry, (await transformWithEsbuild(source, "window.test.ts")).code);
   const electron = createRequire(import.meta.url)("electron") as string;
+  const marker = randomUUID();
   const child = spawn(electron, ["--disable-gpu", "--user-data-dir=" + join(dir, "profile"), entry], {
-    env: { ...process.env, ALRAI_HOME: desktop }, stdio: "inherit", windowsHide: true,
+    env: { ...process.env, ALRAI_HOME: desktop, ALRAI_TEST_MARKER: marker }, windowsHide: true,
   });
-  const [code] = await once(child, "exit");
+  let log = "";
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", chunk => { log += chunk; });
+  const [code] = await once(child, "close");
+  assert(!log.includes(marker), "An API key reached desktop logs");
+  if (log) process.stderr.write(log);
   assert.equal(code, 0);
 
   const cli = async (...args: string[]) => JSON.parse(await run([...args, "--json"]));

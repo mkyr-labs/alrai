@@ -13,7 +13,7 @@ export function Home({ hub }: { hub: Hub }) {
   const local = day(at);
   const overdue = todos.filter(t => t.day && t.day < local && !t.done);
   // Preserve the planner's time order within each group. Finished work comes last.
-  const today = [...overdue];
+  const today = overdue.slice(0, 3);
   const finished = [];
   for (const item of hub.data.plan.today) {
     let past = item.done;
@@ -25,7 +25,7 @@ export function Home({ hub }: { hub: Hub }) {
     if (past) finished.push(item);
     else today.push(item);
   }
-  today.push(...finished);
+  today.push(...overdue.slice(3), ...finished);
   const count = suggestions.length + pending.length;
   const roots = pages.filter(p => !p.address.includes("/"));
   const topics = pages.map(p => p.address.split("/").at(-1));
