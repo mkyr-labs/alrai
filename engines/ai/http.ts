@@ -14,6 +14,16 @@ export class KeyRejected extends Error {
   constructor() { super('Key rejected. Check your API key and its permissions.') }
 }
 
+function checkApiStatus(status: number | undefined, onRejected?: () => void) {
+  if (status === 401 || status === 403) {
+    onRejected?.()
+    throw new KeyRejected()
+  }
+  if (status === 402 || status === 429) {
+    throw new Error("No credit left or too many requests. Check your credit on the provider's site.")
+  }
+}
+
 function headers(id: ApiId, key: string): Headers {
   if (!key || /[^\x21-\x7e]/.test(key) || key.length > 4096 ||
       (id === 'anthropic' && key.includes('sk-ant-oat'))) throw new KeyRejected()
@@ -33,8 +43,8 @@ export async function checkKey(id: ApiId, key: string) {
     headers: auth, redirect: 'error', signal: AbortSignal.timeout(10000),
   }).catch(() => undefined)
   await response?.body?.cancel().catch(() => {})
-  if (response?.status === 401 || response?.status === 403) throw new KeyRejected()
-  if (!response?.ok) throw new Error('Couldn’t check the key. Check your connection and try again.')
+  checkApiStatus(response?.status)
+  if (!response?.ok) throw new Error('Couldn’t check the key. Check your connection and credit, then try again.')
 }
 
 export function apiProvider(id: ApiId, names: ModelNames, key: string, onRejected?: () => void): Provider {
@@ -118,10 +128,7 @@ function httpProvider(id: ApiId | 'local', names: ModelNames, base: string, auth
         },
       }).catch(() => undefined)
       signal?.throwIfAborted()
-      if (!local && (status === 401 || status === 403)) {
-        onRejected?.()
-        throw new KeyRejected()
-      }
+      if (!local) checkApiStatus(status, onRejected)
       const name = local ? 'Local model' : apiProviders[id].name
       if (timeout.aborted) throw new Error(name + ' timed out after 90 seconds.')
       if (local && status === 503) throw new Error('The local model is still loading. Try again shortly.')
@@ -134,7 +141,9 @@ function httpProvider(id: ApiId | 'local', names: ModelNames, base: string, auth
       const answer = result?.content.filter(part => part.type === 'text').map(part => part.text).join('').trim()
       if (!answer || result?.stopReason !== 'stop' || (key && answer.includes(key))) {
         const code = status >= 400 ? ' (HTTP ' + status + ')' : ''
-        throw new Error(name + ' ' + task + ' failed' + code + '. Check the connection, model name and access.')
+        const advice = local ? 'Check the connection, model name and access.'
+          : 'Check your connection, model name, access and credit.'
+        throw new Error(name + ' ' + task + ' failed' + code + '. ' + advice)
       }
       return answer
     },
