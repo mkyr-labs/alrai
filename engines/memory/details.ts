@@ -13,6 +13,7 @@ interface Source {
   message: string
   at: string
   currency: string
+  knownCurrencies: ReadonlySet<string>
   context: Context
   correction: boolean
   singlePayment: boolean
@@ -73,10 +74,11 @@ export function ground(item: Observation, input: Source) {
   const supported = (number: ReturnType<typeof numbers>[number]) =>
     original.some(n => n.amount === number.amount && n.unit === number.unit)
   if (!evidence.every(supported)) return
-  const units = currencies(message)
-  const supplied = currencies(item.quote).filter(u => units.includes(u))
+  const units = currencies(message, input.knownCurrencies)
+  const quotedUnits = currencies(item.quote, input.knownCurrencies)
+  const supplied = quotedUnits.filter(u => units.includes(u))
   if (!supplied.length && units.length === 1) supplied.push(units[0]!)
-  if (currencies(item.quote).length === 1 && supplied.length === 1 && !evidence.length && item.currency) item.kind = 'currency'
+  if (quotedUnits.length === 1 && supplied.length === 1 && !evidence.length && item.currency) item.kind = 'currency'
   const requested = currencies(item.currency?.toUpperCase() ?? '')[0]
   item.currency = supplied.find(u => u === requested) ?? (supplied.length === 1 ? supplied[0] : null)
   if (item.kind === 'currency' && !item.currency) return

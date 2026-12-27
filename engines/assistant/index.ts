@@ -22,10 +22,12 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
   const total = query.operation === 'income' || query.operation === 'gross' || query.operation === 'expense'
   const requested = query.subject
   const referenced = requested && recent.slice(-3).some(t => quoted(t.user, requested))
-  const contact = facts.find(f => f.person && (quoted(question, f.person) ||
-    f.person.split(' ').some(w => w.length >= 4 && quoted(question, w))))?.person
+  const contacts = [...new Set(facts.flatMap(f => f.person ? [f.person] : []))]
+  const candidates = contacts.filter(name => name.split(' ').some(w => w.length >= 4 && quoted(question, w)))
+  const contact = contacts.find(name => quoted(question, name)) ?? (candidates.length === 1 ? candidates[0] : undefined)
   const shortName = requested && terms(requested).find(w => w.length >= 4 && quoted(question, w))
-  query.subject = requested && quoted(question, requested) ? requested : shortName || contact || (referenced ? requested : '')
+  query.subject = query.scope === 'party' && contact ? contact :
+    requested && quoted(question, requested) ? requested : shortName || contact || (referenced ? requested : '')
   if (total && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
   const range = period(question, at, total)
   const phrase = total && query.period
@@ -55,7 +57,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   for (const f of pending) {
     if (!context.facts.some(known => known.id === f.id)) context.facts.push(f)
   }
-  const input = { at, today, context, recent, message, currency, pending }
+  const knownCurrencies = new Set(facts.flatMap(f => f.currency ? [f.currency] : []))
+  const input = { at, today, context, recent, message, currency, pending, knownCurrencies }
   const signal = options?.signal
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const draft = await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal)

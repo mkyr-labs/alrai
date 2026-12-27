@@ -38,6 +38,7 @@ export function sensitive(text: string) {
 interface Input {
   recent: { user: string, answer: string }[]
   pending: Context['facts']
+  knownCurrencies: ReadonlySet<string>
   today: string
   at: string
   context: Context
