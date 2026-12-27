@@ -21,6 +21,7 @@ export interface Query {
 }
 
 export interface Observation extends Measures {
+  quantity?: number
   when?: string
   validFrom?: string
   validUntil?: string
@@ -37,7 +38,7 @@ export interface Observation extends Measures {
 }
 
 export interface Notes {
-  paymentIssue?: 'target' | 'details'
+  paymentIssue?: 'target' | 'details' | 'overlap'
   secret?: boolean
   query?: Query
   summary: string

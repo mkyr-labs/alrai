@@ -5,7 +5,7 @@ import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
 import { changedDay, matchStatement, substitute } from './statements.ts'
 import { datedLine, midnight } from './dates.ts'
-import { calculation, currencyFor, measureText, sameAmount } from './money.ts'
+import { calculation, currencyFor, measureText, paymentWindow, sameAmount } from './money.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
@@ -202,8 +202,9 @@ export class Memory {
       const mention = this.db.prepare('INSERT OR IGNORE INTO mentions SELECT ?,id FROM facts WHERE id=?')
       for (const item of notes.facts) {
         const key = this.observe(turn, item, context, map)
-        if (key) mention.run(turn.id, key)
-        else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue = 'target'
+        if (key === 'overlap') notes.paymentIssue = 'overlap'
+        else if (key) mention.run(turn.id, key)
+        else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue ??= 'target'
       }
       // Compute after observation, in the same transaction as the turn.
       // The member, the transcript and Forget must see the same inputs.
@@ -230,6 +231,7 @@ export class Memory {
       if (uncertain) turn.notice = 'What day did that payment happen?'
       if (notes.paymentIssue === 'target') turn.notice = 'Which payment did you mean?'
       if (notes.paymentIssue === 'details') turn.notice = 'Could you repeat the payment amount and date?'
+      if (notes.paymentIssue === 'overlap') turn.notice = 'Those sales overlap an earlier entry. How much is additional?'
       append(this.home, turn)
     })
     this.refresh()
@@ -254,7 +256,21 @@ export class Memory {
     if (payment) {
       // A receipt and a price can share a subject, currency and amount.
       // Repeated reports of the same event reinforce its own entry.
-      key = [item.flow, month ?? localDay(start), item.currency, item.amount, normalize(item.person || item.key)].join(' ')
+      const identity = item.quantity ? 'units ' + item.quantity + ' ' + normalize(item.person ?? '') : normalize(item.person || item.key)
+      key = [item.flow, month ?? localDay(start), item.currency, item.amount, identity.trim()].join(' ')
+      if (item.quantity && item.amount && item.kind === 'payment' && !target) {
+        const from = localDay(start)
+        const until = month ? paymentWindow({ key, validFrom: start, created: at }).until : from
+        for (const f of current) {
+          if (f.kind !== 'payment' || f.flow !== item.flow || f.currency !== item.currency || !f.amount ||
+              f.key === key || (f.person && item.person && normalize(f.person) !== normalize(item.person))) continue
+          const count = f.key.match(/^\S+ \S+ \S* \S+ units (\d+)/)?.[1] ?? f.text.match(/ — (\d+) × /)?.[1]
+          if (!count || BigInt(f.amount) * BigInt(item.quantity) !== BigInt(item.amount) * BigInt(count)) continue
+          const prior = paymentWindow(f)
+          if (from === prior.from && month === prior.month && f.amount === item.amount) return f.id
+          if ((month || prior.month) && from <= prior.until && prior.from <= until) return 'overlap'
+        }
+      }
     }
     const same = current.find(f => f.key === key && f.kind === item.kind &&
       !(f.person && item.person && normalize(f.person) !== normalize(item.person)))

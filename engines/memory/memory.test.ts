@@ -189,6 +189,45 @@ test('a price and unit sales in one message produce dated gross and net receipts
   assert.equal(memory.facts().filter(f => f.kind === 'payment').length, 3)
 })
 
+test('a stated sale total is counted once, and a monthly recap never doubles daily sales', async t => {
+  const { memory, home } = fixture(t)
+  setClock(home, '2027-05-19')
+  const price = 'The course is £149.'
+  await moneyChat(memory, price, [payment(price, '149', '', 'rate')])
+  const rate = memory.facts()[0]!.id
+  for (const [text, key, price] of [['Sold 3 courses today, £447.', 'sold', rate],
+    ['Sold 3 courses today for £447 in total.', 'sales_today', '']] as const) {
+    await moneyChat(memory, text, [{ ...payment(text, '447', 'today'), quantity: '3', key, price }])
+  }
+  assert.deepEqual(memory.facts().filter(f => f.kind === 'payment').map(f => f.amount), ['44700'])
+  const two = 'Sold two courses today.'
+  await moneyChat(memory, two, [{ ...payment(two, '', 'today'), quantity: '2', price: rate }])
+  const recap = 'So that makes 5 courses sold in May.'
+  const result = await moneyChat(memory, recap, [{ ...payment(recap, '', 'in May'), quantity: '5', price: rate }])
+  assert.match(result.notice!, /overlap/)
+  assert.match((await moneyChat(memory, 'How much did I earn in May?', [])).answer, /£745/)
+})
+
+test('monthly sales cover only the days reported and a changed label does not duplicate them', async t => {
+  const { memory, home } = fixture(t)
+  setClock(home, '2027-05-19')
+  const price = 'The course is £149.'
+  const sale = 'I sold 6 this month.'
+  await moneyChat(memory, price + ' ' + sale, [payment(price, '149', '', 'rate'),
+    { ...payment(sale, '149', 'this month'), quantity: '6', key: 'sales' }])
+  const repeat = 'Again, I sold 6 courses this month.'
+  await moneyChat(memory, repeat, [{ ...payment(repeat, '', 'this month'), quantity: '6', key: 'course sales',
+    price: memory.facts().find(f => f.kind === 'rate')!.id }])
+  for (const period of ['this month so far', 'this year so far', 'in the last 30 days']) {
+    const result = await moneyChat(memory, 'How much did I earn ' + period + '?', [])
+    assert.match(result.answer.split('\n')[0]!, /£894/)
+    assert.match(result.answer, /2027-05-01 to 2027-05-19/)
+  }
+  const partial = await moneyChat(memory, 'How much did I earn in the last 7 days?', [])
+  assert.match(partial.answer, /only part/)
+  assert.doesNotMatch(partial.answer, /£/)
+})
+
 test('two receipts retain their own dates, names and quotes through a date clarification', async t => {
   const { memory, home } = fixture(t)
   setClock(home, '2027-02-02')

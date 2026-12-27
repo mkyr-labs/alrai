@@ -73,6 +73,17 @@ export function itemized(message: string, parts: string[]) {
   return numbers(message).some(n => n.amount === String(total) && !n.unit)
 }
 
+// A monthly report covers at most the days elapsed when it was given.
+export function paymentWindow(f: Pick<Fact, 'key' | 'validFrom' | 'created'>) {
+  const month = f.key.match(/^\S+ (\d{4}-\d\d) /)?.[1]
+  const from = localDay(f.validFrom)
+  if (!month) return { from, until: from, month }
+  const last = new Date(month + '-01T12:00:00')
+  last.setMonth(last.getMonth() + 1, 0)
+  const until = localDay(f.created).startsWith(month) ? localDay(f.created) : localDay(last.toISOString())
+  return { from, until, month }
+}
+
 export function calculation(query: Query, versions: Fact[], at: string, message: string, currency: string) {
   const facts = selectVersions(versions, at, query.until || query.from)
   if (query.operation === 'rate' && query.from) {
@@ -123,17 +134,22 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     const matches = transfers.filter(f => terms(f.text).includes(w))
     return matches.length && matches.length < transfers.length
   })) return
-  const date = (f: Fact) => f.key.match(/^\S+ (\d{4}-\d\d) /)?.[1] ?? localDay(f.validFrom)
+  const partial: Fact[] = []
   const inPeriod = (f: Fact) => {
-    const day = date(f)
-    if (day.length === 7) {
-      const month = new Date(day + '-01T12:00:00')
-      month.setMonth(month.getMonth() + 1, 0)
-      return (!query.from || query.from <= day + '-01') && (!query.until || localDay(month.toISOString()) <= query.until)
+    const { from, until } = paymentWindow(f)
+    if (query.from && query.from > until || query.until && query.until < from) return false
+    if (query.from && query.from > from || query.until && query.until < until) {
+      partial.push(f)
+      return false
     }
-    return (!query.from || query.from <= day) && (!query.until || query.until >= day)
+    return true
   }
-  const items = transfers.filter(f => inPeriod(f) && (topic ? matches.has(f.id) : party(f)))
+  const items = transfers.filter(f => (topic ? matches.has(f.id) : party(f)) && inPeriod(f))
+  if (partial.length) {
+    const { from, until } = paymentWindow(partial[0]!)
+    return { answer: 'That period covers only part of the sales reported for ' + from + ' to ' + until +
+      '. How much fell inside the requested dates?', ids: partial.map(f => f.id) }
+  }
   // A started subscription establishes a price, not proof of a charge.
   const rates = topic && query.operation === 'expense' ? facts.filter(f =>
     matches.has(f.id) && f.kind === 'rate' && f.amount && inPeriod(f) &&
@@ -158,7 +174,9 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
   }
   for (const f of items) {
     const text = measureText(f, currency)
-    lines.push('• ' + (text.startsWith(date(f)) ? text : date(f) + ' — ' + text))
+    const { from, until, month } = paymentWindow(f)
+    const date = month ? from + ' to ' + until : from
+    lines.push('• ' + (text.startsWith(date) ? text : date + ' — ' + text))
   }
   for (const f of rates) lines.push('Charge unconfirmed: ' + measureText(f, currency))
   return { answer: lines.join('\n'), ids: [...items, ...rates].map(f => f.id) }
