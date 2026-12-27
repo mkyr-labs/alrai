@@ -79,7 +79,9 @@ export function parseNotes(data: Partial<Query> & {
     if (/[?？]$/.test(message) && data.type !== 'mixed') continue
     if (data.type === 'mixed' && message === input.message && quoted(quote, message)) continue
     let about: string
-    try { about = mapPath((line(f.about) || key).replaceAll('_', '-')) }
+    // Providers sometimes express a new Map branch as a rooted path.
+    // Strip only its root marker. mapPath still checks every component.
+    try { about = mapPath((line(f.about) || key).replace(/^(?:map:)?\//, '').replaceAll('_', '-')) }
     catch { continue }
     const flow = kind === 'income' || kind === 'expense' || kind === 'refund' ? kind : null
     const item: Observation = {
