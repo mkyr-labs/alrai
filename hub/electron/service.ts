@@ -1,7 +1,8 @@
 import { existsSync, readFileSync } from "node:fs";
-import { apiProvider, checkKey, installed, KeyRejected, localProvider, selectedProvider } from "@alrai/ai";
-import { apiProviders, isApi, type ApiId } from "@alrai/ai/catalog";
-import { readKey, removeKey, storeKey } from "./keys.ts";
+import { clipboard, shell } from "electron";
+import { chatGPT, exchange, type Interaction, type SignIn, apiProvider, checkKey, installed, KeyRejected, localProvider, selectedProvider } from "@alrai/ai";
+import { apiProviders, isApi, usageURL, type ApiId } from "@alrai/ai/catalog";
+import { protection, requireEncryption, readKey, removeKey, storeKey } from "./keys.ts";
 import { planner, type Change, type Decision, type View } from "@alrai/planner";
 import { chat } from "@alrai/assistant";
 import { clockStyle, displayDate, displayTime } from "@alrai/kit/day";
@@ -39,7 +40,10 @@ function preferences(input: Settings): Settings {
     return { chat: string(pair.chat).trim(), memory: string(pair.memory).trim() };
   }
   const models = { openai: names("openai"), anthropic: names("anthropic"), openrouter: names("openrouter") };
-  return { provider: input.provider, server, model, models };
+  const planModels = input.planModels && {
+    chat: string(input.planModels.chat), memory: string(input.planModels.memory),
+  };
+  return { provider: input.provider, server, model, models, planModels };
 }
 
 function select(settings: Settings) {
@@ -65,6 +69,8 @@ async function programStatus(provider: "claude" | "codex" | "local", server: str
 export function actions(memory: Memory, notify: (event: ChatUpdate) => void = () => {}) {
   const home = memory.home;
   const config = pathIn(home, "hub/providers.json");
+  const plan = chatGPT(home, protection);
+  let pending: { controller: AbortController; link?: string; submit?: (redirect: string) => void } | undefined;
   const rejected = new Set<ApiId>();
   let configuring = false;
   let settings: Settings = {
@@ -79,6 +85,10 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
 
   async function providerStatus(input: Settings): Promise<Readiness> {
     const { provider, server } = preferences(input);
+    if (provider === "chatgpt") {
+      try { return await plan.signedIn() ? "Ready" : "Not set"; }
+      catch { return "Sign in again"; }
+    }
     if (!isApi(provider)) return programStatus(provider, server);
     if (!await readKey(home, provider)) return "Not set";
     return rejected.has(provider) ? "Key rejected" : "Ready";
@@ -86,6 +96,7 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
 
   async function chatProvider() {
     const id = settings.provider;
+    if (id === "chatgpt") return plan.provider(settings.planModels ?? {});
     if (!isApi(id)) return selectedProvider();
     const key = await readKey(home, id);
     if (!key) throw new Error(unavailable(id));
@@ -95,6 +106,13 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
   function ensureIdle() {
     if (active) throw new Error("Finish or stop the current chat before switching providers.");
     if (configuring) throw new Error("Wait for the provider check to finish.");
+  }
+
+  function useProvider(next: Settings) {
+    save(pathIn(home, "hub/providers.json"), JSON.stringify(next, null, 2));
+    select(next);
+    settings = next;
+    needsChoice = false;
   }
 
   // Only provider calls are serialized. Map edits and reads stay available.
@@ -244,6 +262,66 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
         })), ...results];
       } catch { return results; }
     },
+    manageUsage() { return shell.openExternal(usageURL); },
+    async planModels(refresh = false) {
+      if (!refresh) return plan.options(settings.planModels ?? {});
+      ensureIdle();
+      configuring = true;
+      try { return await plan.options(settings.planModels ?? {}, true); }
+      finally { configuring = false; }
+    },
+    async login(id: SignIn) {
+      ensureIdle();
+      if (id !== "chatgpt" && id !== "openrouter") throw new Error("Choose a sign-in provider.");
+      configuring = true;
+      const controller = new AbortController();
+      pending = { controller };
+      const input: Interaction = {
+        signal: controller.signal,
+        open(url) {
+          if (!pending) return;
+          pending.link = url;
+          void shell.openExternal(url).catch(() => {}); // The copy button still works.
+        },
+        paste: () => new Promise(resolve => { if (pending) pending.submit = resolve; }),
+      };
+      try {
+        await requireEncryption();
+        const next = preferences({ ...settings, provider: id });
+        if (id === "chatgpt") {
+          const result = await plan.login(input);
+          next.planModels = result.names;
+        } else {
+          const credential = await exchange(home, id, input);
+          controller.signal.throwIfAborted();
+          await storeKey(home, id, credential.access);
+          rejected.delete(id);
+        }
+        useProvider(next);
+        return next;
+      } finally { pending = undefined; configuring = false; }
+    },
+    copyLoginLink() {
+      if (!pending?.link) throw new Error("Wait for the sign-in link, then try again.");
+      clipboard.writeText(pending.link);
+    },
+    loginRedirect(value?: string) {
+      if (value === undefined) { pending?.controller.abort(); return; }
+      if (!pending?.submit) throw new Error("Start sign-in first.");
+      pending.submit(string(value).trim());
+      pending.submit = undefined;
+    },
+    async logout(id: SignIn) {
+      ensureIdle();
+      configuring = true;
+      try {
+        if (id === "chatgpt") return await plan.logout();
+        if (id !== "openrouter") throw new Error("Choose a sign-in provider.");
+        removeKey(home, id);
+        rejected.delete(id);
+        return true;
+      } finally { configuring = false; }
+    },
     forgetKey(id: ApiId) {
       ensureIdle();
       removeKey(home, id);
@@ -255,7 +333,14 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       const id = next.provider;
       configuring = true;
       try {
-        if (isApi(id)) {
+        if (id === "chatgpt") {
+          const options = await plan.options(next.planModels ?? {});
+          if (!options) throw new Error(unavailable(id));
+          if (next.planModels && (next.planModels.chat !== options.names.chat || next.planModels.memory !== options.names.memory)) {
+            throw new Error("Choose models from your ChatGPT plan.");
+          }
+          next.planModels = options.names;
+        } else if (isApi(id)) {
           const pair = next.models[id];
           if (!pair.chat || !pair.memory) throw new Error("Enter both model names.");
           const supplied = string(newKey).trim();
@@ -270,10 +355,7 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
           if (supplied) await storeKey(home, id, key);
           rejected.delete(id);
         } else if (!available(await providerStatus(next))) throw new Error(unavailable(id));
-        save(pathIn(home, "hub/providers.json"), JSON.stringify(next, null, 2));
-        select(next);
-        settings = next;
-        needsChoice = false;
+        useProvider(next);
       } finally { configuring = false; }
     },
   };

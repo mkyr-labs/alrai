@@ -1,7 +1,7 @@
 // Launched by desktop.test.ts with an isolated home, profile and fake provider.
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import { copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { setTimeout as delay } from "node:timers/promises";
 import { app, BrowserWindow, safeStorage } from "electron";
@@ -72,6 +72,36 @@ app.once("browser-window-created", (_, win) => {
       assert(sent && update.error.includes("Key rejected"));
       assert(!JSON.stringify([update, await evaluate("alrai.overview('test')")]).includes(key));
       assert(await evaluate("alrai.providerStatus(config)") === "Key rejected");
+
+      // Simulate an encrypted grant and an upstream error that echoes a secret.
+      const name = ".auth/desktop-chatgpt";
+      const token = { access: key, refresh: key + "-refresh", expires: Date.now() + 60_000,
+        type: "oauth", choices: [{ id: "one", label: "One" }] };
+      mkdirSync(resolve(home, "../.auth"), { recursive: true });
+      const grant = await safeStorage.encryptStringAsync(JSON.stringify({ name, value: token }));
+      writeFileSync(resolve(home, "..", name), grant.toString("base64"));
+      let requested = false;
+      globalThis.fetch = async (url, init) => {
+        assert(url === "https://api.openai.com/v1/responses");
+        assert(new Headers(init?.headers).get("authorization") === "Bearer " + key);
+        requested = true;
+        return Response.json({ error: { code: "subscription_sharing_usage_limit_exceeded", message: key } }, { status: 429 });
+      };
+      const replies = await evaluate(`(async () => {
+        await alrai.configure({ ...config, provider: 'chatgpt' });
+        const updates = [];
+        await new Promise(resolve => {
+          window.addEventListener('alrai-chat-update', event => {
+            updates.push(event.detail);
+            if (event.detail.finished) resolve();
+          });
+          alrai.chat('test', 'hello');
+        });
+        return [updates, await alrai.planModels(), await alrai.overview('test'), document.body.innerText];
+      })()`);
+      assert(requested && JSON.stringify(replies).includes("ChatGPT plan's limit"));
+      assert(!JSON.stringify(replies).includes(key));
+      assert(!readFileSync(resolve(home, "providers.json"), "utf8").includes(key));
     } finally { globalThis.fetch = original; }
   }
 
@@ -79,7 +109,7 @@ app.once("browser-window-created", (_, win) => {
     await wait("document.querySelector('.overview') !== null");
     assert.equal(await evaluate("typeof require + typeof process + typeof ipcRenderer"), "undefined".repeat(3));
     assert.deepEqual(await evaluate("Object.keys(window.alrai).sort()"),
-      "accept add chat configure dismiss dismissReminder edit forget forgetKey openInstall overview plan providerStatus remove rename search setup stop".split(" "));
+      "accept add chat configure copyLoginLink dismiss dismissReminder edit forget forgetKey login loginRedirect logout manageUsage openInstall overview plan planModels providerStatus remove rename search setup stop".split(" "));
     assert(await evaluate("alrai.openInstall('https://example.org').then(() => false, () => true)"));
     assert(await evaluate("fetch(location.href).then(() => false, () => true)"));
     assert(await evaluate("alrai.add('../outside','test').then(() => false, () => true)"));
