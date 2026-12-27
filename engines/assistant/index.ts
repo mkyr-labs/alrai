@@ -86,7 +86,10 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   }
   const query = notes.query
   if (query?.operation === 'status' || marker === '[STATUS]') {
-    answer = approval(memory, context.facts, message, query?.subject)
+    // The extraction classifier sometimes mistakes a business status
+    // question for an approval check. Keep an actual answer intact.
+    if (marker === '[STATUS]') answer = approval(memory, context.facts, message, query?.subject)
+    if (marker === '[STATUS]' && query?.operation === 'remember') notes = { facts: [], summary: '' }
     delete notes.query
   } else if (query) {
     if ((marker === '[INCOME]' || marker === '[EXPENSE]') &&

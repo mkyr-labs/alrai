@@ -56,8 +56,8 @@ export function parseNotes(data: Partial<Query> & {
   if (sensitive(input.message) || data?.type === 'secret') return { facts: [], summary: '', secret: true }
   if (!Array.isArray(data?.facts)) throw new Error('Invalid memory response.')
   const resolve = (ref: string) => input.context.facts[Number(ref) - 1]?.id ?? ref
-  const record = data.type ? ['statement', 'correction', 'mixed'].includes(data.type) :
-    data.facts.length > 0 && (!data.operation || data.operation === 'remember')
+  const record = data.type === 'mixed' || ((!data.operation || data.operation === 'remember') &&
+    (data.type ? ['statement', 'correction'].includes(data.type) : data.facts.length > 0))
   const operation = record && data.type !== 'mixed' ? 'remember' : data.operation ?? 'recall'
   if (!operations.enum.includes(operation)) throw new Error('Invalid memory operation.')
   const request = line(data.request, 4000)
@@ -76,7 +76,8 @@ export function parseNotes(data: Partial<Query> & {
   // a task, a question or a quote from a previous turn into a receipt.
   const possiblePayment = transfers.length && currencies(input.message).length &&
     /\d/.test(input.message) && !/[?？]/.test(input.message)
-  if (!record) {
+  if (!record || data.type !== 'mixed' && /[?？]\s*$/.test(input.message)) {
+    notes.summary = ''
     if (possiblePayment && data.type && !messageTypes.enum.includes(data.type)) notes.paymentIssue = 'details'
     return notes
   }
@@ -95,7 +96,8 @@ export function parseNotes(data: Partial<Query> & {
     const text = line(f.text)
     const quote = line(f.quote)
     if (!text || !quote || sensitive(text) || /[?？]/.test(quote)) continue
-    if (/[?？]$/.test(message) && data.type !== 'mixed') continue
+    if (data.type === 'mixed' && /[?？]/.test(message) &&
+      message.split(/(?<=[.!?。！？])\s*/).some(part => /[?？]$/.test(part) && quoted(part, quote))) continue
     if (data.type === 'mixed' && message === input.message && quoted(quote, message)) continue
     const flow = kind === 'return' ? 'income' : kind === 'income' || kind === 'expense' || kind === 'refund' ? kind : null
     let about: string
