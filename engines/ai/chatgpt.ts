@@ -132,6 +132,7 @@ export function chatGPT(home: string, encryption?: Protection) {
           const models = registry('openai', names, 'openai-responses', base, openAIResponsesApi())
           const stop = AbortSignal.any([AbortSignal.timeout(120_000), ...(signal ? [signal] : [])])
           let completed = false
+          let unauthorized = false
           let problem = ''
           const result = await models.complete(models.getModel('openai', names[task])!, {
             messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
@@ -151,7 +152,8 @@ export function chatGPT(home: string, encryption?: Protection) {
               })
               if (response.ok) return response
               const body = await response.json().catch(() => null)
-              problem = failure(response.status, body?.error?.code)
+              if (response.status === 401) unauthorized = true
+              else problem = failure(response.status, body?.error?.code)
               return new Response(null, { status: response.status })
             },
             onProviderStreamEvent(data) {
@@ -161,6 +163,14 @@ export function chatGPT(home: string, encryption?: Protection) {
                 problem = failure(0, event.response?.error?.code ?? event.code)
             },
           }).catch(() => undefined)
+          if (unauthorized) {
+            // A different process may have refreshed or signed out during the request.
+            await store.locked(async () => {
+              const saved: Session | undefined = await store.read()
+              if (saved?.refresh === session.refresh) await store.write({ ...saved, expires: 0 })
+            })
+            problem = 'Please send that again.'
+          }
           signal?.throwIfAborted()
           if (problem) throw new Error(problem)
           const answer = result?.content.filter(part => part.type === 'text').map(part => part.text).join('').trim()
