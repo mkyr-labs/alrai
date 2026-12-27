@@ -1,6 +1,6 @@
 import { localDay, terms } from '@alrai/kit'
-import { paymentDay, supportedDay } from './dates.ts'
-import { currencies, minor, numbers } from './money.ts'
+import { paymentDay, period, supportedDay } from './dates.ts'
+import { currencies, display, minor, numbers } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
@@ -16,6 +16,10 @@ interface Source {
   context: Context
   correction: boolean
   singlePayment: boolean
+  singleFact: boolean
+  quantity: string
+  price: string
+  returned: boolean
 }
 
 // Interpretation belongs to the provider. Validate evidence independently
@@ -47,7 +51,7 @@ export function ground(item: Observation, input: Source) {
   const amount = minor(item.amount ?? '')
   // A change can have a second clause. Keep the source together when the
   // extraction cites only part of it and omits the very amount it reports.
-  if (amount && original.some(n => n.amount === amount) && !numbers(item.quote).some(n => n.amount === amount) &&
+  if (input.singleFact && amount && original.some(n => n.amount === amount) && !numbers(item.quote).some(n => n.amount === amount) &&
       (item.kind === 'person' || item.kind === 'ending' || transfer && item.action === 'change') &&
       message.length <= 360 && !/[\r\n]/.test(message)) {
     item.text = item.quote = message
@@ -68,11 +72,25 @@ export function ground(item: Observation, input: Source) {
   if (!isPayment) item.flow = null
   let monetary = item.kind === 'payment' || item.kind === 'rate'
   let value = minor((item.amount ?? '').replace(/[{}%]/g, ''))
-  if (!value && monetary && (supplied.length === 1 || transfer && !item.when)) {
+  if (!value && monetary && !input.quantity && !input.price && (supplied.length === 1 || transfer && !item.when)) {
     const amounts = evidence.filter(n => !n.unit && n.amount)
     if (amounts.length === 1) value = amounts[0]!.amount
   }
   item.amount = value && evidence.some(n => n.amount === value && (!n.unit || item.kind === 'percent' && n.unit === '%')) ? value : null
+  // The provider selects a count and a unit price. Neither an inferred
+  // total nor a price copied from the assistant's reply is evidence.
+  const quantity = isPayment && input.quantity && /^\d{1,9}$/.test(input.quantity) ? Number(input.quantity) : 0
+  if (isPayment && input.quantity && (!quantity || !evidence.some(n => n.raw === input.quantity && !n.unit))) return
+  if (isPayment && (input.price || quantity)) {
+    const rate = context.facts.find(f => f.id === input.price && f.kind === 'rate' && f.amount)
+    if (rate && (!value || value === rate.amount) && (!item.currency || !rate.currency || item.currency === rate.currency)) {
+      item.amount = rate.amount
+      item.currency ||= rate.currency
+    } else if (quantity) {
+      if (!value || !original.some(n => n.amount === value && !n.unit && n.raw !== input.quantity)) return
+      item.amount = value
+    }
+  }
   // A frequency or clock time can be labelled a rate. Keep its actual
   // wording as a plain detail, never a fee or transfer.
   if (item.kind === 'rate' && !item.amount && !supplied.length) {
@@ -101,8 +119,11 @@ export function ground(item: Observation, input: Source) {
     const sentences = item.quote.split(/[.!?]\s+(?=\p{L})/u)
     const receipt = sentences.length === 1 ? item.quote :
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
-    const outside = !when && item.when && quoted(message, item.when)
-    const day = outside ? '' : paymentDay(when, receipt, at, fallback)
+    const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
+    const range = quantity && when ? period(when, at, true) : undefined
+    const month = range?.from.endsWith('-01') && range.from !== range.until && range.from.slice(0, 7) === range.until.slice(0, 7)
+    const day = month && range.from <= localDay(at) ? range.from.slice(0, 7) :
+      outside ? '' : paymentDay(when, receipt, at, fallback)
     if (transfer && !correcting && (day !== oldDay || item.action === 'none' && item.amount !== transfer.amount)) {
       transfer = undefined
     }
@@ -114,7 +135,7 @@ export function ground(item: Observation, input: Source) {
     if (!day) item.kind = 'undated'
     item.validFrom = day
     item.validUntil = ''
-    if (short && original.filter(n => n.amount === item.amount).length === 1 &&
+    if (short && input.singleFact && original.filter(n => n.amount === item.amount).length === 1 &&
         (item.quote.length < message.length / 2 || !/\p{L}{4}/u.test(item.text))) {
       item.text = message
     }
@@ -148,10 +169,11 @@ export function ground(item: Observation, input: Source) {
     if (item.action === 'remove') return
     item.action = 'add'
   }
+  const sourceName = input.singlePayment || !isPayment ? message : item.quote
   const aliases = new Set(context.facts.map(f => f.person).filter((name): name is string =>
-    !!name && words(name).split(' ').some(w => w.length >= 4 && quoted(message, w)) &&
+    !!name && words(name).split(' ').some(w => w.length >= 4 && quoted(sourceName, w)) &&
     (person ? quoted(name, person) || quoted(person, name) : item.kind === 'payment')))
-  item.person = aliases.size === 1 ? [...aliases][0]! : person && quoted(message, person) ? person : prior?.person ?? null
+  item.person = aliases.size === 1 ? [...aliases][0]! : person && quoted(sourceName, person) ? person : prior?.person ?? null
   item.role = item.role && quoted(message, item.role) ? item.role : null
   if (item.kind === 'percent' && item.amount) {
     const subject = new Set(terms(message).filter(w => w.length >= 4))
@@ -171,7 +193,7 @@ export function ground(item: Observation, input: Source) {
   const differs = (a: typeof values, b: typeof values) => a.some(n => !b.some(v => n.unit === v.unit && n.amount === v.amount))
   if (item.text.length > item.quote.length * 2 + 60 || !related || (!monetary && differs(evidence, values)) || differs(values, evidence) ||
       currencies(item.text).some(u => u !== item.currency && !supplied.includes(u)) ||
-      (item.amount && !values.some(n => n.amount === item.amount))) item.text = isPayment && short ? message : item.quote
+      (item.amount && !values.some(n => n.amount === item.amount))) item.text = isPayment && short && input.singleFact && !quantity ? message : item.quote
   if ((item.kind === 'rate' || item.kind === 'percent') && prior?.amount &&
       item.amount && item.amount !== prior.amount && (!prior.currency || prior.currency === item.currency)) {
     const old = numbers(prior.text).find(v => v.amount === prior.amount)
@@ -190,5 +212,13 @@ export function ground(item: Observation, input: Source) {
     item.replaces = repeated.id
   } else if (item.action === 'none' && !prior) item.action = 'add'
   if (dateOnly) item.text = item.validFrom ? item.validFrom + ' — ' + dateOnly.text : dateOnly.text
+  if (isPayment && item.amount && !dateOnly) {
+    const unit = display(item.amount, item.currency ?? '')
+    if (quantity) {
+      item.amount = String(BigInt(quantity) * BigInt(item.amount))
+      item.text = item.quote + ' — ' + quantity + ' × ' + unit + ' = ' + display(item.amount, item.currency ?? '')
+    } else if (!numbers(item.text).some(n => n.amount === item.amount)) item.text += ' — ' + unit
+    if (input.returned) item.amount = String(-BigInt(item.amount))
+  }
   return item
 }

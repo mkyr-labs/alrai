@@ -53,9 +53,24 @@ export function measureText(f: Pick<Fact, 'text' | 'amount' | 'currency'>, fallb
 
 export function sameAmount(fact: Fact, text: string) {
   const units = currencies(text)
-  return !!fact.amount &&
-    (!units.length || !fact.currency || units.includes(fact.currency)) &&
-    numbers(text).some(n => n.amount === fact.amount && !n.unit)
+  if (!fact.amount || units.length && fact.currency && !units.includes(fact.currency)) return false
+  const amounts = numbers(text).filter(n => !n.unit).map(n => n.amount)
+  const amount = fact.amount.replace(/^-/, '')
+  if (amounts.includes(amount)) return true
+  // An approved edit can retain the original operands instead of the
+  // computed total. Only trust the exact formula written by Alrai.
+  const parts = fact.text.match(/ — (\d+) × (.+) = (.+)$/)
+  if (!parts) return false
+  const unit = numbers(parts[2]!)[0]?.amount
+  return !!unit && BigInt(parts[1]!) * BigInt(unit) === BigInt(amount) &&
+    amounts.includes(minor(parts[1]!)) && amounts.includes(unit)
+}
+
+export function itemized(message: string, parts: string[]) {
+  const amounts = parts.map(minor)
+  if (amounts.length < 2 || amounts.some(n => !n)) return false
+  const total = amounts.reduce((sum, n) => sum + BigInt(n!), 0n)
+  return numbers(message).some(n => n.amount === String(total) && !n.unit)
 }
 
 export function calculation(query: Query, versions: Fact[], at: string, message: string, currency: string) {
@@ -107,14 +122,22 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     const matches = transfers.filter(f => terms(f.text).includes(w))
     return matches.length && matches.length < transfers.length
   })) return
+  const date = (f: Fact) => f.key.match(/^\S+ (\d{4}-\d\d) /)?.[1] ?? localDay(f.validFrom)
   const inPeriod = (f: Fact) => {
-    const day = localDay(f.validFrom)
+    const day = date(f)
+    if (day.length === 7) {
+      const month = new Date(day + '-01T12:00:00')
+      month.setMonth(month.getMonth() + 1, 0)
+      return (!query.from || query.from <= day + '-01') && (!query.until || localDay(month.toISOString()) <= query.until)
+    }
     return (!query.from || query.from <= day) && (!query.until || query.until >= day)
   }
   const items = transfers.filter(f => inPeriod(f) && (topic ? matches.has(f.id) : party(f)))
   // A started subscription establishes a price, not proof of a charge.
   const rates = topic && query.operation === 'expense' ? facts.filter(f =>
-    matches.has(f.id) && f.kind === 'rate' && f.amount && inPeriod(f)) : []
+    matches.has(f.id) && f.kind === 'rate' && f.amount && inPeriod(f) &&
+    !items.some(p => sameAmount(p, f.text) &&
+      terms(p.text).some(w => w.length >= 4 && !/\d/.test(w) && terms(f.text).includes(w)))) : []
   if (topic && !items.length && !rates.length) return
   const totals = new Map<string, bigint>()
   for (const f of items) {
@@ -122,7 +145,7 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     totals.set(unit, (totals.get(unit) ?? 0n) + (f.flow === 'refund' ? -1n : 1n) * BigInt(f.amount!))
   }
   const total = [...totals].map(([unit, amount]) => display(amount, unit)).join(' / ')
-  const lines = items.map(f => '• ' + localDay(f.validFrom) + ' — ' + measureText(f, currency))
+  const lines = items.map(f => '• ' + date(f) + ' — ' + measureText(f, currency))
   const costs = rates.map(f => 'Charge unconfirmed: ' + measureText(f, currency))
   return { answer: [total || 'I don’t have any matching payments to total.', ...lines, ...costs].join('\n'),
     ids: [...items, ...rates].map(f => f.id) }

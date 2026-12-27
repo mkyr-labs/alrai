@@ -109,6 +109,7 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
     const target = year ? Number(year) : y
     return { from: calendar(target, 3 * (n - 1), 1), until: calendar(target, 3 * n, 0) }
   }
+  let wholeMonth: Period | undefined
   for (const match of text.matchAll(/\p{L}+/gu)) {
     const name = match[0]
     const long = months.get(name.toLowerCase())
@@ -122,8 +123,9 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
     if (name.toLowerCase() === 'may' && !day && !year && !/^May[.?!\s]*$|\b(?:in|from|for|during|until|since|of)\s+May\b/.test(text)) continue
     const target = year ? Number(year) : y - Number(payment && month > m)
     if (day) return exact(target, month, day)
-    return { from: calendar(target, month, 1), until: calendar(target, month + 1, 0) }
+    wholeMonth ??= { from: calendar(target, month, 1), until: calendar(target, month + 1, 0) }
   }
+  if (wholeMonth) return wholeMonth
   const ordinal = lower.match(/\b(?:on|from)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/) ??
     lower.match(/^(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\s*[.?!,]?\s*$/)
   if (ordinal) {
@@ -165,6 +167,21 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
 export function paymentDay(when: string, quote: string, at: string, fallback: string) {
   const phrase = when || quote
   const range = period(phrase, at, true)
+  // A receipt can also name the period or work it pays for. An
+  // explicit relative day in that clause anchors the transfer.
+  if (!when || !range || range.from !== range.until) {
+    for (const locale of new Set(['en', 'de', clockStyle().locale])) {
+      const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+      for (const delta of [0, -1]) {
+        const words = quote.toLowerCase().match(/\p{L}+/gu) ?? []
+        if (words.includes(relative.format(delta, 'day').toLowerCase())) {
+          const date = localDay(at, delta)
+          if (words.some(w => weekdays.has(w) && weekdays.get(w) !== new Date(date + 'T12:00:00').getDay())) return ''
+          return date
+        }
+      }
+    }
+  }
   // A transfer reported as happening now can mention a different
   // billing month. A specific transfer day, if given, takes priority.
   const month = range && range.from.endsWith('-01') && range.from.slice(0, 7) === range.until.slice(0, 7)

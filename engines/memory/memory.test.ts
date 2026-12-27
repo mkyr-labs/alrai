@@ -145,6 +145,54 @@ test('period totals use the party in the approved line and only matching IDs for
   assert.equal(payouts.answer.split('\n')[0], '$4,200')
 })
 
+test('a price and unit sales in one message produce dated gross and net receipts', async t => {
+  const { memory, home } = fixture(t)
+  setClock(home, '2027-02-01')
+  const price = 'i sell a course called gold rules, its 149 usd'
+  const sold = 'january i sold 6 of them'
+  await moneyChat(memory, price + '. ' + sold, [payment(price, '149', '', 'rate'),
+    { ...payment(sold, '149', 'january'), quantity: '6' }])
+  const rate = memory.facts().find(f => f.kind === 'rate')!
+  const next = 'sold 3 courses today'
+  await moneyChat(memory, next, [{ ...payment(next, '149', 'today'), quantity: '3', price: rate.id }])
+  setClock(home, '2027-02-06')
+  const refund = 'processed the refund today, 149 usd back to the buyer'
+  await moneyChat(memory, refund, [payment(refund, '149', 'today', 'return')])
+  const query = { scope: 'topic', subject: 'course', matches: memory.facts().map(f => f.id) }
+  const gross = await moneyChat(memory, 'how many courses did i sell in january and what was that worth gross', [], query)
+  assert.equal(gross.answer.split('\n')[0], '$894')
+  const net = await moneyChat(memory, 'whats my course net for q1 so far, january plus february', [], query)
+  assert.equal(net.answer.split('\n')[0], '$1,192')
+  assert.equal(memory.facts().filter(f => f.kind === 'payment').length, 3)
+})
+
+test('two receipts retain their own dates, names and quotes through a date clarification', async t => {
+  const { memory, home } = fixture(t)
+  setClock(home, '2027-02-02')
+  const first = 'northwind paid me 1200 usd today for the jan 30 video.'
+  const second = 'harbor prop paid my january payout, 1800 usd'
+  const message = first + ' also ' + second
+  await moneyChat(memory, message, [
+    { ...payment(first, '1200'), text: message }, { ...payment(second, '1800', 'january'), person: 'Harbor Prop' }
+  ])
+  assert.equal(memory.suggestions()[0]?.afterText, first)
+  const [harbor, sponsor] = memory.facts()
+  const when = 'harbor was late january, around jan 28.'
+  const other = 'northwind was today (feb 2)'
+  const result = await moneyChat(memory, when + ' ' + other, [
+    { ...payment(other, '', 'today'), action: 'change', replaces: sponsor!.id },
+    { ...payment(when, '', 'late january, around jan 28'), action: 'change', replaces: harbor!.id }
+  ], { type: 'correction' })
+  assert.doesNotMatch(result.notice ?? '', /\?/)
+  const receipts = memory.facts().map(f => [f.person, f.amount, localDay(f.validFrom)])
+  assert.deepEqual(receipts, [['Harbor Prop', '180000', '2027-01-28'], [null, '120000', '2027-02-02']])
+  setClock(home, '2027-02-05')
+  const paid = 'paid ines 450 eur today for january'
+  const turn = await moneyChat(memory, paid, [payment(paid, '450', '', 'expense')])
+  assert.doesNotMatch(turn.notice ?? '', /\?/)
+  assert.equal(localDay(memory.facts()[0]!.validFrom), '2027-02-05')
+})
+
 test('category answers survive and mixed totals include the payment just reported', async t => {
   const { memory } = fixture(t)
   for (const [quote, amount] of [['£45 on train tickets', '45'], ['£300 on a camera', '300']] as const) {

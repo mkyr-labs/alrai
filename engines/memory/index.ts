@@ -13,7 +13,7 @@ export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
-export { calculation, currencies, currencyFor } from './money.ts'
+export { calculation, currencies, currencyFor, itemized } from './money.ts'
 export { period } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
@@ -224,7 +224,8 @@ export class Memory {
     const about = mapPath(item.about)
     if (!quoted(turn.user, item.quote)) return
     const at = turn.at
-    const start = item.validFrom && item.validFrom !== localDay(at) ? midnight(item.validFrom) : at
+    const month = item.validFrom?.length === 7 ? item.validFrom : undefined
+    const start = month ? midnight(month + '-01') : item.validFrom && item.validFrom !== localDay(at) ? midnight(item.validFrom) : at
     const end = item.validUntil ? midnight(item.validUntil) : null
     const all = this.facts(true)
     const payment = item.kind === 'payment' || item.kind === 'undated'
@@ -238,7 +239,7 @@ export class Memory {
     if (payment) {
       // A receipt and a price can share a subject, currency and amount.
       // Repeated reports of the same event reinforce its own entry.
-      key = [item.flow, localDay(start), item.currency, item.amount, normalize(item.person || item.key)].join(' ')
+      key = [item.flow, month ?? localDay(start), item.currency, item.amount, normalize(item.person || item.key)].join(' ')
     }
     const same = current.find(f => f.key === key && f.kind === item.kind &&
       !(f.person && item.person && normalize(f.person) !== normalize(item.person)))
