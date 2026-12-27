@@ -1,4 +1,4 @@
-import { localDay } from '@alrai/kit'
+import { localDay, terms } from '@alrai/kit'
 import { selectVersions } from './dates.ts'
 import type { Fact, Query } from './types.ts'
 
@@ -83,16 +83,25 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
       ids: [rate.id, percent.id] }
   }
   if (query.operation !== 'income' && query.operation !== 'expense') return
+  if (query.scope === 'topic') return
+  if (query.from === '' || query.until === '') return { answer: 'Which dates should I use?', ids: [] }
   const subject = query.subject?.toLowerCase()
-  const items = facts.filter(f => {
+  const transfers = facts.filter(f => f.kind === 'payment' && f.amount &&
+    (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund'))
+  // A provider may omit scope. A category isn't a counterparty. If the
+  // question singles out only some descriptions, leave their wording alone.
+  const party = (f: Fact) => !subject || f.person?.toLowerCase() === subject ||
+    f.person?.toLowerCase().startsWith(subject + ' ')
+  if (subject && query.scope !== 'party' && !transfers.some(party)) return
+  if (!query.scope && !subject && terms(message).some(w => {
+    if (w.length < 4) return false
+    const matches = transfers.filter(f => terms(f.text).includes(w))
+    return matches.length && matches.length < transfers.length
+  })) return
+  const items = transfers.filter(f => {
     const day = localDay(f.validFrom)
-    return f.kind === 'payment' && (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund') && f.amount &&
-      (!subject || f.person?.toLowerCase() === subject || f.person?.toLowerCase().startsWith(subject + ' ')) &&
-      (!query.from || query.from <= day) && (!query.until || query.until >= day)
+    return party(f) && (!query.from || query.from <= day) && (!query.until || query.until >= day)
   })
-  // A named contact can have a quoted fee without any matching payments.
-  // Leave the lookup to recall instead of reporting an unrelated total.
-  if (subject && !items.length && facts.some(f => f.person?.toLowerCase() === subject)) return
   const totals = new Map<string, bigint>()
   for (const f of items) {
     const unit = f.currency || currency

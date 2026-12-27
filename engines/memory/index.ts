@@ -5,7 +5,7 @@ import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
 import { changedDay, matchStatement, substitute } from './statements.ts'
 import { datedLine, midnight } from './dates.ts'
-import { measureText, samePayment } from './money.ts'
+import { calculation, currencyFor, measureText, samePayment } from './money.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
@@ -172,6 +172,17 @@ export class Memory {
         const key = this.observe(turn, item, context, map)
         if (key) mention.run(turn.id, key)
       }
+      // Compute after observation, in the same transaction as the turn.
+      // The member, the transcript and Forget must see the same inputs.
+      const query = notes.query
+      if (query && query.operation !== 'remember' && query.operation !== 'recall') {
+        const result = calculation(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()))
+        if (result) {
+          turn.answer = result.answer
+          notes.usedFacts = result.ids
+          turn.links = [...new Set([...turn.links, ...result.ids.map(ref => 'memory:' + ref)])]
+        }
+      }
       for (const ref of notes.usedFacts ?? []) {
         if (mention.run(turn.id, ref).changes) this.db.prepare('UPDATE facts SET lastUsed=? WHERE id=?').run(turn.at, ref)
       }
@@ -195,49 +206,48 @@ export class Memory {
     const start = item.validFrom && item.validFrom !== localDay(at) ? midnight(item.validFrom) : at
     const end = item.validUntil ? midnight(item.validUntil) : null
     const all = this.facts(true)
-    const current = all.filter(f => f.about === about && (!f.validUntil || f.validUntil > start))
     const payment = item.kind === 'payment' || item.kind === 'undated'
+    const current = all.filter(f => f.about === about && (!f.validUntil || !payment && f.validUntil > start))
     const target = current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id) &&
       (f.kind === 'payment' || f.kind === 'undated') === payment)
-    if (target?.kind === 'undated' && item.kind === 'payment' && item.action === 'change') {
-      const text = localDay(start) + ' — ' + target.text
-      this.db.prepare("UPDATE facts SET kind='payment', validFrom=?, lastSeen=?, source=?, turn=? WHERE id=?")
-        .run(start, at, 'chat:' + turn.session, turn.id, target.id)
-      this.propose(target.id, 'add', '', item.reason, false, text)
-      return target.id
-    }
     const change = item.action === 'change' || item.action === 'remove'
     const additional = item.action === 'add' && !target
     let key = target?.key ?? normalize(item.key)
-    if (payment && !target) {
+    if (payment && change && !target) return
+    if (payment) {
       // A receipt and a price can share a subject, currency and amount.
       // Repeated reports of the same event reinforce its own entry.
       key = [item.flow, localDay(start), item.currency, item.amount, normalize(item.person || item.key)].join(' ')
     }
     const same = current.find(f => f.key === key && f.kind === item.kind &&
       !(f.person && item.person && normalize(f.person) !== normalize(item.person)))
-    const receipt = payment && !target ? all.find(f => f.kind === 'payment' && !f.validUntil &&
+    const receipt = item.kind === 'payment' && !target ? all.find(f => f.kind === 'payment' && !f.validUntil &&
       f.flow === item.flow && f.amount === item.amount && localDay(f.validFrom) === localDay(start) &&
       f.currency === item.currency && f.person && item.person && normalize(f.person) === normalize(item.person)) : undefined
     const prior = target ?? receipt ?? current.find(f => !payment && f.kind === item.kind && normalize(f.text) === normalize(item.text)) ??
       (change || payment || same?.kind === item.kind && same.amount && item.amount ? same : undefined)
-    if (prior && (normalize(prior.text) === normalize(item.text) || payment && additional ||
+    if (prior && !(payment && change) && (normalize(prior.text) === normalize(item.text) || payment && additional ||
         item.action === 'none' || prior.amount && prior.amount === item.amount && (!prior.currency || prior.currency === item.currency))) {
       this.db.prepare(`UPDATE facts SET confidence=max(confidence,?), explicit=1,
         days=days+?, lastSeen=max(lastSeen,?) WHERE id=?`)
         .run(item.confidence, Number(localDay(prior.lastSeen) < localDay(at)), at, prior.id)
       return prior.id
     }
-    if (!prior && current.some(f => f.key === key)) key += ' ' + normalize(item.text)
+    if ((!prior || payment) && current.some(f => f.key === key && f.id !== prior?.id)) {
+      key += ' ' + (prior?.id ?? normalize(item.text))
+    }
     const effective = start
-    if (prior && effective < prior.validFrom) return
+    if (prior && !payment && effective < prior.validFrom) return
 
     const previous = prior && this.db.prepare(`SELECT action, status, beforeText, afterText FROM suggestions
       WHERE fact=? AND status IN ('accepted','pending')`).get(prior.id)
     const next = id('f')
-    if (prior) this.replace(prior.id, next, effective)
+    // A transfer correction changes one event, possibly to an earlier
+    // date. Close the old version now, independent of the corrected day.
+    if (prior) this.replace(prior.id, next, payment ? at : effective)
+    const kind = payment && item.action === 'remove' ? 'ending' : item.kind
     this.db.prepare(`INSERT INTO facts(id,about,key,kind,text,source,turn,created,validFrom,validUntil,confidence,lastSeen,explicit,
-      amount,currency,flow,person,role) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)`).run(next, about, key, item.kind, item.text, 'chat:' + turn.session,
+      amount,currency,flow,person,role) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)`).run(next, about, key, kind, item.text, 'chat:' + turn.session,
         turn.id, at, effective, end, item.confidence, at,
         item.amount ?? null, item.currency ?? null, item.flow ?? null, item.person ?? null, item.role ?? null)
 
@@ -252,6 +262,7 @@ export class Memory {
     const old = matchStatement(body, [original, prior?.text, simple ? item.oldLine : '']) ??
       (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
         ? changedDay(body, item.text) : undefined)
+    if (payment && item.action === 'remove' && !old) return next
     const reason = item.reason.trim() || 'The member gave an updated detail.'
     const dated = prior && effective > at && item.action !== 'remove'
       ? datedLine(measureText(prior, item.currency ?? ''), measureText(item, item.currency ?? ''), effective) : undefined

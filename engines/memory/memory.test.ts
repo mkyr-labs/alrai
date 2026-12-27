@@ -71,7 +71,7 @@ test('totals use stored amounts by period and currency, never numbers in descrip
   ] as const) {
     await chat(memory, text, 'test', extraction([{
       about: 'map:work', key: text, kind, text, quote: text, amount, action: 'add',
-      valid_from: text.includes('2025') ? '2025-12-10' : ''
+      when: text.includes('2025') ? '2025-12-10' : '', valid_from: text.includes('2025') ? '2025-12-10' : ''
     }]))
   }
   memory.db.prepare("UPDATE facts SET text='Receipt 100' WHERE amount='3499'").run()
@@ -79,6 +79,119 @@ test('totals use stored amounts by period and currency, never numbers in descrip
   assert.match(result.answer, /£35\b/)
   assert.match(result.answer, /\$20\b/)
   assert.doesNotMatch(result.answer, /999|700|£63|£50|£300/)
+})
+
+// Mirror the two provider replies without opening a network connection.
+function moneyChat(memory: Memory, message: string, facts: object[], query = {}, reply = 'OK') {
+  return chat(memory, message, 'money', {
+    async complete(task) {
+      return task === 'chat' ? reply : JSON.stringify({
+        type: facts.length ? 'statement' : 'question', operation: facts.length ? 'remember' : 'income',
+        facts, ...query
+      })
+    }
+  })
+}
+
+function payment(text: string, amount: string, when = '', kind = 'income') {
+  return { text, amount, when, quote: text, kind, about: 'map:money', action: 'add', key: 'transfer' }
+}
+
+test('income totals respect inclusive ranges, rolling windows and quarters and ask about unknown periods', async t => {
+  const { memory, home } = fixture(t)
+  for (const [day, amount] of [['2026-11-10', '100'], ['2027-03-10', '10'], ['2027-04-10', '20'], ['2027-05-10', '5']] as const) {
+    setClock(home, day)
+    const text = 'Received £' + amount + ' today.'
+    await moneyChat(memory, text, [payment(text, amount, 'today')])
+  }
+  setClock(home, '2027-05-19')
+  for (const [period, total] of [
+    ['since March', '£35'], ['from March to May', '£35'], ['in March and April', '£30'],
+    ['between 10 April and 10 May', '£25'], ['in the last 30 days', '£5'], ['this quarter', '£25']
+  ] as const) {
+    const result = await moneyChat(memory, 'How much did I earn ' + period + '?', [])
+    assert.equal(result.answer.split('\n')[0], total, period)
+  }
+  const unknown = await moneyChat(memory, 'How much did I earn during the trip?', [], { period: 'during the trip' })
+  assert.match(unknown.answer, /\?$/)
+  assert.doesNotMatch(unknown.answer, /£/)
+})
+
+test('category answers survive and mixed totals include the payment just reported', async t => {
+  const { memory } = fixture(t)
+  for (const [quote, amount] of [['£45 on train tickets', '45'], ['£300 on a camera', '300']] as const) {
+    await moneyChat(memory, quote, [payment(quote, amount, '', 'expense')])
+  }
+  const answer = '£45 on train tickets.'
+  for (const subject of ['', 'train tickets']) {
+    const result = await moneyChat(memory, 'How much did I spend on train tickets?', [],
+      { operation: 'expense', subject }, answer)
+    assert.equal(result.answer, answer)
+  }
+  const quote = 'Paid £20 for tape today.'
+  const request = 'What have I spent this month?'
+  const result = await moneyChat(memory, quote + ' ' + request, [payment(quote, '20', 'today', 'expense')],
+    { type: 'mixed', request, operation: 'expense', scope: 'all' })
+  assert.equal(result.answer.split('\n')[0], '£365')
+  assert.equal(memory.recent('money').at(-1)?.answer, result.answer.replace('\n' + result.notice, ''))
+})
+
+test('payment IDs alone correct or retract transfers, including a date and amount together', async t => {
+  const { memory, home } = fixture(t)
+  setClock(home, '2027-05-19')
+  const correct = (text: string, amount: string, when = '', action = 'change') =>
+    moneyChat(memory, text, [{ ...payment(text, amount, when), action, replaces: '1' }], { type: 'correction' })
+  const quote = 'Nova paid me £500 today.'
+  await moneyChat(memory, quote, [{ ...payment(quote, '500', 'today'), person: 'Nova' }])
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  await correct('It was £450, not £500.', '450')
+  assert.equal((await moneyChat(memory, 'How much did Nova pay?', [], { subject: 'Nova' })).answer.split('\n')[0], '£450')
+  assert.equal(memory.suggestions()[0]?.beforeText, quote)
+  await correct('Nova did not pay me.', '', '', 'remove')
+  assert.doesNotMatch((await moneyChat(memory, 'How much have I earned?', [])).answer, /£/)
+  assert.equal(memory.suggestions()[0]?.action, 'remove')
+  const undated = 'I got £420 from Fenn last week.'
+  await moneyChat(memory, undated, [{ ...payment(undated, '420', 'last week'), person: 'Fenn' }])
+  const change = 'It was Friday, and it was £450.'
+  await moneyChat(memory, change, [{ ...payment(change, '450', 'Friday'), action: 'change',
+    replaces: memory.facts().find(f => f.kind === 'undated')!.id }], { type: 'correction' })
+  const result = await moneyChat(memory, 'How much did I earn in May?', [])
+  assert.match(result.answer, /^£450\n• 2027-05-14 .*Fenn/)
+  assert.doesNotMatch(result.answer, /420/)
+})
+
+test('only the quoted transfer date applies, and a conflicting date needs clarification', async t => {
+  const { memory, home } = fixture(t)
+  setClock(home, '2027-05-19')
+  for (const [message, amount, when, date] of [
+    ['Paid £500 for the 3rd video.', '500', '', '2027-05-19'],
+    ['Bought a lens for £340. Dani films on Thursday.', '340', '', '2027-05-19'],
+    ['Ich habe hier 30 € bezahlt.', '30', '', '2027-05-19'],
+    ['Paid £90 on Friday 23 April.', '90', 'on Friday 23 April', '2027-04-23']
+  ] as const) {
+    await moneyChat(memory, message, [{ ...payment(message, amount, when, 'expense'), valid_from: date }])
+    const fact = memory.facts().find(f => f.amount === amount + '00')!
+    assert.equal(fact.kind, 'payment')
+    assert.equal(localDay(fact.validFrom), date)
+  }
+  const text = 'Paid £100 on Friday.'
+  const result = await moneyChat(memory, text, [{ ...payment(text, '100', 'Friday', 'expense'), valid_from: '2027-05-13' }])
+  assert.match(result.notice!, /day/)
+  assert.equal(memory.facts()[0]?.kind, 'undated')
+})
+
+test('a provider repeat on a later payment date still counts as a second transfer', async t => {
+  const { memory, home } = fixture(t)
+  const quote = 'Nova paid me £500 today.'
+  await moneyChat(memory, quote, [{ ...payment(quote, '500', 'today'), person: 'Nova' }])
+  setClock(home, '2026-01-08')
+  const again = 'Nova paid me £500 again today.'
+  const repeat = { ...payment(again, '500', 'today'), person: 'Nova', action: 'repeat', replaces: '1' }
+  await moneyChat(memory, again, [repeat])
+  await moneyChat(memory, again, [repeat])
+  const result = await moneyChat(memory, 'How much did I earn this month?', [])
+  assert.equal(result.answer.split('\n')[0], '£1,000')
+  assert.equal(memory.facts().length, 2)
 })
 
 function fixture(t: TestContext) {
@@ -122,17 +235,17 @@ test('a writing request is answered before extraction and never becomes a fact',
   assert.deepEqual(memory.suggestions(), [])
 })
 
-test('payment dates follow the quoted weekday or relative day even if extraction defaults to today', async t => {
+test('payment dates follow the quoted weekday or relative day without an inferred ISO date', async t => {
   const { memory, home } = fixture(t)
   setClock(home, '2026-03-31T12:00:00Z')
-  for (const [message, amount, date] of [
-    ['Paid £8 on Friday', '8', '2026-03-27'],
-    ['Paid £9 3 days ago', '9', '2026-03-28'],
-    ['Am Freitag habe ich 10 € bezahlt', '10', '2026-03-27']
+  for (const [message, amount, when, date] of [
+    ['Paid £8 on Friday', '8', 'on Friday', '2026-03-27'],
+    ['Paid £9 3 days ago', '9', '3 days ago', '2026-03-28'],
+    ['Am Freitag habe ich 10 € bezahlt', '10', 'Am Freitag', '2026-03-27']
   ] as const) {
     await chat(memory, message, 'dates', extraction([{
       kind: 'expense', key: message, action: 'add', about: pit, quote: message, text: message,
-      amount, valid_from: '2026-03-31'
+      amount, when
     }]))
     assert.equal(localDay(memory.facts()[0]!.validFrom), date)
   }

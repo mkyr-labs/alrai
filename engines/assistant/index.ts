@@ -1,8 +1,38 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { calculation, currencyFor, Memory, period, quoted, type Notes, type Turn } from '@alrai/memory'
+import { currencyFor, Memory, period, quoted, type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, instruction, safeReply } from './replies.ts'
+
+const unconfirmed = 'I can’t confirm that on your Map.'
+
+function approval(memory: Memory, facts: Context['facts'], question: string, subject?: string) {
+  const words = terms(subject && quoted(question, subject) ? subject : question)
+  const matches = facts.filter(f => f.person && quoted(question, f.person) ||
+    terms([f.person, f.key, f.text, f.about].join(' ')).some(term =>
+      term.length >= 4 && words.some(word => word.startsWith(term))))
+  // A suggested ID may disambiguate matches, never override the question.
+  const target = matches.length === 1 ? matches[0] : matches.find(f => f.id === subject)
+  return target ? memory.approval(target.id) : unconfirmed
+}
+
+function prepareQuery(query: Query, facts: Context['facts'], recent: { user: string }[], at: string) {
+  if (!query.request || query.operation === 'remember' || query.operation === 'recall') return
+  const question = query.request
+  const total = query.operation === 'income' || query.operation === 'expense'
+  const requested = query.subject
+  const referenced = requested && (quoted(question, requested) ||
+    recent.slice(-3).some(t => quoted(t.user, requested)))
+  const contact = facts.find(f => f.person && (quoted(question, f.person) ||
+    f.person.split(' ').some(w => w.length >= 4 && quoted(question, w))))?.person
+  query.subject = referenced ? requested : contact ?? ''
+  if (total && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
+  const range = period(question, at, total)
+  const phrase = total && query.period
+  const verified = phrase && quoted(question, phrase) ? period(phrase, at, true) : undefined
+  if (total && (range?.from === '' || phrase && !verified?.from)) return 'Which dates should I use?'
+  Object.assign(query, range ?? verified)
+}
 
 export async function chat(memory: Memory, message: string, session?: string, provider?: Provider,
   options?: { onReply?: (reply: string) => void, signal?: AbortSignal }) {
@@ -14,33 +44,22 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const recent = memory.recent(name, true)
   const privateInput = sensitive(message)
   if (privateInput) message = '[Private credential omitted]'
-  const range = period(message, at)
-  const context = memory.recall(message, 2000, undefined, recent, range?.until)
+  const context = memory.recall(message, 2000, undefined, recent)
   const ai = provider ?? selectedProvider()
   const currency = currencyFor(memory.facts())
   const input = { at, today, context, recent, message, currency }
   const signal = options?.signal
-  const evidence = memory.evidence(memory.mapPages())
-  const contact = context.facts.find(f => f.person && (quoted(message, f.person) ||
-    f.person.split(' ').some(w => w.length >= 4 && quoted(message, w))))?.person
-  const payments = context.facts.filter(f => f.kind === 'payment')
-  const candidates = payments.filter(f => contact ? f.person === contact :
-    terms(message).some(w => w.length >= 4 && quoted(f.text, w)))
-  const payment = candidates.length === 1 ? candidates[0] : undefined
-  const status = payment && memory.approval(payment.id)
-  const totals = (['income', 'expense'] as const).flatMap(operation => {
-    const result = calculation({ operation, ...range, subject: contact ?? '' }, evidence, at, message, currency)
-    return result ? [{ operation, ...result }] : []
-  })
-  const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), status: payment && { text: payment.text, status },
-    totals: totals.filter(t => t.ids.length).map(t => ({ operation: t.operation, total: t.answer.split('\n')[0] })), message }
+  const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const draft = await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal)
   const privateTurn = privateInput || sensitive(draft)
-  const reply = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
-    draft.trim() === '[STATUS]' ? status ?? 'I can’t confirm that on your Map.' :
-    safeReply(draft, status)
+  // A total or approval needs the second call's scope and any new
+  // transfers. Never preview an unfiltered or pre-update figure.
+  const marker = draft.trim()
+  const deferred = !privateTurn && ['[STATUS]', '[INCOME]', '[EXPENSE]'].includes(marker)
+  let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
+    deferred ? 'I couldn’t verify that.' : safeReply(draft)
   signal?.throwIfAborted()
-  options?.onReply?.(reply)
+  if (!deferred) options?.onReply?.(answer)
 
   let notes: Notes
   let warning: string | undefined
@@ -51,23 +70,23 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     if (!signal?.aborted) warning = 'I couldn’t check this message for new details.'
   }
   const query = notes.query
-  const requested = query?.subject
-  const referenced = requested && (quoted(message, requested) ||
-    recent.slice(-3).some(t => quoted(t.user, requested)))
-  const subject = referenced ? requested : contact ?? ''
-  const result = query && query.operation !== 'remember' && range?.from !== '' &&
-    calculation({ ...query, ...range, subject }, evidence, at, message, currency)
-  let answer = result ? result.answer : reply
-  if (query?.operation === 'status') {
-    const matches = subject ? payments.filter(f => quoted(f.person ?? '', subject) || quoted(f.text, subject)) : candidates
-    const target = matches.length === 1 ? matches[0] : !subject && payments.length === 1 ? payments[0] : undefined
-    answer = target ? memory.approval(target.id) : 'I can’t confirm that on your Map.'
+  if (query?.operation === 'status' || marker === '[STATUS]') {
+    answer = approval(memory, context.facts, message, query?.subject)
+    delete notes.query
+  } else if (query) {
+    if ((marker === '[INCOME]' || marker === '[EXPENSE]') &&
+        (query.operation === 'remember' || query.operation === 'recall')) {
+      query.operation = marker === '[INCOME]' ? 'income' : 'expense'
+    }
+    const clarification = prepareQuery(query, context.facts, recent, at)
+    if (clarification) {
+      answer = clarification
+      delete notes.query
+    }
   }
-  if (result) notes.usedFacts = result.ids
   const turn: Turn = {
     id: id('t'), session: name, at, user: message, answer,
     links: [...new Set([...notes.facts.map(f => f.about), ...context.facts.map(f => 'memory:' + f.id),
-      ...totals.flatMap(t => t.ids.map(ref => 'memory:' + ref)),
       ...context.facts.filter(f => notes.usedFacts?.includes(f.id)).map(f => f.about),
       ...context.pages.filter(p => notes.usedPages?.includes(p.address)).map(p => p.address)])]
   }
@@ -77,5 +96,6 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     notes = { facts: [], summary: '' }
   }
   memory.remember(turn, notes, context)
+  if (deferred) options?.onReply?.(turn.answer)
   return { ...turn, answer: turn.notice ? turn.answer + '\n' + turn.notice : turn.answer, warning }
 }

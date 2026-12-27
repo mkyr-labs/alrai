@@ -14,6 +14,9 @@ export interface Query {
   from?: string
   until?: string
   subject?: string
+  scope?: 'all' | 'party' | 'topic'
+  period?: string
+  request?: string
 }
 
 export interface Observation extends Measures {
