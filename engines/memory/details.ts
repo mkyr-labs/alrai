@@ -13,7 +13,6 @@ interface Source {
   message: string
   at: string
   currency: string
-  knownCurrencies: ReadonlySet<string>
   context: Context
   correction: boolean
   singlePayment: boolean
@@ -74,11 +73,10 @@ export function ground(item: Observation, input: Source) {
   const supported = (number: ReturnType<typeof numbers>[number]) =>
     original.some(n => n.amount === number.amount && n.unit === number.unit)
   if (!evidence.every(supported)) return
-  const units = currencies(message, input.knownCurrencies)
-  const quotedUnits = currencies(item.quote, input.knownCurrencies)
-  const supplied = quotedUnits.filter(u => units.includes(u))
+  const units = currencies(message)
+  const supplied = currencies(item.quote).filter(u => units.includes(u))
   if (!supplied.length && units.length === 1) supplied.push(units[0]!)
-  if (quotedUnits.length === 1 && supplied.length === 1 && !evidence.length && item.currency) item.kind = 'currency'
+  if (currencies(item.quote).length === 1 && supplied.length === 1 && !evidence.length && item.currency) item.kind = 'currency'
   const requested = currencies(item.currency?.toUpperCase() ?? '')[0]
   item.currency = supplied.find(u => u === requested) ?? (supplied.length === 1 ? supplied[0] : null)
   if (item.kind === 'currency' && !item.currency) return
@@ -92,28 +90,20 @@ export function ground(item: Observation, input: Source) {
     if (amounts.length === 1) value = amounts[0]!.amount
   }
   item.amount = value && evidence.some(n => n.amount === value && (!n.unit || item.kind === 'percent' && n.unit === '%')) ? value : null
-  // A quoted amount is a total unless a known price or explicit unit
-  // wording supports multiplication. Never multiply a computed total again.
+  // The provider selects a count and a unit price. Neither an inferred
+  // total nor a price copied from the assistant's reply is evidence.
   const quantity = isPayment && input.quantity ? quantityIn(item.quote, input.quantity) : undefined
   if (isPayment && input.quantity && !quantity) return
-  let unitPrice: string | undefined
   if (isPayment && (input.price || quantity)) {
-    const rate = context.facts.find(f => f.id === input.price && f.kind === 'rate' && f.amount &&
-      (!item.currency || !f.currency || item.currency === f.currency))
-    const sameMessage = value && quoted(message, input.priceQuote) &&
-      numbers(input.priceQuote).some(n => !n.unit && n.amount === value)
-    if (rate?.amount && (!value || value === rate.amount ||
-        quantity && BigInt(value) === BigInt(rate.amount) * BigInt(quantity))) {
+    const rate = context.facts.find(f => f.id === input.price && f.kind === 'rate' && f.amount)
+    if (rate && (!value || value === rate.amount) && (!item.currency || !rate.currency || item.currency === rate.currency)) {
       item.amount = rate.amount
       item.currency ||= rate.currency
-      unitPrice = rate.amount
-    } else if (quantity && value && sameMessage) {
-      unitPrice = item.amount = value
     } else if (quantity) {
-      if (!value || !evidence.some(n => n.amount === value && !n.unit && n.raw !== String(quantity))) return
-      if (/\b(?:each|at|per)\b/i.test(item.quote)) unitPrice = value
+      const source = quoted(message, input.priceQuote) ? [...evidence, ...numbers(input.priceQuote)] : evidence
+      if (!value || !source.some(n => n.amount === value && !n.unit && n.raw !== input.quantity)) return
+      item.amount = value
     }
-    if (quantity) item.quantity = quantity
   }
   // A frequency or clock time can be labelled a rate. Keep its actual
   // wording as a plain detail, never a fee or transfer.
@@ -144,7 +134,7 @@ export function ground(item: Observation, input: Source) {
     const receipt = sentences.length === 1 ? item.quote :
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
-    const range = quantity ? period((when || receipt).replace(/\b(?:so far|to date|bisher)\b/gi, ''), at, true) : undefined
+    const range = quantity ? period(when || receipt, at, true) : undefined
     const month = range?.from.endsWith('-01') && range.until.slice(8) >= '28' && range.from.slice(0, 7) === range.until.slice(0, 7)
     const day = range && month && range.from <= localDay(at) ? range.from.slice(0, 7) :
       outside ? '' : paymentDay(when, receipt, at, fallback)
@@ -246,7 +236,7 @@ export function ground(item: Observation, input: Source) {
   if (dateOnly) item.text = item.validFrom ? item.validFrom + ' — ' + dateOnly.text : dateOnly.text
   if (isPayment && item.amount && !dateOnly) {
     const unit = display(item.amount, item.currency ?? '')
-    if (quantity && unitPrice) {
+    if (quantity) {
       item.amount = String(BigInt(quantity) * BigInt(item.amount))
       item.text = item.quote + ' — ' + quantity + ' × ' + unit + ' = ' + display(item.amount, item.currency ?? '')
     } else if (!numbers(item.text).some(n => n.amount === item.amount)) item.text += ' — ' + unit

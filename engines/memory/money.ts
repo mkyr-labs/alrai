@@ -5,13 +5,11 @@ import type { Fact, Query } from './types.ts'
 const units: Record<string, string> = { '£': 'GBP', '€': 'EUR', '$': 'USD' }
 const codes = new Set(Intl.supportedValuesOf('currency'))
 
-const common = new Set(['USD', 'EUR', 'GBP', 'CHF'])
-
-export function currencies(text: string, known?: ReadonlySet<string>) {
-  // ALL, TOP and TRY are valid ISO codes but ordinary words in lowercase.
+export function currencies(text: string) {
+  // Lowercase ISO codes occur in chat. Require a neighbouring number
+  // so ordinary words such as "all" do not turn into currency codes.
   const tokens = text.match(/[£€$]|\b[A-Z]{3}\b|(?<=\d\s*)[a-zA-Z]{3}\b|\b[a-zA-Z]{3}(?=\s*\d)/g) ?? []
-  return [...new Set(tokens.filter(u => u === u.toUpperCase() || common.has(u.toUpperCase()) || known?.has(u.toUpperCase()))
-    .map(u => units[u] ?? u.toUpperCase()).filter(u => codes.has(u)))]
+  return [...new Set(tokens.map(u => units[u] ?? u.toUpperCase()).filter(u => codes.has(u)))]
 }
 
 export function currencyFor(facts: Fact[]) {
@@ -75,18 +73,7 @@ export function itemized(message: string, parts: string[]) {
   return numbers(message).some(n => n.amount === String(total) && !n.unit)
 }
 
-// A monthly report covers at most the days elapsed when it was given.
-export function paymentWindow(f: Pick<Fact, 'key' | 'validFrom' | 'created'>) {
-  const month = f.key.match(/^\S+ (\d{4}-\d\d) /)?.[1]
-  const from = localDay(f.validFrom)
-  if (!month) return { from, until: from, month }
-  const last = new Date(month + '-01T12:00:00')
-  last.setMonth(last.getMonth() + 1, 0)
-  const until = localDay(f.created).startsWith(month) ? localDay(f.created) : localDay(last.toISOString())
-  return { from, until, month }
-}
-
-export function calculation(query: Query, versions: Fact[], at: string, message: string, currency: string, reviewed?: Set<string>) {
+export function calculation(query: Query, versions: Fact[], at: string, message: string, currency: string) {
   const facts = selectVersions(versions, at, query.until || query.from)
   if (query.operation === 'rate' && query.from) {
     const prices = facts.filter(f => f.kind === 'rate' && f.amount && f.person &&
@@ -136,29 +123,17 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     const matches = transfers.filter(f => terms(f.text).includes(w))
     return matches.length && matches.length < transfers.length
   })) return
-  const partial: Fact[] = []
+  const date = (f: Fact) => f.key.match(/^\S+ (\d{4}-\d\d) /)?.[1] ?? localDay(f.validFrom)
   const inPeriod = (f: Fact) => {
-    const { from, until } = paymentWindow(f)
-    if (query.from && query.from > until || query.until && query.until < from) return false
-    if (query.from && query.from > from || query.until && query.until < until) {
-      partial.push(f)
-      return false
+    const day = date(f)
+    if (day.length === 7) {
+      const month = new Date(day + '-01T12:00:00')
+      month.setMonth(month.getMonth() + 1, 0)
+      return (!query.from || query.from <= day + '-01') && (!query.until || localDay(month.toISOString()) <= query.until)
     }
-    return true
+    return (!query.from || query.from <= day) && (!query.until || query.until >= day)
   }
-  // An ID missing from the prompt cannot be classified as unrelated.
-  // Check coverage against the ledger again after same-turn changes.
-  if (topic && transfers.some(f => {
-    if (reviewed?.has(f.id)) return false
-    const { from, until } = paymentWindow(f)
-    return (!query.from || query.from <= until) && (!query.until || query.until >= from)
-  })) return { answer: 'I couldn’t check every payment in that category. Could you narrow the date range?', ids: [] }
-  const items = transfers.filter(f => (topic ? matches.has(f.id) : party(f)) && inPeriod(f))
-  if (partial.length) {
-    const { from, until } = paymentWindow(partial[0]!)
-    return { answer: 'That period covers only part of the sales reported for ' + from + ' to ' + until +
-      '. How much fell inside the requested dates?', ids: partial.map(f => f.id) }
-  }
+  const items = transfers.filter(f => inPeriod(f) && (topic ? matches.has(f.id) : party(f)))
   // A started subscription establishes a price, not proof of a charge.
   const rates = topic && query.operation === 'expense' ? facts.filter(f =>
     matches.has(f.id) && f.kind === 'rate' && f.amount && inPeriod(f) &&
@@ -173,9 +148,7 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     totals.set(unit, (totals.get(unit) ?? 0n) + (f.flow === 'refund' ? -1n : 1n) * BigInt(f.amount!))
   }
   const formatted = () => [...totals].map(([unit, amount]) => display(amount, unit)).join(' / ')
-  const label = query.operation === 'gross' ? 'Gross ' :
-    query.operation === 'income' || items.some(f => f.flow === 'refund') ? 'Net ' : ''
-  const lines = [totals.size ? label + formatted() : 'I don’t have any matching payments to total.']
+  const lines = [formatted() || 'I don’t have any matching payments to total.']
   if (rates.length) {
     for (const f of rates) {
       const unit = f.currency || currency
@@ -184,15 +157,8 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     lines.push('Including unconfirmed charges: ' + formatted())
   }
   for (const f of items) {
-    let text = measureText(f, currency)
-    if (f.flow === 'refund' || f.amount!.startsWith('-')) {
-      const value = display(f.amount!.replace(/^-/, ''), f.currency || currency)
-      const signed = '−' + value
-      if (!text.includes(signed)) text = text.includes(value) ? text.replace(value, signed) : signed + ' — ' + text
-    }
-    const { from, until, month } = paymentWindow(f)
-    const date = month ? from + ' to ' + until : from
-    lines.push('• ' + (text.startsWith(date) ? text : date + ' — ' + text))
+    const text = measureText(f, currency)
+    lines.push('• ' + (text.startsWith(date(f)) ? text : date(f) + ' — ' + text))
   }
   for (const f of rates) lines.push('Charge unconfirmed: ' + measureText(f, currency))
   return { answer: lines.join('\n'), ids: [...items, ...rates].map(f => f.id) }

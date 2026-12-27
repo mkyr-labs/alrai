@@ -57,8 +57,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   for (const f of pending) {
     if (!context.facts.some(known => known.id === f.id)) context.facts.push(f)
   }
-  const knownCurrencies = new Set(facts.flatMap(f => f.currency ? [f.currency] : []))
-  const input = { at, today, context, recent, message, currency, pending, knownCurrencies }
+  const input = { at, today, context, recent, message, currency, pending }
   const signal = options?.signal
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const draft = await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal)
@@ -69,7 +68,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const deferred = !privateTurn && ['[STATUS]', '[INCOME]', '[EXPENSE]'].includes(marker)
   // Ranked chat context can omit older receipts for the same topic.
   // Let the classifier select IDs from the full period, not just top hits.
-  if (marker === '[INCOME]' || marker === '[EXPENSE]' || /[?？]/.test(message) && period(message, at, true)?.from) {
+  if (marker === '[INCOME]' || marker === '[EXPENSE]') {
     const range = period(message, at, true)
     const known = new Set(context.facts.map(f => f.id))
     for (const f of memory.evidence(memory.mapPages())) {
