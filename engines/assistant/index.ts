@@ -1,8 +1,8 @@
 import { id, localDay, now } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { calculation, currencyFor, Memory, requestedPeriod, type Notes, type Turn } from '@alrai/memory'
-import { extract } from './notes.ts'
-import { answer } from './replies.ts'
+import { calculation, currencyFor, Memory, period, quoted, type Notes, type Turn } from '@alrai/memory'
+import { extract, sensitive } from './notes.ts'
+import { forChat, instruction, safeReply } from './replies.ts'
 
 export async function chat(memory: Memory, message: string, session?: string, provider?: Provider,
   options?: { onReply?: (reply: string) => void, signal?: AbortSignal }) {
@@ -12,36 +12,60 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const today = localDay(at)
   const name = session || 's' + today
   const recent = memory.recent(name, true)
-  let context = memory.recall(message, 2000, undefined, recent)
+  const privateInput = sensitive(message)
+  if (privateInput) message = '[Private credential omitted]'
+  const range = period(message, at)
+  const context = memory.recall(message, 2000, undefined, recent, range?.until)
   const ai = provider ?? selectedProvider()
   const currency = currencyFor(memory.facts())
   const input = { at, today, context, recent, message, currency }
   const signal = options?.signal
+  const evidence = memory.evidence(memory.mapPages())
+  const contact = context.facts.find(f => f.person && (quoted(message, f.person) ||
+    f.person.split(' ').some(w => w.length >= 4 && quoted(message, w))))?.person
+  const payment = context.facts.find(f => f.kind === 'payment' && (!contact || f.person === contact))
+  const status = payment && memory.approval(payment.id)
+  const totals = (['income', 'expense'] as const).flatMap(operation => {
+    const result = calculation({ operation, ...range, subject: contact ?? '' }, evidence, at, message, currency)
+    return result ? [{ operation, ...result }] : []
+  })
+  const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), status: payment && { text: payment.text, status },
+    totals: totals.filter(t => t.ids.length).map(t => ({ operation: t.operation, total: t.answer.split('\n')[0] })), message }
+  const draft = await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal)
+  const reply = privateInput || sensitive(draft) ? 'Please keep passwords, keys and card numbers private.' :
+    draft.trim() === '[STATUS]' ? status ?? 'I can’t confirm that on your Map.' :
+    safeReply(draft, status)
+  signal?.throwIfAborted()
+  options?.onReply?.(reply)
+
   let notes: Notes
   let warning: string | undefined
   try {
     notes = await extract(ai, input, signal)
   } catch {
-    signal?.throwIfAborted()
     notes = { facts: [], summary: '' }
-    warning = 'I couldn’t check this message for new details.'
+    if (!signal?.aborted) warning = 'I couldn’t check this message for new details.'
   }
-  signal?.throwIfAborted()
   const query = notes.query
-  const valid = query && query.operation !== 'remember' && requestedPeriod(query, message, at)
-  if (valid && query?.from) context = memory.recall(message, 2000, undefined, recent, query.from)
-  const result = valid && calculation(query, memory.evidence(memory.mapPages()), at, message, currency)
+  const subject = query?.subject && quoted(message, query.subject) &&
+    evidence.some(f => f.person && quoted(f.person, query.subject!)) ? query.subject : contact ?? ''
+  const result = query && query.operation !== 'remember' && range?.from !== '' &&
+    calculation({ ...query, ...range, subject }, evidence, at, message, currency)
+  const answer = query?.operation === 'status' ? status ?? 'I can’t confirm that on your Map.' :
+    result ? result.answer : reply
   if (result) notes.usedFacts = result.ids
-  const reply = result ? result.answer : !valid && (query?.operation === 'income' || query?.operation === 'expense')
-    ? 'Which dates should I total?' : await answer(ai, { ...input, context }, notes, signal)
-  signal?.throwIfAborted()
   const turn: Turn = {
-    id: id('t'), session: name, at, user: message, answer: reply,
-    links: [...new Set([...notes.facts.map(f => f.about),
+    id: id('t'), session: name, at, user: message, answer,
+    links: [...new Set([...notes.facts.map(f => f.about), ...context.facts.map(f => 'memory:' + f.id),
+      ...totals.flatMap(t => t.ids.map(ref => 'memory:' + ref)),
       ...context.facts.filter(f => notes.usedFacts?.includes(f.id)).map(f => f.about),
       ...context.pages.filter(p => notes.usedPages?.includes(p.address)).map(p => p.address)])]
   }
+  if (privateInput || notes.secret || sensitive(draft)) {
+    turn.user = '[Private credential omitted]'
+    turn.answer = 'Please keep passwords, keys and card numbers private.'
+    notes = { facts: [], summary: '' }
+  }
   memory.remember(turn, notes, context)
-  options?.onReply?.(turn.answer)
   return { ...turn, answer: turn.notice ? turn.answer + '\n' + turn.notice : turn.answer, warning }
 }

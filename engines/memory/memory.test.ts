@@ -4,11 +4,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { chat } from '@alrai/assistant'
-import { readPage, setClock, writePage } from '@alrai/kit'
+import { localDay, readPage, setClock, writePage } from '@alrai/kit'
 import { Memory } from './index.ts'
 
 const pit = 'map:business/clients/pit'
-
 
 function extraction(facts: object[], operation = 'remember', from = '', until = '') {
   return {
@@ -102,6 +101,62 @@ function fixture(t: TestContext) {
     }
   }
 }
+
+test('a writing request is answered before extraction and never becomes a fact', async t => {
+  const { memory } = fixture(t)
+  const request = 'Write me a short plan for my podcast.'
+  const reply = '1. My episodes are recorded on Thursdays.\n2. Save 10% of the £40 budget.'
+  const order: string[] = []
+  const result = await chat(memory, request, 'plan', {
+    async complete(task) {
+      order.push(task)
+      return task === 'chat' ? reply : JSON.stringify({ type: 'request', summary: request, facts: [{
+        kind: 'detail', about: pit, key: 'plan', text: request, quote: request, action: 'add'
+      }] })
+    }
+  }, { onReply: text => order.push(text) })
+  assert.deepEqual(order, ['chat', reply, 'memory'])
+  assert.equal(result.answer, reply)
+  assert.deepEqual(memory.facts(), [])
+  assert.deepEqual(memory.episodes(), [])
+  assert.deepEqual(memory.suggestions(), [])
+})
+
+test('payment dates follow the quoted weekday or relative day even if extraction defaults to today', async t => {
+  const { memory, home } = fixture(t)
+  setClock(home, '2026-03-31T12:00:00Z')
+  for (const [message, amount, date] of [
+    ['Paid £8 on Friday', '8', '2026-03-27'],
+    ['Paid £9 3 days ago', '9', '2026-03-28'],
+    ['Am Freitag habe ich 10 € bezahlt', '10', '2026-03-27']
+  ] as const) {
+    await chat(memory, message, 'dates', extraction([{
+      kind: 'expense', key: message, action: 'add', about: pit, quote: message, text: message,
+      amount, valid_from: '2026-03-31'
+    }]))
+    assert.equal(localDay(memory.facts()[0]!.validFrom), date)
+  }
+  assert.equal(memory.facts().length, 3)
+})
+
+test('a follow-up changing the 12th to the 15th replaces the original invoice date', async t => {
+  const { memory } = fixture(t)
+  await say(memory, 'Pit wants invoices on the 12th', 'invoice')
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  await chat(memory, 'Actually, the 15th.', 'invoice', {
+    async complete(task, prompt) {
+      if (task === 'chat') return 'Invoices on the 15th.'
+      const input = JSON.parse(prompt.slice(prompt.lastIndexOf('\n') + 1))
+      assert.match(input.recent.at(-1), /12th/)
+      return JSON.stringify({ type: 'correction', facts: [{
+        about: pit, key: 'date', action: 'change', replaces: input.known[0].id,
+        kind: 'detail', quote: 'Invoices on the 15th.', text: 'Invoices on the 15th.'
+      }] })
+    }
+  })
+  assert.deepEqual(memory.facts().map(f => f.text), ['Invoices on the 15th'])
+  assert.equal(memory.suggestions()[0]!.beforeText, 'Invoices on the 12th')
+})
 
 // Supply only the model's extraction. Questions are answered from retrieved context.
 async function say(memory: Memory, message: string, session: string) {
@@ -236,7 +291,7 @@ test('forget excludes shared summaries and linked recent turns from both model r
   })
   assert.equal(requests.length, 2)
   for (const prompt of requests) assert.doesNotMatch(prompt, /violet sample/)
-  // The initial extraction sees no stored facts. Chat still gets the surviving one.
+  // The extraction still gets the surviving fact.
   assert.match(requests.at(-1)!, /logo/)
 })
 
