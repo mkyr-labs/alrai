@@ -116,7 +116,7 @@ export function App() {
       </main>
       {search && <Palette close={() => setSearch(false)} navigate={navigate} hub={hub} />}
       {hub.reminders.length > 0 && <aside className="toast reminder" aria-label="Planner reminder">
-        <span role="status"><b>Reminder</b>{"\n"}{hub.reminders[0]}</span>
+        <span role="status"><b>Reminder</b>{"\n"}{hub.reminders[0]?.body}</span>
         <button className="btn" onClick={hub.dismissReminder}>Dismiss{hub.reminders.length > 1 && " · " + hub.reminders.length}</button>
       </aside>}
       {error ? <div role="alert" className="toast">{error}

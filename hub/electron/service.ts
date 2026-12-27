@@ -1,5 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
-import { installed, localProvider, selectedProvider } from "@alrai/ai";
+import { apiProvider, checkKey, installed, KeyRejected, localProvider, selectedProvider } from "@alrai/ai";
+import { apiProviders, isApi, type ApiId } from "@alrai/ai/catalog";
+import { readKey, removeKey, storeKey } from "./keys.ts";
 import { planner, type Change, type Decision, type View } from "@alrai/planner";
 import { chat } from "@alrai/assistant";
 import { clockStyle, displayDate, displayTime } from "@alrai/kit/day";
@@ -32,7 +34,12 @@ function preferences(input: Settings): Settings {
     localProvider(server, model); // use the engine's loopback-only validation
     if (!model) throw new Error("Enter the name of the loaded model.");
   }
-  return { provider: input.provider, server, model };
+  function names(id: ApiId) {
+    const pair = input.models?.[id] ?? apiProviders[id];
+    return { chat: string(pair.chat).trim(), memory: string(pair.memory).trim() };
+  }
+  const models = { openai: names("openai"), anthropic: names("anthropic"), openrouter: names("openrouter") };
+  return { provider: input.provider, server, model, models };
 }
 
 function select(settings: Settings) {
@@ -43,8 +50,7 @@ function select(settings: Settings) {
   delete process.env.ALRAI_MEMORY_MODEL;
 }
 
-async function providerStatus(input: Settings): Promise<Readiness> {
-  const { provider, server } = preferences(input);
+async function programStatus(provider: "claude" | "codex" | "local", server: string): Promise<Readiness> {
   if (provider !== "local") return await installed(provider) ? "Found" : "Not found";
   try {
     const response = await fetch(new URL("/health", server), {
@@ -59,14 +65,37 @@ async function providerStatus(input: Settings): Promise<Readiness> {
 export function actions(memory: Memory, notify: (event: ChatUpdate) => void = () => {}) {
   const home = memory.home;
   const config = pathIn(home, "hub/providers.json");
+  const rejected = new Set<ApiId>();
+  let configuring = false;
   let settings: Settings = {
     provider: (process.env.ALRAI_PROVIDER || "claude") as Settings["provider"],
+    models: apiProviders,
     server: process.env.ALRAI_LOCAL_URL || "http://127.0.0.1:9931",
     model: process.env.ALRAI_LOCAL_MODEL || "Qwen3.5-4B-Q4_K_M",
   };
   let needsChoice = false;
   const jobs: Job[] = [];
   let active: AbortController | undefined;
+
+  async function providerStatus(input: Settings): Promise<Readiness> {
+    const { provider, server } = preferences(input);
+    if (!isApi(provider)) return programStatus(provider, server);
+    if (!await readKey(home, provider)) return "Not set";
+    return rejected.has(provider) ? "Key rejected" : "Ready";
+  }
+
+  async function chatProvider() {
+    const id = settings.provider;
+    if (!isApi(id)) return selectedProvider();
+    const key = await readKey(home, id);
+    if (!key) throw new Error(unavailable(id));
+    return apiProvider(id, settings.models[id], key, () => rejected.add(id));
+  }
+
+  function ensureIdle() {
+    if (active) throw new Error("Finish or stop the current chat before switching providers.");
+    if (configuring) throw new Error("Wait for the provider check to finish.");
+  }
 
   // Only provider calls are serialized. Map edits and reads stay available.
   async function processQueue() {
@@ -79,8 +108,9 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       try {
         // Claude resolves its executable at launch. Codex uses the SDK after member sign-in.
         if (settings.provider === "codex" && !await installed("codex")) throw new Error(unavailable("codex"));
+        const ai = await chatProvider();
         controller.signal.throwIfAborted();
-        const result = await chat(memory, job.message, job.session, selectedProvider(), {
+        const result = await chat(memory, job.message, job.session, ai, {
           signal: controller.signal,
           onReply(reply) {
             job.reply = reply;
@@ -104,7 +134,7 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
     if (existsSync(config)) {
       settings = preferences(JSON.parse(readFileSync(config, "utf8")));
       select(settings);
-    } else preferences(settings);
+    } else settings = preferences(settings);
   } catch {
     // Never fall back to a cloud provider when the saved choice cannot be read.
     needsChoice = true;
@@ -149,6 +179,7 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       }
     },
     chat(session: string, message: string) {
+      if (configuring) throw new Error("Wait for the provider check to finish.");
       if (needsChoice) throw new Error("Check your AI provider in Settings before sending.");
       if (!string(session)) throw new Error("Start a new chat.");
       if (!string(message).trim()) throw new Error("Enter a message.");
@@ -213,14 +244,37 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
         })), ...results];
       } catch { return results; }
     },
-    async configure(input: Settings) {
+    forgetKey(id: ApiId) {
+      ensureIdle();
+      removeKey(home, id);
+      rejected.delete(id);
+    },
+    async configure(input: Settings, newKey = "") {
+      ensureIdle();
       const next = preferences(input);
-      if (!available(await providerStatus(next))) throw new Error(unavailable(next.provider));
-      if (active) throw new Error("Finish or stop the current chat before switching providers.");
-      save(pathIn(home, "hub/providers.json"), JSON.stringify(next, null, 2));
-      select(next);
-      settings = next;
-      needsChoice = false;
+      const id = next.provider;
+      configuring = true;
+      try {
+        if (isApi(id)) {
+          const pair = next.models[id];
+          if (!pair.chat || !pair.memory) throw new Error("Enter both model names.");
+          const supplied = string(newKey).trim();
+          const key = supplied || await readKey(home, id);
+          if (!key) throw new Error(unavailable(id));
+          if (JSON.stringify(next).includes(key)) throw new Error("Only enter the key in the API key field.");
+          try { await checkKey(id, key); }
+          catch (error) {
+            if (error instanceof KeyRejected && !supplied) rejected.add(id);
+            throw error;
+          }
+          if (supplied) await storeKey(home, id, key);
+          rejected.delete(id);
+        } else if (!available(await providerStatus(next))) throw new Error(unavailable(id));
+        save(pathIn(home, "hub/providers.json"), JSON.stringify(next, null, 2));
+        select(next);
+        settings = next;
+        needsChoice = false;
+      } finally { configuring = false; }
     },
   };
 }

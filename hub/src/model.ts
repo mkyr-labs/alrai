@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { isApi } from "@alrai/ai/catalog";
 import type { Entry } from "@alrai/planner";
 import { displayDate, localDay, setClockStyle } from "@alrai/kit/day";
-import { available, providers, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
+import { available, providers, type Reminder, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
 import { initialChat, initialPage, isSection, type Destination } from "./navigation";
 import { memoryText } from "./memoryText";
 
@@ -24,7 +25,7 @@ export function useModel() {
   function setNotice(text: string, undo?: Entry) {
     showNotice(text ? { text, undo } : undefined);
   }
-  const [reminders, setReminders] = useState<string[]>([]);
+  const [reminders, setReminders] = useState<Reminder[]>([]);
   const [planDay, setPlanDay] = useState("");
   const [planView, setPlanView] = useState<"Day" | "Week" | "Month" | "To-dos">("Day");
   const [planFocus, setPlanFocus] = useState<Entry>();
@@ -52,7 +53,7 @@ export function useModel() {
     setReadiness("Checking…");
     window.alrai.providerStatus(config)
       .then(value => { if (active) setReadiness(value); })
-      .catch(() => { if (active) setReadiness("Not running"); });
+      .catch(() => { if (active) setReadiness(isApi(config.provider) ? "Not set" : "Not running"); });
     window.addEventListener("focus", recheck);
     return () => { active = false; window.removeEventListener("focus", recheck); };
   }, [config?.provider, config?.server, config?.model, checkNo, recheck]);
@@ -93,7 +94,7 @@ export function useModel() {
   useEffect(() => {
     void refresh();
     window.addEventListener("focus", refresh);
-    const remind = (event: Event) => setReminders(list => [...list, (event as CustomEvent<string>).detail]);
+    const remind = (event: Event) => setReminders(list => [...list, (event as CustomEvent<Reminder>).detail]);
     window.addEventListener("alrai-reminder", remind);
     window.addEventListener("alrai-refresh", refresh);
     return () => {
@@ -155,7 +156,7 @@ export function useModel() {
     else memory("facts", address);
   }
 
-  async function change(job: () => Promise<unknown>, message = "") {
+  async function change(job: () => Promise<unknown>, message = "", onError: (message: string) => void = setError) {
     if (lock.current) return false;
     lock.current = true;
     setBusy(true);
@@ -166,7 +167,7 @@ export function useModel() {
       setNotice(message);
       return true;
     } catch (e) {
-      setError(errorText(e));
+      onError(errorText(e));
       return false;
     } finally {
       lock.current = false;
@@ -205,7 +206,7 @@ export function useModel() {
       const ticket = ++attempt.current;
       setChecking(true);
       try { status = await window.alrai.providerStatus(data.settings); }
-      catch { status = data.settings.provider === "local" ? "Not running" : "Not found"; }
+      catch { status = isApi(data.settings.provider) ? "Not set" : data.settings.provider === "local" ? "Not running" : "Not found"; }
       finally { setChecking(false); }
       if (ticket !== attempt.current) return;
       setReadiness(status);
@@ -252,7 +253,14 @@ export function useModel() {
   }
 
   return { toggleTask, undo: notice?.undo,
-    reminders, dismissReminder: () => setReminders(list => list.slice(1)),
+    reminders, dismissReminder: async () => {
+      const token = reminders[0]?.token;
+      if (!token) return;
+      try {
+        await window.alrai.dismissReminder(token);
+        setReminders(list => list.filter(r => r.token !== token));
+      } catch { setError("Couldn’t save the dismissal. Please try again."); }
+    },
     planDay, setPlanDay, planView, setPlanView, planFocus, setPlanFocus, openPlan,
     data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
     busy, change, error, setError, notice: notice?.text, setNotice, status, title, date, path, refresh, draft, write,

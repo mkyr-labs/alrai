@@ -83,10 +83,10 @@
     display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; white-space: normal;
   }
   .plan-month .plan-mini small, .plan-month .plan-task small { display: block; }
-  .plan-month > section { padding-inline: 3px; }
+  .plan-month > section, .plan-week > section { padding-inline: 3px; }
   .plan-month .plan-task { align-items: flex-start; gap: 3px; }
   .plan-month .plan-task input { margin-top: 3px; }
-  .plan-month .plan-date { padding-inline: 1px; font-size: 11px; }
+  .plan-month .plan-date, .plan-week .plan-date { padding-inline: 1px; font-size: 11px; }
 }
 .plan-more { color: var(--blue); font-size: 12px; padding: 2px; }
 .plan-week .plan-task { align-items: flex-start; gap: 5px; }
@@ -118,6 +118,10 @@
 .editor .plan-remove { justify-self: start; color: var(--cord); }
 .editor label.plan-series input { width: auto; }
 @container (max-width: 760px) {
+  .plan-week .plan-task { gap: 3px; }
+  .plan-week .plan-task input { width: 14px; height: 14px; }
+  .plan-week .plan-task button, .plan-week .plan-mini { font-size: 12px; }
+  .plan-week .plan-mini { padding: 4px; }
   .plan-screen > header { gap: 8px; padding: 12px; }
   .plan-screen .tabs { order: 0; }
   .plan-screen .plan-jump { order: 2; width: 100%; margin: 0; justify-content: center; }

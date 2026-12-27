@@ -25,8 +25,10 @@ const bridge: Bridge = {
   search: invoke("search"),
   accept: invoke("accept"),
   dismiss: invoke("dismiss"),
+  dismissReminder: invoke("dismissReminder"),
   forget: invoke("forget"),
   configure: invoke("configure"),
+  forgetKey: invoke("forgetKey"),
 };
 contextBridge.exposeInMainWorld("alrai", bridge);
 ipcRenderer.on("alrai:reminder", (_event, detail) =>
