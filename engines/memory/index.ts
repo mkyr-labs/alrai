@@ -20,6 +20,8 @@ const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
 const lines = (text: string) => text.split(/\r?\n/)
 const waiting = 'Waiting for your OK: '
+const rejected = "SELECT fact FROM suggestions WHERE status='rejected' AND fact IS NOT NULL"
+const dismissedTurns = `SELECT turn FROM mentions WHERE fact IN (${rejected})`
 
 function approvalNotice(items: Suggestion[]) {
   const pages = [...new Set(items.map(s => label(s.about)))]
@@ -56,17 +58,12 @@ export class Memory {
 
   facts(history = false): Fact[] {
     const at = now(this.home)
-    const rows = this.db.prepare('SELECT * FROM facts ' + (history ? '' :
-      'WHERE validFrom <= ? AND (validUntil IS NULL OR validUntil > ?) ') + 'ORDER BY created DESC, rowid DESC')
+    const rows = this.db.prepare(`SELECT * FROM facts WHERE id NOT IN (${rejected}) ` + (history ? '' :
+      'AND validFrom <= ? AND (validUntil IS NULL OR validUntil > ?) ') + 'ORDER BY created DESC, rowid DESC')
     return rows.all(...(history ? [] : [at, at])) as unknown as Fact[]
   }
 
-  // Dismissing a Map suggestion keeps the independent fact. Once superseded,
-  // the rejected wording is not part of the member's approved change history.
-  visibleFacts() {
-    const dismissed = new Set(this.db.prepare("SELECT fact FROM suggestions WHERE status='rejected'").all().map(row => row.fact))
-    return this.facts(true).filter(f => !f.validUntil || !dismissed.has(f.id))
-  }
+  visibleFacts() { return this.facts(true) }
 
   // A hand edit ends the previous approval or correction as evidence.
   // Removing the whole Map must not erase the independent memory.
@@ -119,14 +116,15 @@ export class Memory {
   }
 
   private currentSummaries() {
-    return this.db.prepare(`SELECT * FROM summaries s WHERE NOT EXISTS (
+    return this.db.prepare(`SELECT * FROM summaries s WHERE turn NOT IN (${dismissedTurns}) AND NOT EXISTS (
       SELECT 1 FROM mentions m JOIN facts f ON m.fact=f.id WHERE m.turn=s.turn AND f.validUntil <= ?
     ) ORDER BY at DESC,rowid DESC`).all(now(this.home))
   }
 
   episodes(current = false): Episode[] {
     const groups = new Map<string, Episode>()
-    const rows = current ? this.currentSummaries() : this.db.prepare('SELECT * FROM summaries ORDER BY at DESC,rowid DESC').all()
+    const rows = current ? this.currentSummaries() : this.db.prepare(
+      `SELECT * FROM summaries WHERE turn NOT IN (${dismissedTurns}) ORDER BY at DESC,rowid DESC`).all()
     for (const row of rows) {
       if (!row.summary) continue
       const session = String(row.session)
@@ -163,13 +161,14 @@ export class Memory {
 
   recent(session: string, forPrompt = false) {
     const at = now(this.home)
-    const forgotten = this.db.prepare("SELECT 1 FROM state WHERE name='forgotten:' || ?")
-    const exists = this.db.prepare('SELECT 1 FROM facts WHERE id=?')
+    const forgotten = this.db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM state WHERE name='forgotten:' || ?)
+      OR ? IN (${dismissedTurns})`)
+    const exists = this.db.prepare(`SELECT 1 FROM facts WHERE id=? AND id NOT IN (${rejected})`)
     const recent: Turn[] = []
     for (const t of turns(this.home, session, this.warn).reverse()) {
       if (Date.parse(t.at) > Date.parse(at)) continue
       // An answer may repeat any supplied fact, even without an explicit citation.
-      if (forPrompt && (forgotten.get(t.id) || t.links.some(link =>
+      if (forPrompt && (forgotten.get(t.id, t.id) || t.links.some(link =>
         link.startsWith('memory:f') && !exists.get(link.slice('memory:'.length))))) continue
       recent.unshift(t)
       if (recent.length === 6) break
@@ -267,6 +266,10 @@ export class Memory {
     // A transfer correction changes one event, possibly to an earlier
     // date. Close the old version now, independent of the corrected day.
     if (prior) this.replace(prior.id, next, payment ? at : effective)
+    // Older homes may have an open, rejected row with this key. Keep
+    // its decision history without blocking a new explicit statement.
+    this.db.prepare(`UPDATE facts SET validUntil=validFrom WHERE about=? AND key=?
+      AND validUntil IS NULL AND id IN (${rejected})`).run(about, key)
     const kind = payment && item.action === 'remove' ? 'ending' : item.kind
     this.db.prepare(`INSERT INTO facts(id,about,key,kind,text,source,turn,created,validFrom,validUntil,confidence,lastSeen,explicit,
       amount,currency,flow,person,role) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1,?,?,?,?,?)`).run(next, about, key, kind, item.text, 'chat:' + turn.session,
@@ -321,6 +324,10 @@ export class Memory {
       if (!s) throw new Error('No pending suggestion with that ID.')
       if (decision === 'reject') {
         this.db.prepare("UPDATE suggestions SET status='rejected' WHERE id=?").run(key)
+        this.db.prepare('UPDATE facts SET validUntil=validFrom WHERE id=?').run(s.fact)
+        // A dismissed correction mustn't remove a previously approved receipt.
+        this.db.prepare(`UPDATE facts SET validUntil=NULL,replacedBy=NULL WHERE replacedBy=?
+          AND id IN (SELECT fact FROM suggestions WHERE status='accepted')`).run(s.fact)
         return s
       }
       const page = readPage(this.home, s.about)

@@ -361,6 +361,26 @@ function fixture(t: TestContext) {
   }
 }
 
+test('a payment status question stays read-only and rejected entries stay out of memory', async t => {
+  const { memory } = fixture(t)
+  const text = 'second invoice sent to Northwind'
+  await moneyChat(memory, text, [payment(text, '', '', 'unpaid')])
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  const question = 'whats the status of the second northwind payment'
+  const answer = 'Invoice sent, awaiting payment.'
+  const reply = await moneyChat(memory, question, [payment(question, '', '', 'detail')],
+    { type: 'question', operation: 'status', subject: '1' }, answer)
+  assert.equal(reply.answer, answer)
+  assert.equal(memory.suggestions().length, 0)
+  const charge = 'he gets 300 eur a month'
+  await moneyChat(memory, charge, [payment(charge, '300', '', 'rate')])
+  memory.decide(memory.suggestions()[0]!.id, 'reject')
+  assert.deepEqual(memory.visibleFacts().map(f => f.text), [text])
+  assert.doesNotMatch(JSON.stringify([memory.recall(charge), memory.recent('money', true), memory.episodes()]), /300/)
+  await moneyChat(memory, charge, [payment(charge, '300', '', 'rate')])
+  assert.equal(memory.suggestions().length, 1)
+})
+
 test('a writing request is answered before extraction and never becomes a fact', async t => {
   const { memory } = fixture(t)
   const request = 'Write me a short plan for my podcast.'

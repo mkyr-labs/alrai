@@ -56,8 +56,9 @@ export function parseNotes(data: Partial<Query> & {
   if (sensitive(input.message) || data?.type === 'secret') return { facts: [], summary: '', secret: true }
   if (!Array.isArray(data?.facts)) throw new Error('Invalid memory response.')
   const resolve = (ref: string) => input.context.facts[Number(ref) - 1]?.id ?? ref
-  const record = data.type === 'mixed' || ((!data.operation || data.operation === 'remember') &&
-    (data.type ? ['statement', 'correction'].includes(data.type) : data.facts.length > 0))
+  const record = data.type ? data.type === 'mixed' ||
+    (['statement', 'correction'].includes(data.type) && data.operation !== 'status') :
+    data.facts.length > 0 && (!data.operation || data.operation === 'remember')
   const operation = record && data.type !== 'mixed' ? 'remember' : data.operation ?? 'recall'
   if (!operations.enum.includes(operation)) throw new Error('Invalid memory operation.')
   const request = line(data.request, 4000)
@@ -77,7 +78,7 @@ export function parseNotes(data: Partial<Query> & {
   const possiblePayment = transfers.length && currencies(input.message).length &&
     /\d/.test(input.message) && !/[?？]/.test(input.message)
   if (!record || data.type !== 'mixed' && /[?？]\s*$/.test(input.message)) {
-    notes.summary = ''
+    if (data.type || /[?？]/.test(input.message)) notes.summary = ''
     if (possiblePayment && data.type && !messageTypes.enum.includes(data.type)) notes.paymentIssue = 'details'
     return notes
   }
