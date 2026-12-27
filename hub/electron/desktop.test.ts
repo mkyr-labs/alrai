@@ -22,8 +22,9 @@ const server = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   const input = JSON.parse(body);
   const prompt = input.messages.at(-1).content;
-  const { context, message } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
-  const previous = context.facts[0];
+  const { context, known, message } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  // Only the extraction prompt assigns numbered IDs for replaces and usedFacts.
+  const previous = input.response_format ? known[0] : context.facts[0];
   const day = message.match(/\d+(?:st|th)/)?.[0];
   const text = "Pit wants invoices on the " + day;
   if (input.response_format && day === "15th") {
@@ -33,11 +34,14 @@ const server = createServer(async (req, res) => {
     saving = false;
   }
   const content = input.response_format ? JSON.stringify({
-    summary: message, usedFacts: !day && previous ? [previous.id] : [],
+    type: !day ? "question" : previous ? "correction" : "statement",
+    request: day ? "" : message, operation: day ? "remember" : "recall",
+    subject: "Pit", scope: "party", period: "", usedFacts: !day && previous ? [previous.id] : [],
     facts: day ? [{
       about: "map:business/clients/pit", key: "invoice-day", kind: "detail", text,
-      quote: message, confidence: 1, action: previous ? "change" : "add",
-      reason: "Client request", replaces: previous?.id ?? "", oldLine: previous?.text ?? "",
+      quote: message, person: "Pit", role: "", amount: "", currency: "",
+      valid_from: "", valid_until: "", when: "", action: previous ? "change" : "add",
+      replaces: previous?.id ?? "", oldLine: previous?.text ?? "",
     }] : [],
   }) : day ? "Got it." : previous?.text ?? "Unknown";
   res.end(JSON.stringify({ choices: [{ message: { content } }] }));
@@ -72,7 +76,9 @@ try {
   const session = join(desktop, "chat", readdirSync(join(desktop, "chat"))[0]);
   const transcript = readFileSync(session, "utf8").trim().split("\n").map(line => JSON.parse(line));
   assert.equal(transcript.length, 4);
-  assert.equal(transcript.filter(t => t.notice).length, 1);
+  // Both proposals were announced once. Only the correction is still pending in the window.
+  assert.deepEqual(transcript.map(t => Boolean(t.notice)), [true, true, false, false]);
+  for (const turn of transcript.slice(2)) assert.equal(turn.answer, "Pit wants invoices on the 15th");
   for (const child of ["clients", "finance", "projects"]) await cli("map", "set", "business/" + child, "");
   for (const [i, turn] of transcript.entries()) {
     const reply = await cli("chat", turn.user);
@@ -81,6 +87,8 @@ try {
   }
   const facts = await cli("memory", "show");
   assert.equal(facts[0].text, "Pit wants invoices on the 15th");
+  assert.equal(facts[1].text, "Pit wants invoices on the 1st");
+  assert.equal(facts[1].replacedBy, facts[0].id);
   await cli("memory", "forget", facts[0].id);
   const state = async () => ({
     pages: (await cli("map", "list")).map(({ address, text }: { address: string; text: string }) => [address, text]),

@@ -7,7 +7,7 @@ import { planner, type Change, type Decision, type View } from "@alrai/planner";
 import { chat } from "@alrai/assistant";
 import { clockStyle, displayDate, displayTime } from "@alrai/kit/day";
 import { headerLinks, id, localDay, mapPath, now, pathIn, readPage, removeLeaf, save, writePage } from "@alrai/kit";
-import { Memory, sessions, turns } from "@alrai/memory";
+import { Memory, sessions } from "@alrai/memory";
 import { available, providers, starters, unavailable, type Settings, type Readiness, type Job, type ChatUpdate } from "../shared.ts";
 
 function string(value: unknown) {
@@ -175,14 +175,15 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
     const chats = sessions(home, () => {}).map(({ address, title, last }) => ({
       address, title, at: last.at, preview: last.answer.slice(0, 160),
     })).sort((a, b) => b.at.localeCompare(a.at));
+    const suggestions = memory.suggestions();
     return {
       at, clock: clockStyle(), plan, planError, weekStart: localDay(at, -6), settings, needsChoice, chats, jobs,
-      turns: session ? turns(home, string(session), () => {}) : [],
+      turns: session ? memory.visibleTurns(string(session), suggestions) : [],
       pages: memory.mapPages().map(({ address, title, modified, text, header }) => ({
         address, title, modified, text, headerLinks: headerLinks(header).filter(link => link.startsWith("map:")),
         related: memory.index.links(address).map(({ address, missing }) => ({ address, missing })),
       })),
-      facts: memory.facts(true), episodes: memory.episodes(), suggestions: memory.suggestions(),
+      facts: memory.facts(true), episodes: memory.episodes(), suggestions,
     };
   }
 
