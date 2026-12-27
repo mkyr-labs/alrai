@@ -19,6 +19,13 @@ export { period } from './dates.ts'
 const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
 const lines = (text: string) => text.split(/\r?\n/)
+const waiting = 'Waiting for your OK: '
+
+function approvalNotice(items: Suggestion[]) {
+  const pages = [...new Set(items.map(s => label(s.about)))]
+  return pages.length ? waiting + pages.join(', ') + '.' : undefined
+}
+
 export class Memory {
   readonly home: string
   readonly db: DatabaseSync
@@ -88,9 +95,21 @@ export class Memory {
     return this.db.prepare("SELECT * FROM suggestions WHERE status='pending' ORDER BY rowid").all() as unknown as Suggestion[]
   }
 
+  // Keep the original transcript intact. Only outstanding proposals
+  // should still ask for approval when the conversation is displayed.
+  visibleTurns(session: string, pending = this.suggestions()) {
+    const history = turns(this.home, session, this.warn)
+    for (const turn of history) {
+      if (typeof turn.notice === 'string' && turn.notice.startsWith(waiting)) {
+        turn.notice = approvalNotice(pending.filter(s => s.turn === turn.id))
+      }
+    }
+    return history
+  }
+
   approval(fact: string) {
     const row = this.db.prepare("SELECT status,about,afterText FROM suggestions WHERE fact=? ORDER BY rowid DESC").get(fact)
-    if (row?.status === 'pending') return 'Waiting for your OK: ' + label(String(row.about)) + '.'
+    if (row?.status === 'pending') return waiting + label(String(row.about)) + '.'
     const page = row && readPage(this.home, String(row.about))
     if (page && row?.status === 'accepted' && row.afterText &&
         this.evidence([page]).some(f => f.id === fact && !f.replacedBy)) {
@@ -189,8 +208,7 @@ export class Memory {
       }
       const created = this.suggestions().filter(s => s.turn === turn.id)
       if (created.length) {
-        const pages = [...new Set(created.map(s => label(s.about)))]
-        turn.notice = 'Waiting for your OK: ' + pages.join(', ') + '.'
+        turn.notice = approvalNotice(created)
         this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE turn=?').run(turn.id)
       }
       const uncertain = notes.facts.find(f => f.kind === 'undated')
