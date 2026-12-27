@@ -37,6 +37,7 @@ export function sensitive(text: string) {
 
 interface Input {
   recent: { user: string, answer: string }[]
+  pending: Context['facts']
   today: string
   at: string
   context: Context
@@ -56,9 +57,9 @@ export function parseNotes(data: Partial<Query> & {
   if (sensitive(input.message) || data?.type === 'secret') return { facts: [], summary: '', secret: true }
   if (!Array.isArray(data?.facts)) throw new Error('Invalid memory response.')
   const resolve = (ref: string) => input.context.facts[Number(ref) - 1]?.id ?? ref
-  const record = data.type ? data.type === 'mixed' ||
-    (['statement', 'correction'].includes(data.type) && data.operation !== 'status') :
-    data.facts.length > 0 && (!data.operation || data.operation === 'remember')
+  const transfers = data.facts.filter(f => ['income', 'expense', 'refund', 'return'].includes(line(f?.kind)))
+  const record = data.type ? ['mixed', 'statement', 'correction'].includes(data.type) :
+    data.facts.length > 0 && (!data.operation || data.operation === 'remember' || data.operation === 'status' && transfers.length > 0)
   const operation = record && data.type !== 'mixed' ? 'remember' : data.operation ?? 'recall'
   if (!operations.enum.includes(operation)) throw new Error('Invalid memory operation.')
   const request = line(data.request, 4000)
@@ -72,30 +73,26 @@ export function parseNotes(data: Partial<Query> & {
     usedFacts: Array.isArray(data.usedFacts) ? data.usedFacts.map((ref: string) => resolve(ref)) : [],
     usedPages: Array.isArray(data.usedPages) ? data.usedPages : []
   }
-  const transfers = data.facts.filter(f => ['income', 'expense', 'refund', 'return'].includes(line(f?.kind)))
   // A malformed extraction mustn't silently lose a transfer. Never turn
   // a task, a question or a quote from a previous turn into a receipt.
   const possiblePayment = transfers.length && currencies(input.message).length &&
     /\d/.test(input.message) && !/[?？]/.test(input.message)
-  if (!record || data.type !== 'mixed' && /[?？]\s*$/.test(input.message)) {
+  if (!record) {
     if (data.type || /[?？]/.test(input.message)) notes.summary = ''
     if (possiblePayment && data.type && !messageTypes.enum.includes(data.type)) notes.paymentIssue = 'details'
     return notes
   }
   // Keep the task out of fallback wording even when the quote is too short.
   const message = data.type === 'mixed' && request && input.message.includes(request) ? input.message.replace(request, '').trim() : input.message
-  if (!message) return notes
-  const day = !transfers.length && data.type !== 'mixed' && dayReply(message, input.at)
-  if (day) {
-    const last = input.recent.at(-1)?.user
-    const pending = input.context.facts.filter(f => f.kind === 'undated' && last && quoted(last, f.text))
-    if (pending.length === 1) {
-      const previous = pending[0]!
+  const day = data.type !== 'mixed' && dayReply(message, input.at)
+  if (day && (input.pending.length || !transfers.length)) {
+    if (input.pending.length === 1) {
+      const previous = input.pending[0]!
       notes.facts.push({ ...previous, kind: 'payment', validFrom: day, validUntil: '', quote: message,
         text: day + ' — ' + previous.text, action: 'change', replaces: previous.id,
         oldLine: '', confidence: 1, reason: 'You confirmed the payment date.' })
       notes.summary = message
-    }
+    } else if (input.pending.length > 1) notes.paymentIssue = 'target'
     return notes
   }
   const singlePayment = transfers.length === 1
@@ -110,10 +107,14 @@ export function parseNotes(data: Partial<Query> & {
     const text = line(f.text)
     const quote = line(f.quote)
     if (!text || !quote || sensitive(text) || /[?？]/.test(quote)) continue
-    if (data.type === 'mixed' && /[?？]/.test(message) &&
-      message.split(/(?<=[.!?。！？])\s*/).some(part => /[?？]$/.test(part) && quoted(part, quote))) continue
-    if (data.type === 'mixed' && message === input.message && quoted(quote, message)) continue
     const flow = kind === 'return' ? 'income' : kind === 'income' || kind === 'expense' || kind === 'refund' ? kind : null
+    // A payment clause may be embedded in the task itself. Validate it
+    // against the original message before removing any request wording.
+    if (!flow) {
+      if (data.operation === 'status' || !message || data.type !== 'mixed' && /[?？]\s*$/.test(message)) continue
+      if (data.type === 'mixed' && message === input.message && quoted(quote, message)) continue
+      if (message.split(/(?<=[.!?。！？])\s*/).some(part => /[?？]$/.test(part) && quoted(part, quote))) continue
+    }
     let about: string
     // Providers sometimes express a new Map branch as a rooted path.
     // Strip only its root marker. mapPath still checks every component.
@@ -151,22 +152,20 @@ export function parseNotes(data: Partial<Query> & {
       }
     }
     if (!flow && item.action === 'change' && !item.replaces && !item.oldLine) item.action = 'add'
-    const source = data.type === 'mixed' && message === input.message && quoted(message, quote) ? quote : message
+    const embedded = flow && (data.type === 'mixed' || /[?？]/.test(input.message))
+    const source = embedded && quoted(input.message, quote) ? quote : message
     const price = resolve(line(f.price))
     const rate = f.quantity && data.facts.find(r => r?.kind === 'rate' && r.amount === f.amount)
     const checked = ground(item, { ...input, message: source, singlePayment, singleFact: data.facts.length === 1,
       correction: correction && !breakdown, priceQuote: rate ? line(rate.quote) : '',
       quantity: line(f.quantity), returned: kind === 'return', price })
-    if (!checked && flow && quoted(source, quote)) {
-      if (correction || item.action === 'remove') notes.paymentIssue = 'target'
-      else if (possiblePayment || item.amount && /\d/.test(quote)) notes.paymentIssue ??= 'details'
-    }
+    if (!checked && flow && (correction || item.action === 'remove')) notes.paymentIssue = 'target'
     // The store checks duplicate transfers by date, even if a model
     // labels another payment of the same amount a repeat.
     if (checked && (f.action !== 'repeat' || checked.action === 'none' ||
         checked.kind === 'payment' || checked.kind === 'undated')) notes.facts.push(checked)
   }
-  if (possiblePayment && !notes.facts.some(f => f.kind === 'payment' || f.kind === 'undated')) {
+  if (transfers.length > notes.facts.filter(f => f.kind === 'payment' || f.kind === 'undated').length) {
     notes.paymentIssue ??= 'details'
   }
   // Keep the member's other clauses available for recall even if the

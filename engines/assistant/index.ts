@@ -43,13 +43,19 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const at = now(memory.home)
   const today = localDay(at)
   const name = session || 's' + today
-  const recent = memory.recent(name, true)
+  const history = memory.recent(name, true)
+  const recent = history.map(({ id, ...turn }) => turn)
   const privateInput = sensitive(message)
   if (privateInput) message = '[Private credential omitted]'
   const context = memory.recall(message, 2000, undefined, recent)
   const ai = provider ?? selectedProvider()
-  const currency = currencyFor(memory.facts())
-  const input = { at, today, context, recent, message, currency }
+  const facts = memory.facts()
+  const currency = currencyFor(facts)
+  const pending = facts.filter(f => f.kind === 'undated' && f.turn === history.at(-1)?.id)
+  for (const f of pending) {
+    if (!context.facts.some(known => known.id === f.id)) context.facts.push(f)
+  }
+  const input = { at, today, context, recent, message, currency, pending }
   const signal = options?.signal
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const draft = await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal)
@@ -88,8 +94,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   if (query?.operation === 'status' || marker === '[STATUS]') {
     // The extraction classifier sometimes mistakes a business status
     // question for an approval check. Keep an actual answer intact.
-    if (marker === '[STATUS]') answer = approval(memory, context.facts, message, query?.subject)
-    if (marker === '[STATUS]' && query?.operation === 'remember') notes = { facts: [], summary: '' }
+    if (marker === '[STATUS]') answer = notes.facts.length || notes.paymentIssue
+      ? 'Understood.' : approval(memory, context.facts, message, query?.subject)
     delete notes.query
   } else if (query) {
     if ((marker === '[INCOME]' || marker === '[EXPENSE]') &&

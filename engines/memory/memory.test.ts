@@ -467,6 +467,36 @@ test('a payment status question stays read-only and rejected entries stay out of
   assert.equal(memory.suggestions().length, 1)
 })
 
+test('a payment clause survives a task, a question mark or a status marker, or asks for missing evidence', async t => {
+  const { memory } = fixture(t)
+  const pit = 'Pit paid me £200 today'
+  const ada = 'Ada paid me £70 today'
+  const request = 'Can you note that ' + ada + '?'
+  await moneyChat(memory, pit + ', can you log it?', [payment(pit, '200')], { type: 'mixed', request: 'Log it' })
+  await moneyChat(memory, request, [payment(ada, '70')], { type: 'mixed', request })
+  const invoice = 'The second Nova invoice is paid now, £1,500 today.'
+  await moneyChat(memory, invoice, [payment(invoice, '1500')], { operation: 'status' })
+  const paid = 'Nova paid me £80 today.'
+  await moneyChat(memory, 'Save this: ' + paid, [payment(paid, '80')], {}, '[STATUS]')
+  const unknown = 'Sold two courses today.'
+  const result = await moneyChat(memory, unknown, [{ ...payment(unknown, ''), quantity: '2' }])
+  assert.match(result.notice!, /amount/)
+  assert.deepEqual(memory.facts().map(f => f.amount), ['8000', '150000', '7000', '20000'])
+})
+
+test('a day reply resolves the previous turn even when a name was added or the receipt reworded', async t => {
+  const { memory, home } = fixture(t)
+  setClock(home, '2027-05-19')
+  const original = 'Nova Media paid me £10 today.'
+  await moneyChat(memory, original, [{ ...payment(original, '10'), person: 'Nova Media' }])
+  const message = 'nova sent over the £420 last week'
+  await moneyChat(memory, message, [{ ...payment(message, '420', 'last week'), text: 'Nova sent the £420 fee last week', person: 'nova' }])
+  assert.equal(memory.facts()[0]!.kind, 'undated')
+  await moneyChat(memory, 'Friday', [], { type: 'correction' })
+  assert.equal(memory.facts()[0]!.kind, 'payment')
+  assert.equal(localDay(memory.facts()[0]!.validFrom), '2027-05-14')
+})
+
 test('a writing request is answered before extraction and never becomes a fact', async t => {
   const { memory } = fixture(t)
   const request = 'Write me a short plan for my podcast.'
