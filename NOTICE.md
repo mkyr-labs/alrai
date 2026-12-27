@@ -394,6 +394,7 @@ The MIT permission and warranty terms above apply to these packages.
 - @babel/runtime 7.29.20 — Copyright (c) 2014-present Sebastian McKenzie and other contributors
 - @earendil-works/pi-ai 1.12.0 — Copyright (c) 2026 Earendil Inc.
 - @earendil-works/pi-schema 1.12.0 — Copyright (c) 2026 Earendil Inc.
+  - TypeBox — Copyright (c) 2017-2026 Haydn Paterson
 - @earendil-works/pi-telemetry 1.12.0 — Copyright (c) 2026 Earendil Inc.
 - @types/node 24.19.5 — Copyright (c) Microsoft Corporation.
 - @types/retry 0.12.0 — Copyright (c) Microsoft Corporation. All rights reserved.
@@ -421,6 +422,9 @@ The MIT permission and warranty terms above apply to these packages.
 - retry 0.13.1 — Copyright (c) 2011: Tim Koschützki (tim@debuggable.com) Felix Geisendörfer (felix@debuggable.com)
 - safe-buffer 5.2.1 — Copyright (c) Feross Aboukhadijeh
 - standardwebhooks 1.4.2 — Copyright (c) 2023 Standard Webhooks
+  - @noble/ed25519 3.2.0 — Copyright (c) 2019 Paul Miller (https://paulmillr.com)
+  - @noble/hashes 2.4.0 — Copyright (c) 2022 Paul Miller (https://paulmillr.com)
+  - @scure/base 2.4.0 — Copyright (c) 2022 Paul Miller (https://paulmillr.com)
 - ts-algebra 2.0.0 — Copyright (c) 2020 Thomas Aribart
 - undici 7.30.5 — Copyright (c) Matteo Collina and Undici contributors
 - undici-types 7.24.6 — Copyright (c) Matteo Collina and Undici contributors
