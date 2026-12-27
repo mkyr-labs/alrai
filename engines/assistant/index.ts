@@ -25,12 +25,15 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
     recent.slice(-3).some(t => quoted(t.user, requested)))
   const contact = facts.find(f => f.person && (quoted(question, f.person) ||
     f.person.split(' ').some(w => w.length >= 4 && quoted(question, w))))?.person
-  query.subject = referenced ? requested : contact ?? ''
+  const shortName = requested && terms(requested).find(w => w.length >= 4 && quoted(question, w))
+  query.subject = referenced ? requested : shortName || contact || ''
   if (total && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
   const range = period(question, at, total)
   const phrase = total && query.period
   const verified = phrase && quoted(question, phrase) ? period(phrase, at, true) : undefined
-  if (total && (range?.from === '' || phrase && !verified?.from)) return 'Which dates should I use?'
+  // A normalized model label (e.g. "Q1 2027") may not be a verbatim
+  // substring. A complete period in the member's question is sufficient.
+  if (total && (range?.from === '' || !range && phrase && !verified?.from)) return 'Which dates should I use?'
   Object.assign(query, range ?? verified)
 }
 
@@ -56,6 +59,18 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   // transfers. Never preview an unfiltered or pre-update figure.
   const marker = draft.trim()
   const deferred = !privateTurn && ['[STATUS]', '[INCOME]', '[EXPENSE]'].includes(marker)
+  // Ranked chat context can omit older receipts for the same topic.
+  // Let the classifier select IDs from the full period, not just top hits.
+  if (marker === '[INCOME]' || marker === '[EXPENSE]') {
+    const range = period(message, at, true)
+    const known = new Set(context.facts.map(f => f.id))
+    for (const f of memory.evidence(memory.mapPages())) {
+      if (known.has(f.id) || f.validUntil || f.validFrom > at || (f.kind !== 'payment' && f.kind !== 'rate')) continue
+      const day = localDay(f.validFrom)
+      if (range?.from && day < range.from || range?.until && day > range.until) continue
+      context.facts.push(f)
+    }
+  }
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
     deferred ? 'I couldn’t verify that.' : safeReply(draft)
   signal?.throwIfAborted()

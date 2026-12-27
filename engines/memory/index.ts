@@ -5,7 +5,7 @@ import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
 import { changedDay, matchStatement, substitute } from './statements.ts'
 import { datedLine, midnight } from './dates.ts'
-import { calculation, currencyFor, measureText, samePayment } from './money.ts'
+import { calculation, currencyFor, measureText, sameAmount } from './money.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
@@ -79,7 +79,7 @@ export class Memory {
       if (!page || !line || matchStatement(page.text, [line]) || lines(page.text).includes(line)) return false
       const fact = facts.find(f => f.id === s.fact)
       if (s.status === 'accepted' && fact?.kind === 'payment') {
-        const match = lines(page.text).filter(l => samePayment(fact, l) &&
+        const match = lines(page.text).filter(l => sameAmount(fact, l) &&
           !changes.some(other => other !== s && other.about === s.about && other.afterText === l))
         if (match.length === 1) {
           fact.text = match[0]!
@@ -336,7 +336,8 @@ export class Memory {
       writePage(this.home, s.about, text)
       if (edited !== undefined && after) {
         const fact = this.facts(true).find(f => f.id === s.fact)!
-        const reset = samePayment(fact, after) ? '' : ', amount=NULL, currency=NULL, flow=NULL, person=NULL, role=NULL'
+        const keep = (fact.kind === 'payment' || fact.kind === 'rate') && sameAmount(fact, after)
+        const reset = keep ? '' : ', amount=NULL, currency=NULL, flow=NULL, person=NULL, role=NULL'
         this.db.prepare('UPDATE facts SET text=?' + reset + ' WHERE id=?').run(after, s.fact)
       }
       this.db.prepare("UPDATE suggestions SET status='accepted', afterText=? WHERE id=?").run(after, key)

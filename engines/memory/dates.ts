@@ -35,8 +35,16 @@ function exact(year: number, month: number, day: number) {
 // Ranges are inclusive local calendar days. An empty bound means the
 // requested dates are unclear. No period at all is a different case.
 export function period(text: string, at: string, payment = false): Period | undefined {
+  const range = interval(text, at, payment)
+  if (range?.from && /\b(?:so far|to date|bisher)\b/i.test(text) && range.until > localDay(at)) {
+    return range.from <= localDay(at) ? { from: range.from, until: localDay(at) } : one('')
+  }
+  return range
+}
+
+function interval(text: string, at: string, payment: boolean): Period | undefined {
   // Don't accept the embedded month or year as the whole period.
-  if (/\b(?:up to|bis zu[mr]?|spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu.test(text)) return one('')
+  if (/\b(?:up to(?!\s+in\b)|bis zu[mr]?|spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu.test(text)) return one('')
   const since = text.match(/\b(?:since|seit)\s+(.+)/i)
   if (since) {
     const start = single(since[1]!, at, payment)?.from
@@ -68,7 +76,9 @@ export function period(text: string, at: string, payment = false): Period | unde
     if (pair && !between && localDay(left.until + 'T12:00:00', 1) !== right.from) return one('')
     return { from: left.from, until: right.until }
   }
-  if (/\b(?:before|after|between|until|half of|week of|quarter of|zwischen)\b/i.test(text)) return one('')
+  if (/\b(?:between|until|half of|week of|quarter of|zwischen)\b/i.test(text)) return one('')
+  const bound = text.match(/\b(?:before|after)\s+(.+)/i)
+  if (bound && single(bound[1]!, at, payment)) return one('')
   return result
 }
 

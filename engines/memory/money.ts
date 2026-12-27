@@ -6,7 +6,10 @@ const units: Record<string, string> = { '£': 'GBP', '€': 'EUR', '$': 'USD' }
 const codes = new Set(Intl.supportedValuesOf('currency'))
 
 export function currencies(text: string) {
-  return [...new Set((text.match(/[£€$]|\b[A-Z]{3}\b/g) ?? []).map(u => units[u] ?? u).filter(u => codes.has(u)))]
+  // Lowercase ISO codes occur in chat. Require a neighbouring number
+  // so ordinary words such as "all" do not turn into currency codes.
+  const tokens = text.match(/[£€$]|\b[A-Z]{3}\b|(?<=\d\s*)[a-zA-Z]{3}\b|\b[a-zA-Z]{3}(?=\s*\d)/g) ?? []
+  return [...new Set(tokens.map(u => units[u] ?? u.toUpperCase()).filter(u => codes.has(u)))]
 }
 
 export function currencyFor(facts: Fact[]) {
@@ -48,9 +51,9 @@ export function measureText(f: Pick<Fact, 'text' | 'amount' | 'currency'>, fallb
   return value ? f.text.replace(value.raw, display(f.amount, currency)) : f.text
 }
 
-export function samePayment(fact: Fact, text: string) {
+export function sameAmount(fact: Fact, text: string) {
   const units = currencies(text)
-  return fact.kind === 'payment' && !!fact.amount &&
+  return !!fact.amount &&
     (!units.length || !fact.currency || units.includes(fact.currency)) &&
     numbers(text).some(n => n.amount === fact.amount && !n.unit)
 }
@@ -83,25 +86,36 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
       ids: [rate.id, percent.id] }
   }
   if (query.operation !== 'income' && query.operation !== 'expense') return
-  if (query.scope === 'topic') return
   if (query.from === '' || query.until === '') return { answer: 'Which dates should I use?', ids: [] }
   const subject = query.subject?.toLowerCase()
+  const topic = query.scope === 'topic'
+  const matches = new Set(query.matches)
   const transfers = facts.filter(f => f.kind === 'payment' && f.amount &&
     (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund'))
-  // A provider may omit scope. A category isn't a counterparty. If the
-  // question singles out only some descriptions, leave their wording alone.
-  const party = (f: Fact) => !subject || f.person?.toLowerCase() === subject ||
-    f.person?.toLowerCase().startsWith(subject + ' ')
-  if (subject && query.scope !== 'party' && !transfers.some(party)) return
+  // A short name can be present in approved wording even if the
+  // extracted full name was not in the original quote.
+  const party = (f: Fact) => {
+    if (!subject || query.scope === 'all') return true
+    if (f.person) return f.person.toLowerCase() === subject || f.person.toLowerCase().startsWith(subject + ' ')
+    if (query.scope !== 'party') return false
+    const name = terms(subject).join(' ')
+    return !!name && (' ' + terms(f.text).join(' ') + ' ').includes(' ' + name + ' ')
+  }
+  if (!query.scope && subject && !transfers.some(party)) return
   if (!query.scope && !subject && terms(message).some(w => {
     if (w.length < 4) return false
     const matches = transfers.filter(f => terms(f.text).includes(w))
     return matches.length && matches.length < transfers.length
   })) return
-  const items = transfers.filter(f => {
+  const inPeriod = (f: Fact) => {
     const day = localDay(f.validFrom)
-    return party(f) && (!query.from || query.from <= day) && (!query.until || query.until >= day)
-  })
+    return (!query.from || query.from <= day) && (!query.until || query.until >= day)
+  }
+  const items = transfers.filter(f => inPeriod(f) && (topic ? matches.has(f.id) : party(f)))
+  // A started subscription establishes a price, not proof of a charge.
+  const rates = topic && query.operation === 'expense' ? facts.filter(f =>
+    matches.has(f.id) && f.kind === 'rate' && f.amount && inPeriod(f)) : []
+  if (topic && !items.length && !rates.length) return
   const totals = new Map<string, bigint>()
   for (const f of items) {
     const unit = f.currency || currency
@@ -109,5 +123,7 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
   }
   const total = [...totals].map(([unit, amount]) => display(amount, unit)).join(' / ')
   const lines = items.map(f => '• ' + localDay(f.validFrom) + ' — ' + measureText(f, currency))
-  return { answer: total ? [total, ...lines].join('\n') : 'I don’t have any matching payments to total.', ids: items.map(f => f.id) }
+  const costs = rates.map(f => 'Charge unconfirmed: ' + measureText(f, currency))
+  return { answer: [total || 'I don’t have any matching payments to total.', ...lines, ...costs].join('\n'),
+    ids: [...items, ...rates].map(f => f.id) }
 }

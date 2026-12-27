@@ -124,6 +124,27 @@ test('income totals respect inclusive ranges, rolling windows and quarters and a
   }
 })
 
+test('period totals use the party in the approved line and only matching IDs for a topic', async t => {
+  const { memory, home } = fixture(t)
+  setClock(home, '2027-02-15')
+  for (const [amount, when] of [['1200', 'Feb 2'], ['1500', 'Feb 10']] as const) {
+    const text = 'northwind paid ' + amount + ' usd on ' + when
+    await moneyChat(memory, text, [payment(text, amount, when)])
+    memory.decide(memory.suggestions()[0]!.id, 'accept', 'Northwind paid $' + amount + ' on ' + when)
+  }
+  const sponsor = await moneyChat(memory, 'how much has northwind paid me in february in total', [],
+    { scope: 'party', subject: 'Northwind Markets', period: 'February 2027' })
+  assert.equal(sponsor.answer.split('\n')[0], '$2,700')
+  for (const [amount, when] of [['1800', 'Jan 28'], ['2400', 'Feb 8']] as const) {
+    const text = 'Harbor Prop paid ' + amount + ' usd on ' + when
+    await moneyChat(memory, text, [payment(text, amount, when)])
+  }
+  const matches = memory.facts().filter(f => f.text.includes('Harbor')).map(f => f.id)
+  const payouts = await moneyChat(memory, 'what have my prop firm payouts added up to in q1 so far', [],
+    { scope: 'topic', subject: 'prop firm', period: 'Q1 2027', matches }, '[INCOME]')
+  assert.equal(payouts.answer.split('\n')[0], '$4,200')
+})
+
 test('category answers survive and mixed totals include the payment just reported', async t => {
   const { memory } = fixture(t)
   for (const [quote, amount] of [['£45 on train tickets', '45'], ['£300 on a camera', '300']] as const) {

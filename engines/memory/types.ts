@@ -15,6 +15,7 @@ export interface Query {
   until?: string
   subject?: string
   scope?: 'all' | 'party' | 'topic'
+  matches?: string[]
   period?: string
   request?: string
 }

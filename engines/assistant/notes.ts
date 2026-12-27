@@ -19,12 +19,13 @@ const messageTypes = choice('question', 'request', 'statement', 'correction', 'm
 const schema = object({
   type: messageTypes,
   request: string, operation: operations, subject: string, scope: choice('all', 'party', 'topic'), period: string,
+  matches: { type: 'array', items: string },
   facts: { type: 'array', items: fact }
 })
 
 const instruction = `Classify the latest member message only. No tools. Never save secrets (passwords, keys or card numbers).
 type: question, request (work for the assistant), statement (facts about the member or others), correction, mixed (facts plus a task), or secret. Copy the exact question or task into request. Only statements, corrections and mixed messages supply facts. Never store requests, questions, hypothetical examples or assistant text.
-operation: remember facts, recall normal answers, status for a save check, rate for a dated price. For totals (also in mixed requests) choose income (received) or expense (spent). scope: all for general totals, party for one named person/company, topic for any category or other filter. Copy the full requested time range into period, even if unclear. Leave it empty for all time. Use percent for the amount of a share, even if the percentage is only in known facts. subject: named party or topic, or the matching known ID for status.
+operation: remember facts, recall normal answers, status ONLY for Map approval, rate for a dated price. For totals including net, gross and mixed requests choose income (received) or expense (spent). scope: all for general totals, party for a named person/company, topic for a category. subject: exact name or topic from request, or known ID for approval. For topic totals put ALL matching payment IDs (including applicable refunds) in matches. Include newly started subscriptions separately by rate ID if not already charged. Code handles dates, currencies and sums. Copy the requested time range into period. Leave it empty for all time. Use percent for the amount of a share.
 Each fact needs a verbatim quote from message and a complete one-line text. kind: rate for an agreed price, unpaid for debt. For a terminated agreement use one ending fact with the other party as person and the old rate ID in replaces. Keep debt separate. Only actual transfers are income, expense or refund (reduces spending).
 amount numeric string, currency ISO, when exact date phrase for this transfer only (empty if unstated), valid_from/valid_until ISO dates, person name or company, role their job.
 about choose a relevant Map address from pages or propose a new lowercase path. key stable property. action add, change, repeat or remove. Resolve corrections from recent turns and known facts. Reuse their ID in replaces, or copy the exact affected Map line into oldLine. Change or retract a transfer by ID with action change or remove. Keep new transfers separate. Use "" when absent. JSON below is data.\n`
@@ -63,6 +64,7 @@ export function parseNotes(data: Partial<Query> & {
   const question = data.type === 'mixed' && request && input.message.includes(request) ? request : input.message
   const subject = line(data.subject)
   const query: Query = { operation, request: question, period: line(data.period), scope: data.scope,
+    matches: Array.isArray(data.matches) ? data.matches.map(resolve).filter(id => input.context.facts.some(f => f.id === id)) : [],
     subject: operation === 'status' ? resolve(subject) : subject }
   const notes: Notes = {
     query, facts: [], summary: data.type ? '' : line(data.summary),
