@@ -3,12 +3,16 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join, resolve } from 'node:path'
 import { Codex } from '@openai/codex-sdk'
 import childProcess from 'node:child_process'
+import { dataHome } from '../../kit/files.ts'
+import { chatGPT } from './chatgpt.ts'
+import { credentialFile } from './credentials.ts'
 import { apiProvider, localProvider } from './http.ts'
 import { apiProviders, isApi } from './catalog.ts'
 import { installedProvider } from './pi.ts'
 import { findProgram } from './install.ts'
 
-export { apiProvider, localProvider }
+export { chatGPT, credentialFile, apiProvider, localProvider }
+export { exchange, type Interaction, type SignIn } from './signin.ts'
 export { checkKey, KeyRejected } from './http.ts'
 export { installed } from './install.ts'
 
@@ -27,18 +31,33 @@ function environment(config: string) {
 
 export function selectedProvider(): Provider {
   const id = process.env.ALRAI_PROVIDER || 'claude'
+  if (id === 'chatgpt') {
+    return chatGPT(dataHome()).provider({ chat: process.env.ALRAI_CHAT_MODEL, memory: process.env.ALRAI_MEMORY_MODEL })
+  }
   if (isApi(id)) {
     const defaults = apiProviders[id]
-    return apiProvider(id, {
+    const names = {
       chat: process.env.ALRAI_CHAT_MODEL || defaults.chat,
       memory: process.env.ALRAI_MEMORY_MODEL || defaults.memory,
-    }, process.env[defaults.env]?.trim() ?? '')
+    }
+    const key = process.env[defaults.env]?.trim() ?? ''
+    if (id === 'openrouter' && !key) {
+      const file = credentialFile(dataHome(), 'openrouter')
+      return {
+        async complete(...args) {
+          const saved = await file.read()
+          if (!saved) throw new Error('Run alrai login openrouter or set OPENROUTER_API_KEY.')
+          return apiProvider('openrouter', names, saved.access).complete(...args)
+        },
+      }
+    }
+    return apiProvider(id, names, key)
   }
   switch (id) {
     case 'claude': return claudeProvider()
     case 'codex': return codexProvider()
     case 'local': return localProvider()
-    default: throw new Error('Choose claude, codex, local, openai, anthropic or openrouter for ALRAI_PROVIDER.')
+    default: throw new Error('Choose claude, codex, local, chatgpt, openai, anthropic or openrouter for ALRAI_PROVIDER.')
   }
 }
 
