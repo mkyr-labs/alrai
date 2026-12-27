@@ -69,9 +69,10 @@ async function localStream(response: Response) {
 function httpProvider(id: ApiId | 'local', names: ModelNames, base: string, auth: Headers, key?: string, onRejected?: () => void): Provider {
   const local = id === 'local'
   const anthropic = id === 'anthropic'
+  const maxTokens = local ? 1024 : 16_384
   const endpoint = base + (anthropic ? '/v1/messages' : '/chat/completions')
   const models = registry(id, names, anthropic ? 'anthropic-messages' : 'openai-completions',
-    base, anthropic ? anthropicMessagesApi() : openAICompletionsApi())
+    base, anthropic ? anthropicMessagesApi() : openAICompletionsApi(), maxTokens)
   return {
     async complete(task, prompt, schema, signal) {
       const timeout = AbortSignal.timeout(90_000)
@@ -83,7 +84,7 @@ function httpProvider(id: ApiId | 'local', names: ModelNames, base: string, auth
           : undefined,
         messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
       }, {
-        signal: stop, maxRetries: 0, maxTokens: local ? 1024 : 4096, cacheRetention: 'none',
+        signal: stop, maxRetries: 0, maxTokens, cacheRetention: 'none',
         // Keep real keys out of pi, third-party SDK logs and ambient SDK credentials.
         apiKey: 'transport', env: {},
         onPayload(payload) {
@@ -91,7 +92,7 @@ function httpProvider(id: ApiId | 'local', names: ModelNames, base: string, auth
           if (local) {
             body.temperature = 0
             body.chat_template_kwargs = { enable_thinking: false }
-            body.max_tokens = 1024
+            body.max_tokens = maxTokens
             delete body.max_completion_tokens
             delete body.stream_options
           }
@@ -125,7 +126,11 @@ function httpProvider(id: ApiId | 'local', names: ModelNames, base: string, auth
       if (timeout.aborted) throw new Error(name + ' timed out after 90 seconds.')
       if (local && status === 503) throw new Error('The local model is still loading. Try again shortly.')
       if (local && !status) throw new Error('Cannot reach llama-server at ' + new URL(base).origin + '. Start it or check ALRAI_LOCAL_URL.')
-      if (result?.stopReason === 'length') throw new Error(name + ' ran out of space. Use a larger context or a shorter message.')
+      if (result?.stopReason === 'length') {
+        throw new Error(local
+          ? 'Local model ran out of space. Use a larger context or a shorter message.'
+          : 'The answer got too long. Ask for a shorter answer or split it up.')
+      }
       const answer = result?.content.filter(part => part.type === 'text').map(part => part.text).join('').trim()
       if (!answer || result?.stopReason !== 'stop' || (key && answer.includes(key))) {
         const code = status >= 400 ? ' (HTTP ' + status + ')' : ''

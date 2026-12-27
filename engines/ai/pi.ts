@@ -5,11 +5,11 @@ import {
 import type { ModelNames } from './catalog.ts'
 import type { Provider, Task } from './index.ts'
 
-export function registry(id: string, names: ModelNames, api: Api, baseUrl: string, streams: ProviderStreams) {
+export function registry(id: string, names: ModelNames, api: Api, baseUrl: string, streams: ProviderStreams, maxTokens = 4096) {
   function model(name: string): Model<Api> {
     return {
       id: name, name, api, baseUrl, provider: id, input: ['text'], reasoning: false,
-      contextWindow: 32768, maxTokens: 4096,
+      contextWindow: 32768, maxTokens,
       cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
     }
   }
