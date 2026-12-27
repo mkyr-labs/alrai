@@ -143,6 +143,12 @@ test('period totals use the party in the approved line and only matching IDs for
   const payouts = await moneyChat(memory, 'what have my prop firm payouts added up to in q1 so far', [],
     { scope: 'topic', subject: 'prop firm', period: 'Q1 2027', matches }, '[INCOME]')
   assert.equal(payouts.answer.split('\n')[0], '$4,200')
+  const firstRate = 'tradingview 60 usd a month'
+  await moneyChat(memory, firstRate, [{ ...payment(firstRate, '60', '', 'rate'), key: 'subscription' }])
+  const increase = 'tradingview is going up to 65 usd a month from march 1'
+  await moneyChat(memory, increase, [{ ...payment(increase, '65', '', 'rate'), key: 'subscription',
+    replaces: memory.facts()[0]!.id, action: 'change', valid_from: '2027-02-15' }])
+  assert.equal(memory.facts().find(f => f.key === 'subscription')?.amount, '6000')
   const charges = 'tradingview 60 and the data feed 35 were both PAID today. thats 95 usd'
   await moneyChat(memory, charges, [
     { ...payment('tradingview 60', '60', 'today', 'expense'), action: 'change' },

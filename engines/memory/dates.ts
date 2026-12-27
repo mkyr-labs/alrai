@@ -44,7 +44,14 @@ export function period(text: string, at: string, payment = false): Period | unde
 
 function interval(text: string, at: string, payment: boolean): Period | undefined {
   // Don't accept the embedded month or year as the whole period.
-  if (/\b(?:up to(?!\s+in\b)|bis zu[mr]?|spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu.test(text)) return one('')
+  if (/\b(?:spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu.test(text)) return one('')
+  // "Up to March" is an open range. "Added up to in Q1" and a
+  // price going up to a number are not date boundaries.
+  const limit = text.match(/\b(?:up to|bis zu[mr]?)\s+(?!in\b)(.+)/iu)?.[1]
+  if (limit && !/^[£€$]/.test(limit)) {
+    const unit = limit.match(/^\d+(?:[.,]\d+)?\s*([£€$]|[a-z]{3}\b)/i)?.[1]
+    if (!unit || unit.length > 1 && !Intl.supportedValuesOf('currency').includes(unit.toUpperCase())) return one('')
+  }
   const since = text.match(/\b(?:since|seit)\s+(.+)/i)
   if (since) {
     const start = single(since[1]!, at, payment)?.from

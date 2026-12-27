@@ -143,6 +143,14 @@ export function ground(item: Observation, input: Source) {
     }
   } else {
     if (start && !supportedDay(start, item.quote, at) && !supportedDay(start, message, at)) item.validFrom = ''
+    // A provider can label a future price with today's date. Recover
+    // an explicit effective day from this price's own clause only.
+    if (item.kind === 'rate' && !item.validFrom) {
+      const effective = period(item.quote, at)
+      if (effective && effective.from === effective.until && effective.from > localDay(at)) {
+        item.validFrom = effective.from
+      }
+    }
     if (end && (!supportedDay(end, item.quote, at) || end <= (item.validFrom || localDay(at)))) item.validUntil = ''
   }
   const sameKind = (f: Context['facts'][number]) => f.kind === item.kind ||
@@ -151,7 +159,7 @@ export function ground(item: Observation, input: Source) {
   const matching = context.facts.filter(f => sameKind(f) && f.person && person &&
     (quoted(f.person, person) || quoted(person, f.person)) && (quoted(message, person) || quoted(message, f.person)))
   const named = matching.length === 1 && (item.kind === 'ending' || item.kind === 'rate' &&
-    (item.action !== 'add' || start && start > localDay(at) || matching[0]!.amount === item.amount)) ? matching[0] : undefined
+    (item.action !== 'add' || item.validFrom && item.validFrom > localDay(at) || matching[0]!.amount === item.amount)) ? matching[0] : undefined
   // A model can return an ID for one property alongside the exact text
   // of another. Prefer a unique, complete statement from the same contact.
   const cited = context.facts.filter(f => item.oldLine && f.text === item.oldLine && sameKind(f) &&

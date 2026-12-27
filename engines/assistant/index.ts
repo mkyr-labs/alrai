@@ -64,7 +64,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     const range = period(message, at, true)
     const known = new Set(context.facts.map(f => f.id))
     for (const f of memory.evidence(memory.mapPages())) {
-      if (known.has(f.id) || f.validUntil || f.validFrom > at || (f.kind !== 'payment' && f.kind !== 'rate')) continue
+      if (known.has(f.id) || f.validFrom > at || (f.kind !== 'payment' && f.kind !== 'rate')) continue
+      if (f.validUntil && (f.kind === 'payment' || localDay(f.validUntil) <= (range?.until || today))) continue
       const day = localDay(f.validFrom)
       if (range?.from && day < range.from || range?.until && day > range.until) continue
       context.facts.push(f)
