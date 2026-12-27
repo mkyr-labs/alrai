@@ -173,7 +173,9 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     totals.set(unit, (totals.get(unit) ?? 0n) + (f.flow === 'refund' ? -1n : 1n) * BigInt(f.amount!))
   }
   const formatted = () => [...totals].map(([unit, amount]) => display(amount, unit)).join(' / ')
-  const lines = [formatted() || 'I don’t have any matching payments to total.']
+  const label = query.operation === 'gross' ? 'Gross ' :
+    query.operation === 'income' || items.some(f => f.flow === 'refund') ? 'Net ' : ''
+  const lines = [totals.size ? label + formatted() : 'I don’t have any matching payments to total.']
   if (rates.length) {
     for (const f of rates) {
       const unit = f.currency || currency
@@ -182,7 +184,12 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     lines.push('Including unconfirmed charges: ' + formatted())
   }
   for (const f of items) {
-    const text = measureText(f, currency)
+    let text = measureText(f, currency)
+    if (f.flow === 'refund' || f.amount!.startsWith('-')) {
+      const value = display(f.amount!.replace(/^-/, ''), f.currency || currency)
+      const signed = '−' + value
+      if (!text.includes(signed)) text = text.includes(value) ? text.replace(value, signed) : signed + ' — ' + text
+    }
     const { from, until, month } = paymentWindow(f)
     const date = month ? from + ' to ' + until : from
     lines.push('• ' + (text.startsWith(date) ? text : date + ' — ' + text))

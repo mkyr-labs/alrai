@@ -111,12 +111,12 @@ test('income totals respect inclusive ranges, rolling windows and quarters and a
     ['in Q1 2027', '£10'], ['im 1. Quartal 2027', '£10']
   ] as const) {
     const result = await moneyChat(memory, 'How much did I earn ' + period + '?', [])
-    assert.equal(result.answer.split('\n')[0], total, period)
+    assert.equal(result.answer.split('\n')[0], 'Net ' + total, period)
   }
   const fifth = 'Received £9 on 5 May.'
   await moneyChat(memory, fifth, [payment(fifth, '9', '5 May')])
   const result = await moneyChat(memory, 'How much did I earn on the 5th of May?', [], { period: '5th of May' })
-  assert.equal(result.answer.split('\n')[0], '£9')
+  assert.equal(result.answer.split('\n')[0], 'Net £9')
   for (const period of ['during the trip', 'up to March 2027', 'in spring 2027', 'im Winter 2026']) {
     const unknown = await moneyChat(memory, 'How much did I earn ' + period + '?', [], { period })
     assert.match(unknown.answer, /\?$/, period)
@@ -134,7 +134,7 @@ test('period totals use the party in the approved line and only matching IDs for
   }
   const sponsor = await moneyChat(memory, 'how much has northwind paid me in february in total', [],
     { scope: 'party', subject: 'Northwind Markets', period: 'February 2027' })
-  assert.equal(sponsor.answer.split('\n')[0], '$2,700')
+  assert.equal(sponsor.answer.split('\n')[0], 'Net $2,700')
   for (const [amount, when] of [['1800', 'Jan 28'], ['2400', 'Feb 8']] as const) {
     const text = 'Harbor Prop paid ' + amount + ' usd on ' + when
     await moneyChat(memory, text, [payment(text, amount, when)])
@@ -142,7 +142,7 @@ test('period totals use the party in the approved line and only matching IDs for
   const matches = memory.facts().filter(f => f.text.includes('Harbor')).map(f => f.id)
   const payouts = await moneyChat(memory, 'what have my prop firm payouts added up to in q1 so far', [],
     { scope: 'topic', subject: 'prop firm', period: 'Q1 2027', matches }, '[INCOME]')
-  assert.equal(payouts.answer.split('\n')[0], '$4,200')
+  assert.equal(payouts.answer.split('\n')[0], 'Net $4,200')
   const firstRate = 'tradingview 60 usd a month'
   await moneyChat(memory, firstRate, [{ ...payment(firstRate, '60', '', 'rate'), key: 'subscription' }])
   const increase = 'tradingview is going up to 65 usd a month from march 1'
@@ -180,12 +180,15 @@ test('a price and unit sales in one message produce dated gross and net receipts
   const refund = 'processed the refund today, 149 usd back to the buyer'
   await moneyChat(memory, refund, [payment(refund, '149', 'today', 'return')])
   const query = { scope: 'topic', subject: 'course', matches: memory.facts().map(f => f.id) }
-  const gross = await moneyChat(memory, 'how many courses did i sell in january and what was that worth gross', [], query)
-  assert.equal(gross.answer.split('\n')[0], '$894')
+  const gross = await moneyChat(memory, 'how many courses did i sell in january and what was that worth gross', [],
+    { ...query, operation: 'gross' })
+  assert.equal(gross.answer.split('\n')[0], 'Gross $894')
   const net = await moneyChat(memory, 'whats my course net for q1 so far, january plus february', [], query)
-  assert.equal(net.answer.split('\n')[0], '$1,192')
+  assert.equal(net.answer.split('\n')[0], 'Net $1,192')
+  assert.match(net.answer, /−\$149/)
   const beforeRefunds = await moneyChat(memory, 'gross for q1?', [], { ...query, operation: 'gross' })
-  assert.equal(beforeRefunds.answer.split('\n')[0], '$1,341')
+  assert.equal(beforeRefunds.answer.split('\n')[0], 'Gross $1,341')
+  assert.doesNotMatch(beforeRefunds.answer, /refund/)
   assert.equal(memory.facts().filter(f => f.kind === 'payment').length, 3)
 })
 
@@ -312,7 +315,7 @@ test('payment IDs alone correct or retract transfers, including a date and amoun
   await moneyChat(memory, quote, [{ ...payment(quote, '500', 'today'), person: 'Nova' }])
   memory.decide(memory.suggestions()[0]!.id, 'accept')
   await correct('It was £450, not £500.', '450')
-  assert.equal((await moneyChat(memory, 'How much did Nova pay?', [], { subject: 'Nova' })).answer.split('\n')[0], '£450')
+  assert.equal((await moneyChat(memory, 'How much did Nova pay?', [], { subject: 'Nova' })).answer.split('\n')[0], 'Net £450')
   assert.equal(memory.suggestions()[0]?.beforeText, quote)
   await correct('Nova did not pay me.', '', '', 'remove')
   assert.doesNotMatch((await moneyChat(memory, 'How much have I earned?', [])).answer, /£/)
@@ -323,7 +326,7 @@ test('payment IDs alone correct or retract transfers, including a date and amoun
   await moneyChat(memory, change, [{ ...payment(change, '450', 'Friday'), action: 'change',
     replaces: memory.facts().find(f => f.kind === 'undated')!.id }], { type: 'correction' })
   const result = await moneyChat(memory, 'How much did I earn in May?', [])
-  assert.match(result.answer, /^£450\n• 2027-05-14 .*Fenn/)
+  assert.match(result.answer, /^Net £450\n• 2027-05-14 .*Fenn/)
   assert.doesNotMatch(result.answer, /420/)
 })
 
@@ -389,7 +392,8 @@ test('change labels on refunds and settled rates do not erase or discard transfe
   await moneyChat(memory, refund, [{ ...payment(refund, '50', 'today', 'refund'), person: 'Nova', action: 'change',
     replaces: memory.facts().find(f => f.flow === 'expense')!.id }])
   const total = await moneyChat(memory, 'How much have I spent?', [], { operation: 'expense', scope: 'all' })
-  assert.equal(total.answer.split('\n')[0], '£20')
+  assert.equal(total.answer.split('\n')[0], 'Net £20')
+  assert.match(total.answer, /−£50/)
 })
 
 test('a different currency keeps both purchases even with a correction label and copied old line', async t => {
@@ -448,7 +452,7 @@ test('a provider repeat on a later payment date still counts as a second transfe
   await moneyChat(memory, again, [repeat])
   await moneyChat(memory, again, [repeat])
   const result = await moneyChat(memory, 'How much did I earn this month?', [])
-  assert.equal(result.answer.split('\n')[0], '£1,000')
+  assert.equal(result.answer.split('\n')[0], 'Net £1,000')
   assert.equal(memory.facts().length, 2)
   setClock(home, '2026-01-15')
   const next = 'Nova paid me another £200.'
