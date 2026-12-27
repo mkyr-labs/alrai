@@ -35,9 +35,9 @@ export function save(path: string, text: string) {
 }
 
 function timestamp(iso: string) {
-  if (!/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d))?$/.test(iso)
+  if (!/^\d{4}-\d\d-\d\d(?:T\d\d:\d\d(?::\d\d(?:\.\d{1,3})?)?(?:Z|[+-]\d\d:\d\d)?)?$/.test(iso)
       || !Number.isFinite(Date.parse(iso)) || new Date(iso.slice(0, 10)).toISOString().slice(0, 10) !== iso.slice(0, 10)) {
-    throw new Error('Use an ISO date or time with a zone, such as 2026-01-09T12:00:00Z.')
+    throw new Error('Use an ISO date or time, such as 2026-01-09T12:00 (local) or 2026-01-09T12:00Z.')
   }
   return new Date(iso.length === 10 ? iso + 'T00:00:00' : iso).toISOString()
 }
