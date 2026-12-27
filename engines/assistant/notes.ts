@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { currencies, ground, itemized, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { currencies, dayReply, ground, itemized, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -85,6 +85,19 @@ export function parseNotes(data: Partial<Query> & {
   // Keep the task out of fallback wording even when the quote is too short.
   const message = data.type === 'mixed' && request && input.message.includes(request) ? input.message.replace(request, '').trim() : input.message
   if (!message) return notes
+  const day = !transfers.length && data.type !== 'mixed' && dayReply(message, input.at)
+  if (day) {
+    const last = input.recent.at(-1)?.user
+    const pending = input.context.facts.filter(f => f.kind === 'undated' && last && quoted(last, f.text))
+    if (pending.length === 1) {
+      const previous = pending[0]!
+      notes.facts.push({ ...previous, kind: 'payment', validFrom: day, validUntil: '', quote: message,
+        text: day + ' — ' + previous.text, action: 'change', replaces: previous.id,
+        oldLine: '', confidence: 1, reason: 'You confirmed the payment date.' })
+      notes.summary = message
+    }
+    return notes
+  }
   const singlePayment = transfers.length === 1
   const correction = data.type === 'correction'
   const breakdown = correction && transfers.every(f => !f.replaces && quoted(message, line(f.quote))) &&

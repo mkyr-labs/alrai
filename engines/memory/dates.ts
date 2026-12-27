@@ -170,10 +170,10 @@ export function paymentDay(when: string, quote: string, at: string, fallback: st
   // A receipt can also name the period or work it pays for. An
   // explicit relative day in that clause anchors the transfer.
   if (!when || !range || range.from !== range.until) {
+    const words: string[] = quote.toLowerCase().match(/\p{L}+/gu) ?? []
     for (const locale of new Set(['en', 'de', clockStyle().locale])) {
       const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
       for (const delta of [0, -1]) {
-        const words = quote.toLowerCase().match(/\p{L}+/gu) ?? []
         if (words.includes(relative.format(delta, 'day').toLowerCase())) {
           const date = localDay(at, delta)
           if (words.some(w => weekdays.has(w) && weekdays.get(w) !== new Date(date + 'T12:00:00').getDay())) return ''
@@ -193,6 +193,23 @@ export function paymentDay(when: string, quote: string, at: string, fallback: st
     if (weekdays.has(word) && weekdays.get(word) !== day) return ''
   }
   return range.from
+}
+
+// A reply made up solely of calendar words can resolve a pending day.
+// Never treat it as a new independent detail about the member.
+export function dayReply(text: string, at: string) {
+  const words = text.toLowerCase().match(/\p{L}+/gu) ?? []
+  const relative = new Set<string>()
+  for (const locale of new Set(['en', 'de', clockStyle().locale])) {
+    const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+    for (const n of [-1, 0, 1]) relative.add(format.format(n, 'day').toLowerCase())
+  }
+  if (!words.every(w => relative.has(w) || weekdays.has(w) || months.has(w) || shortMonths.has(w) ||
+    /^(?:on|the|of|st|nd|rd|th|am|der)$/.test(w))) return
+  const day = paymentDay('', text, at, '')
+  if (!day) return
+  const ordinal = text.match(/\b(\d{1,2})(?:st|nd|rd|th)\b/i)
+  if (!ordinal || Number(ordinal[1]) === Number(day.slice(8))) return day
 }
 
 export function supportedDay(day: string, text: string, at: string) {

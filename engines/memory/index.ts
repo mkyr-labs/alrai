@@ -14,7 +14,7 @@ export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
 export { calculation, currencies, currencyFor, itemized } from './money.ts'
-export { period } from './dates.ts'
+export { period, dayReply } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
@@ -210,7 +210,9 @@ export class Memory {
         turn.notice = approvalNotice(created)
         this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE turn=?').run(turn.id)
       }
-      const uncertain = notes.facts.find(f => f.kind === 'undated')
+      const uncertain = this.facts().find(f => f.turn === turn.id && f.kind === 'undated' &&
+        !context.facts.some(old => old.kind === 'undated' && old.amount === f.amount &&
+          old.currency === f.currency && old.flow === f.flow && old.person === f.person))
       if (uncertain) turn.notice = 'What day did that payment happen?'
       if (notes.paymentIssue === 'target') turn.notice = 'Which payment did you mean?'
       if (notes.paymentIssue === 'details') turn.notice = 'Could you repeat the payment amount and date?'
@@ -287,7 +289,7 @@ export class Memory {
     const old = matchStatement(body, [original, prior?.text, simple ? item.oldLine : '']) ??
       (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
         ? changedDay(body, item.text) : undefined)
-    if (payment && item.action === 'remove' && !old) return next
+    if (item.action === 'remove' && !old) return next
     const reason = item.reason.trim() || 'The member gave an updated detail.'
     const dated = prior && effective > at && item.action !== 'remove'
       ? datedLine(measureText(prior, item.currency ?? ''), measureText(item, item.currency ?? ''), effective) : undefined
@@ -295,11 +297,12 @@ export class Memory {
         (prior && (old || item.replaces || previous?.status === 'accepted' || previous?.action === 'change'))) {
       // A pending addition was never written, even if the page already has other notes.
       const waitingAdd = previous?.status === 'pending' && previous.action === 'add'
-      if (item.action !== 'remove' && (!page || (!old && (waitingAdd || (!item.oldLine.trim() && !original))))) {
-        this.propose(next, 'add', '', reason, true, dated)
+      if (!old) {
+        const explanation = page && !waitingAdd && (item.oldLine.trim() || original)
+          ? 'No unique line to replace. This adds a separate note and leaves the existing text intact.' : reason
+        this.propose(next, 'add', '', explanation, true, dated)
       } else {
-        this.propose(next, item.action === 'remove' ? 'remove' : 'change', old ?? '',
-          old ? reason : reason + ' No single statement matched. Edit this page by hand.', true, dated)
+        this.propose(next, item.action === 'remove' ? 'remove' : 'change', old, reason, true, dated)
       }
     } else if (item.action === 'add' || (previous?.status === 'pending' && previous.action === 'add')) {
       this.propose(next, 'add', '', reason, false)

@@ -122,7 +122,7 @@ export function ground(item: Observation, input: Source) {
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
     const range = quantity && when ? period(when, at, true) : undefined
     const month = range?.from.endsWith('-01') && range.from !== range.until && range.from.slice(0, 7) === range.until.slice(0, 7)
-    const day = month && range.from <= localDay(at) ? range.from.slice(0, 7) :
+    const day = range && month && range.from <= localDay(at) ? range.from.slice(0, 7) :
       outside ? '' : paymentDay(when, receipt, at, fallback)
     if (transfer && !correcting && (day !== oldDay || item.action === 'none' && item.amount !== transfer.amount)) {
       transfer = undefined
