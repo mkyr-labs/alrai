@@ -20,8 +20,15 @@ const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
 const lines = (text: string) => text.split(/\r?\n/)
 const waiting = 'Waiting for your OK: '
-const rejected = "SELECT fact FROM suggestions WHERE status='rejected' AND fact IS NOT NULL"
-const dismissedTurns = `SELECT turn FROM mentions WHERE fact IN (${rejected})`
+// Rejecting a Map edit never reverses a transfer or its correction.
+const rejected = `SELECT fact FROM suggestions JOIN facts ON facts.id=suggestions.fact
+  WHERE status='rejected' AND kind NOT IN ('payment','undated')`
+// A mixed message can contain both a dismissed detail and a real payment.
+// In that case show just the remaining facts, never the unfiltered exchange.
+const summaries = `SELECT s.turn, s.at, s.session,
+  CASE WHEN EXISTS (SELECT 1 FROM mentions WHERE turn=s.turn AND fact IN (${rejected}))
+    THEN (SELECT group_concat(text, ' ') FROM facts WHERE turn=s.turn AND id NOT IN (${rejected}))
+    ELSE s.summary END AS summary FROM summaries s`
 
 function approvalNotice(items: Suggestion[]) {
   const pages = [...new Set(items.map(s => label(s.about)))]
@@ -116,15 +123,16 @@ export class Memory {
   }
 
   private currentSummaries() {
-    return this.db.prepare(`SELECT * FROM summaries s WHERE turn NOT IN (${dismissedTurns}) AND NOT EXISTS (
+    return this.db.prepare(`${summaries} WHERE NOT EXISTS (
       SELECT 1 FROM mentions m JOIN facts f ON m.fact=f.id WHERE m.turn=s.turn AND f.validUntil <= ?
+      AND f.id NOT IN (${rejected})
     ) ORDER BY at DESC,rowid DESC`).all(now(this.home))
   }
 
   episodes(current = false): Episode[] {
     const groups = new Map<string, Episode>()
     const rows = current ? this.currentSummaries() : this.db.prepare(
-      `SELECT * FROM summaries WHERE turn NOT IN (${dismissedTurns}) ORDER BY at DESC,rowid DESC`).all()
+      `${summaries} ORDER BY at DESC,rowid DESC`).all()
     for (const row of rows) {
       if (!row.summary) continue
       const session = String(row.session)
@@ -161,16 +169,22 @@ export class Memory {
 
   recent(session: string, forPrompt = false) {
     const at = now(this.home)
-    const forgotten = this.db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM state WHERE name='forgotten:' || ?)
-      OR ? IN (${dismissedTurns})`)
-    const exists = this.db.prepare(`SELECT 1 FROM facts WHERE id=? AND id NOT IN (${rejected})`)
+    const forgotten = this.db.prepare("SELECT 1 FROM state WHERE name='forgotten:' || ?")
+    const exists = this.db.prepare('SELECT 1 FROM facts WHERE id=?')
+    const dismissed = new Set(this.db.prepare(rejected).all().map(row => 'memory:' + row.fact))
+    const filtered = this.db.prepare(`${summaries} WHERE s.turn=? AND EXISTS (
+      SELECT 1 FROM mentions WHERE turn=s.turn AND fact IN (${rejected}))`)
     const recent: Turn[] = []
     for (const t of turns(this.home, session, this.warn).reverse()) {
       if (Date.parse(t.at) > Date.parse(at)) continue
       // An answer may repeat any supplied fact, even without an explicit citation.
-      if (forPrompt && (forgotten.get(t.id, t.id) || t.links.some(link =>
+      if (forPrompt && (forgotten.get(t.id) || t.links.some(link =>
         link.startsWith('memory:f') && !exists.get(link.slice('memory:'.length))))) continue
-      recent.unshift(t)
+      const safe = forPrompt && dismissed.size ? filtered.get(t.id) : undefined
+      if (safe && !safe.summary) continue
+      if (safe) recent.unshift({ ...t, user: String(safe.summary), answer: '' })
+      else if (forPrompt && t.links.some(link => dismissed.has(link))) recent.unshift({ ...t, answer: '' })
+      else recent.unshift(t)
       if (recent.length === 6) break
     }
     return recent.map(t => ({ at: t.at, day: localDay(t.at), user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
@@ -327,10 +341,11 @@ export class Memory {
       if (!s) throw new Error('No pending suggestion with that ID.')
       if (decision === 'reject') {
         this.db.prepare("UPDATE suggestions SET status='rejected' WHERE id=?").run(key)
+        if (this.db.prepare("SELECT 1 FROM facts WHERE id=? AND kind IN ('payment','undated')").get(s.fact)) return s
         this.db.prepare('UPDATE facts SET validUntil=validFrom WHERE id=?').run(s.fact)
-        // A dismissed correction mustn't remove a previously approved receipt.
+        // A retraction remains effective even if its Map edit is dismissed.
         this.db.prepare(`UPDATE facts SET validUntil=NULL,replacedBy=NULL WHERE replacedBy=?
-          AND id IN (SELECT fact FROM suggestions WHERE status='accepted')`).run(s.fact)
+          AND kind NOT IN ('payment','undated') AND id IN (SELECT fact FROM suggestions WHERE status='accepted')`).run(s.fact)
         return s
       }
       const page = readPage(this.home, s.about)

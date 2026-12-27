@@ -384,6 +384,30 @@ function fixture(t: TestContext) {
   }
 }
 
+test('dismissing Map edits keeps payments, corrections and refunds, including in a mixed message', async t => {
+  const { memory } = fixture(t)
+  const paid = 'Nova paid me £500 today.'
+  const detail = 'My editor is Ines.'
+  await moneyChat(memory, paid + ' ' + detail, [payment(paid, '500', 'today'), payment(detail, '', '', 'detail')])
+  const dismiss = () => memory.decide(memory.suggestions()[0]!.id, 'reject')
+  dismiss()
+  dismiss()
+  for (const context of [memory.recent('money', true), memory.episodes(true), memory.episodes()]) {
+    assert.match(JSON.stringify(context), /Nova/)
+    assert.doesNotMatch(JSON.stringify(context), /Ines/)
+  }
+  const corrected = 'Actually Nova paid £450.'
+  await moneyChat(memory, corrected, [{ ...payment(corrected, '450'), action: 'change',
+    replaces: memory.facts()[0]!.id }], { type: 'correction' })
+  dismiss()
+  const refund = 'Refunded one buyer £149 today.'
+  await moneyChat(memory, refund, [payment(refund, '149', 'today', 'return')])
+  dismiss()
+  assert.deepEqual(memory.facts().map(f => f.amount), ['-14900', '45000'])
+  assert.match((await moneyChat(memory, 'How much did I earn?', [])).answer, /£301/)
+  assert.equal(memory.mapPages().length, 0)
+})
+
 test('a payment status question stays read-only and rejected entries stay out of memory', async t => {
   const { memory } = fixture(t)
   const text = 'second invoice sent to Northwind'
