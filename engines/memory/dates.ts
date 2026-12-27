@@ -35,6 +35,8 @@ function exact(year: number, month: number, day: number) {
 // Ranges are inclusive local calendar days. An empty bound means the
 // requested dates are unclear. No period at all is a different case.
 export function period(text: string, at: string, payment = false): Period | undefined {
+  // Don't accept the embedded month or year as the whole period.
+  if (/\b(?:up to|bis zu[mr]?|spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu.test(text)) return one('')
   const since = text.match(/\b(?:since|seit)\s+(.+)/i)
   if (since) {
     const start = single(since[1]!, at, payment)?.from
@@ -90,11 +92,18 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
   }
   const words = lower.match(/[\p{L}]+|\d+/gu) ?? []
   const year = text.match(/(?<![£€$\d])\b(?:19|20)\d{2}\b(?!\s*(?:[£€$]|[A-Z]{3}\b))/)?.[0]
+  const quarter = lower.match(/\b(?:q(\d+)|(\d+)\.\s*quartal)\b/)
+  if (quarter) {
+    const n = Number(quarter[1] ?? quarter[2])
+    if (n < 1 || n > 4) return one('')
+    const target = year ? Number(year) : y
+    return { from: calendar(target, 3 * (n - 1), 1), until: calendar(target, 3 * n, 0) }
+  }
   for (const match of text.matchAll(/\p{L}+/gu)) {
     const name = match[0]
     const long = months.get(name.toLowerCase())
     if (long === undefined && !shortMonths.has(name.toLowerCase())) continue
-    const before = text.slice(0, match.index).match(/(?:^|[^\d£$€.,])(\d{1,2})(?:st|nd|rd|th|\.)?\s+$/i)
+    const before = text.slice(0, match.index).match(/(?:^|[^\d£$€.,])(\d{1,2})(?:st|nd|rd|th|\.)?\s+(?:of\s+)?$/i)
     const after = text.slice(match.index + name.length).match(/^\s+(\d{1,2})(?:st|nd|rd|th)?\b/i)
     const day = Number(before?.[1] ?? after?.[1])
     // Only a complete day and month can use an abbreviation.
@@ -105,7 +114,8 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
     if (day) return exact(target, month, day)
     return { from: calendar(target, month, 1), until: calendar(target, month + 1, 0) }
   }
-  const ordinal = lower.match(/(?:^(?:the\s+)?|\bon\s+(?:the\s+)?)(\d{1,2})(?:st|nd|rd|th)\b(?=\s*[.?!,]?\s*$)/)
+  const ordinal = lower.match(/\b(?:on|from)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/) ??
+    lower.match(/^(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\s*[.?!,]?\s*$/)
   if (ordinal) {
     const day = Number(ordinal[1])
     const target = new Date(y, m - Number(payment && day > today.getDate()), 1)
@@ -139,14 +149,20 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
   if (year) return { from: year + '-01-01', until: year + '-12-31' }
 }
 
-// Only the date phrase attached to this transfer is evidence. Neither
-// another clause nor the ordinal number of an item supplies a payment day.
-export function paymentDay(when: string, claimed: string, at: string, fallback: string) {
-  const range = when ? period(when, at, true) : one(fallback)
-  if (!range?.from || range.from !== range.until || range.from > localDay(at) ||
-      claimed && claimed !== range.from) return ''
+// Trust the member's date words, never the provider's inferred ISO field.
+// A date supplied only in normalized form must be recoverable from the
+// payment quote. Don't borrow another sentence's weekday.
+export function paymentDay(when: string, quote: string, at: string, fallback: string) {
+  const phrase = when || quote
+  const range = period(phrase, at, true)
+  // A transfer reported as happening now can mention a different
+  // billing month. A specific transfer day, if given, takes priority.
+  const month = range && range.from.endsWith('-01') && range.from.slice(0, 7) === range.until.slice(0, 7)
+  if ((!range || month) && /\b(?:just|now|gerade|soeben)\b/i.test(quote)) return localDay(at)
+  if (!range) return when ? '' : fallback
+  if (!range.from || range.from !== range.until || range.from > localDay(at)) return ''
   const day = new Date(range.from + 'T12:00:00').getDay()
-  for (const word of when.toLowerCase().match(/\p{L}+/gu) ?? []) {
+  for (const word of phrase.toLowerCase().match(/\p{L}+/gu) ?? []) {
     if (weekdays.has(word) && weekdays.get(word) !== day) return ''
   }
   return range.from

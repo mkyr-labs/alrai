@@ -14,6 +14,8 @@ interface Source {
   at: string
   currency: string
   context: Context
+  correction: boolean
+  singlePayment: boolean
 }
 
 // Interpretation belongs to the provider. Validate evidence independently
@@ -21,21 +23,26 @@ interface Source {
 export function ground(item: Observation, input: Source) {
   const { message, at, context, currency } = input
   if (!quoted(message, item.quote)) return
-  // Transfers have a generated key. Their prompt ID already identifies
-  // a specific receipt, including when a clarification omits the amount.
-  const transfer = item.action === 'add' ? undefined : context.facts.find(f =>
+  // A suggested ID is evidence for a correction only when it points
+  // to a compatible transfer. A rate and a refund are separate events.
+  let transfer = item.action === 'add' ? undefined : context.facts.find(f =>
     (f.kind === 'payment' || f.kind === 'undated') && f.flow &&
-    (item.replaces ? f.id === item.replaces : item.oldLine && f.text === item.oldLine))
-  if (transfer && (item.kind === 'payment' || item.action === 'remove' || item.when || item.amount)) {
-    if (item.flow && item.flow !== transfer.flow || item.person && transfer.person &&
-        !quoted(item.person, transfer.person) && !quoted(transfer.person, item.person)) return
+    (item.replaces ? f.id === item.replaces : input.correction && item.oldLine && f.text === item.oldLine))
+  if (transfer && item.kind === 'detail' && (item.when || item.amount || item.action === 'remove')) {
+    item.kind = 'payment'
+    item.flow ||= transfer.flow
+  }
+  if (item.kind === 'payment') {
+    const otherParty = item.person && transfer?.person &&
+      !quoted(item.person, transfer.person) && !quoted(transfer.person, item.person)
     if (item.action === 'remove') {
-      return { ...item, kind: 'payment' as const, about: transfer.about, key: transfer.key, replaces: transfer.id,
+      if (!transfer || transfer.flow !== item.flow || otherParty) return
+      return { ...item, about: transfer.about, key: transfer.key, replaces: transfer.id,
         person: transfer.person, text: item.quote, amount: null, currency: null, flow: null, validFrom: '', validUntil: '' }
     }
-    item.kind = 'payment'
-    item.flow = transfer.flow
-  } else if (item.kind === 'payment' && (item.action === 'change' || item.action === 'remove')) return
+    if (input.correction && !transfer && item.action !== 'none') return
+    if (transfer && (item.flow !== transfer.flow || !input.correction && otherParty)) transfer = undefined
+  }
   const original = numbers(message)
   const amount = minor(item.amount ?? '')
   // A change can have a second clause. Keep the source together when the
@@ -73,9 +80,10 @@ export function ground(item: Observation, input: Source) {
     item.text = item.quote
     monetary = false
   }
+  if (isPayment && item.currency && transfer?.currency && item.currency !== transfer.currency) transfer = undefined
   const dateOnly = isPayment && item.action === 'change' && item.when && transfer &&
-    !item.amount && !supplied.length && (!value || value === transfer.amount)
-  if (dateOnly) item.amount = transfer.amount
+    !item.amount && !supplied.length && (!value || value === transfer.amount) ? transfer : undefined
+  if (dateOnly) item.amount = dateOnly.amount
   if (monetary && !item.amount) return
   if (monetary) item.currency ||= (isPayment && transfer?.currency) || currency || null
   if (!monetary && item.kind !== 'currency') item.currency = null
@@ -84,12 +92,25 @@ export function ground(item: Observation, input: Source) {
   const start = item.validFrom
   const end = item.validUntil
   if (isPayment) {
-    const when = item.when ?? ''
-    let fallback = localDay(at)
-    if (transfer && (item.action === 'change' || !when && !start)) {
-      fallback = transfer.kind === 'undated' ? '' : localDay(transfer.validFrom)
+    const source = input.singlePayment ? message : item.quote
+    const when = item.when && quoted(source, item.when) ? item.when : ''
+    const oldDay = transfer?.kind === 'payment' ? localDay(transfer.validFrom) : ''
+    const correcting = input.correction || !!dateOnly
+    const repeat = item.action === 'none' && item.amount === transfer?.amount
+    const fallback = transfer && (correcting || repeat && !when && !start) ? oldDay : localDay(at)
+    const sentences = item.quote.split(/[.!?]\s+(?=\p{L})/u)
+    const receipt = sentences.length === 1 ? item.quote :
+      sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
+    const outside = !when && item.when && quoted(message, item.when)
+    const day = outside ? '' : paymentDay(when, receipt, at, fallback)
+    if (transfer && !correcting && (day !== oldDay || item.action === 'none' && item.amount !== transfer.amount)) {
+      transfer = undefined
     }
-    const day = !when || quoted(item.quote, when) ? paymentDay(when, start ?? '', at, fallback) : ''
+    if (!transfer) {
+      item.action = 'add'
+      item.replaces = ''
+      item.oldLine = ''
+    }
     if (!day) item.kind = 'undated'
     item.validFrom = day
     item.validUntil = ''
@@ -168,15 +189,6 @@ export function ground(item: Observation, input: Source) {
     item.action = 'none'
     item.replaces = repeated.id
   } else if (item.action === 'none' && !prior) item.action = 'add'
-  if (dateOnly) item.text = item.validFrom ? item.validFrom + ' — ' + transfer.text : transfer.text
-  if (isPayment && prior && item.action === 'none' && item.validFrom &&
-      item.validFrom !== localDay(prior.validFrom)) {
-    item.replaces = ''
-    item.action = 'add'
-  }
-  if (isPayment && !prior) {
-    item.action = 'add'
-    item.oldLine = ''
-  }
+  if (dateOnly) item.text = item.validFrom ? item.validFrom + ' — ' + dateOnly.text : dateOnly.text
   return item
 }

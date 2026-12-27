@@ -13,7 +13,7 @@ export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
-export { calculation, currencyFor } from './money.ts'
+export { calculation, currencies, currencyFor } from './money.ts'
 export { period } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
@@ -171,11 +171,12 @@ export class Memory {
       for (const item of notes.facts) {
         const key = this.observe(turn, item, context, map)
         if (key) mention.run(turn.id, key)
+        else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue = 'target'
       }
       // Compute after observation, in the same transaction as the turn.
       // The member, the transcript and Forget must see the same inputs.
       const query = notes.query
-      if (query && query.operation !== 'remember' && query.operation !== 'recall') {
+      if (!notes.paymentIssue && query && query.operation !== 'remember' && query.operation !== 'recall') {
         const result = calculation(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()))
         if (result) {
           turn.answer = result.answer
@@ -194,6 +195,8 @@ export class Memory {
       }
       const uncertain = notes.facts.find(f => f.kind === 'undated')
       if (uncertain) turn.notice = 'What day did that payment happen?'
+      if (notes.paymentIssue === 'target') turn.notice = 'Which payment did you mean?'
+      if (notes.paymentIssue === 'details') turn.notice = 'Could you repeat the payment amount and date?'
       append(this.home, turn)
     })
     this.refresh()

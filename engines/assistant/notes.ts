@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { ground, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { currencies, ground, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -15,8 +15,9 @@ const fact = object({
   valid_until: string, when: string, person: string, role: string, about: string,
   key: string, action: actions, replaces: string, oldLine: string
 })
+const messageTypes = choice('question', 'request', 'statement', 'correction', 'mixed', 'secret')
 const schema = object({
-  type: choice('question', 'request', 'statement', 'correction', 'mixed', 'secret'),
+  type: messageTypes,
   request: string, operation: operations, subject: string, scope: choice('all', 'party', 'topic'), period: string,
   facts: { type: 'array', items: fact }
 })
@@ -68,10 +69,20 @@ export function parseNotes(data: Partial<Query> & {
     usedFacts: Array.isArray(data.usedFacts) ? data.usedFacts.map((ref: string) => resolve(ref)) : [],
     usedPages: Array.isArray(data.usedPages) ? data.usedPages : []
   }
-  if (!record) return notes
+  const transfers = data.facts.filter(f => ['income', 'expense', 'refund'].includes(line(f?.kind)))
+  // A malformed extraction mustn't silently lose a transfer. Never turn
+  // a task, a question or a quote from a previous turn into a receipt.
+  const possiblePayment = transfers.length && currencies(input.message).length &&
+    /\d/.test(input.message) && !/[?？]/.test(input.message)
+  if (!record) {
+    if (possiblePayment && data.type && !messageTypes.enum.includes(data.type)) notes.paymentIssue = 'details'
+    return notes
+  }
   // Keep the task out of fallback wording even when the quote is too short.
   const message = request && input.message.includes(request) ? input.message.replace(request, '').trim() : input.message
   if (!message) return notes
+  const singlePayment = transfers.length === 1
+  const correction = data.type === 'correction'
   for (const f of data.facts.slice(0, 12)) {
     if (!f || !actions.enum.includes(line(f.action))) continue
     const kind = line(f.kind)
@@ -82,12 +93,15 @@ export function parseNotes(data: Partial<Query> & {
     if (!text || !quote || sensitive(text) || /[?？]/.test(quote)) continue
     if (/[?？]$/.test(message) && data.type !== 'mixed') continue
     if (data.type === 'mixed' && message === input.message && quoted(quote, message)) continue
+    const flow = kind === 'income' || kind === 'expense' || kind === 'refund' ? kind : null
     let about: string
     // Providers sometimes express a new Map branch as a rooted path.
     // Strip only its root marker. mapPath still checks every component.
     try { about = mapPath((line(f.about) || key).replace(/^(?:map:)?\//, '').replaceAll('_', '-')) }
-    catch { continue }
-    const flow = kind === 'income' || kind === 'expense' || kind === 'refund' ? kind : null
+    catch {
+      if (!flow) continue
+      about = mapPath(flow)
+    }
     const person = line(f.person) || (data.scope !== 'topic' && quoted(quote, subject) ? subject : '')
     const item: Observation = {
       about, key, quote, text, kind: flow ? 'payment' : kind as Observation['kind'], flow,
@@ -96,7 +110,7 @@ export function parseNotes(data: Partial<Query> & {
       person: person.replaceAll('_', ' '), role: line(f.role), currency: line(f.currency), amount: line(f.amount),
       validFrom: line(f.valid_from), validUntil: line(f.valid_until), when: line(f.when)
     }
-    if (data.type === 'correction' || item.action === 'change') {
+    if (correction || item.action === 'change') {
       const match = input.context.facts.find(f => f.id === item.replaces) ??
         input.context.facts.find(f => f.about === about && (f.key === key || f.text === item.oldLine))
       if (match && match.id === item.replaces && (match.kind === 'payment' || match.kind === 'undated') &&
@@ -118,10 +132,18 @@ export function parseNotes(data: Partial<Query> & {
     }
     if (!flow && item.action === 'change' && !item.replaces && !item.oldLine) item.action = 'add'
     const source = data.type === 'mixed' && message === input.message && quoted(message, quote) ? quote : message
-    const checked = ground(item, { ...input, message: source })
+    const checked = ground(item, { ...input, message: source, singlePayment, correction })
+    if (!checked && flow && quoted(source, quote)) {
+      if (correction || item.action === 'remove') notes.paymentIssue = 'target'
+      else if (possiblePayment || item.amount && /\d/.test(quote)) notes.paymentIssue ??= 'details'
+    }
     // The store checks duplicate transfers by date, even if a model
     // labels another payment of the same amount a repeat.
-    if (checked && (f.action !== 'repeat' || checked.action === 'none' || checked.kind === 'payment')) notes.facts.push(checked)
+    if (checked && (f.action !== 'repeat' || checked.action === 'none' ||
+        checked.kind === 'payment' || checked.kind === 'undated')) notes.facts.push(checked)
+  }
+  if (possiblePayment && !notes.facts.some(f => f.kind === 'payment' || f.kind === 'undated')) {
+    notes.paymentIssue ??= 'details'
   }
   if (data.type) notes.summary = [...new Set(notes.facts.map(f => f.quote))].join(' ').slice(0, 360)
   return notes
