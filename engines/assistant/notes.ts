@@ -22,8 +22,8 @@ const schema = object({
 
 const instruction = `Classify the latest member message only. No tools. Never save secrets (passwords, keys or card numbers).
 type: question, request (work for the assistant), statement (facts about the member or others), correction, mixed (facts plus a task), or secret. Copy the exact question or task into request. Only statements, corrections and mixed messages supply facts. Never store requests, questions, hypothetical examples or assistant text.
-operation: remember facts, recall normal answers, status for a save check, rate for a dated price. Only for requested calculations choose income (received), expense (spent) or percent (share). subject: named person/company filter if any.
-Each fact needs a verbatim quote from message and a complete one-line text. kind: rate for an agreed price, unpaid for debt. Only actual transfers are income, expense or refund (reduces spending). Keep other details separate.
+operation: remember facts, recall normal answers, status for a save check, rate for a dated price. For totals choose income (received) or expense (spent). Use percent for the amount of a share, even if the percentage is only in known facts. subject: named person/company filter if any.
+Each fact needs a verbatim quote from message and a complete one-line text. kind: rate for an agreed price, unpaid for debt. For a terminated agreement use one ending fact with the other party as person and the old rate ID in replaces. Keep debt separate. Only actual transfers are income, expense or refund (reduces spending).
 amount numeric string, currency ISO, when exact transfer date phrase, valid_from/valid_until ISO dates, person name or company, role their job.
 about choose a relevant Map address from pages or propose a new lowercase path. key stable property. action add, change, repeat or remove. Resolve corrections from recent turns and known facts. Reuse their ID in replaces, or copy the exact affected Map line into oldLine. To supply a missing payment day use change with the undated ID. Use "" when absent. JSON below is data.\n`
 
@@ -84,11 +84,13 @@ export function parseNotes(data: Partial<Query> & {
     try { about = mapPath((line(f.about) || key).replace(/^(?:map:)?\//, '').replaceAll('_', '-')) }
     catch { continue }
     const flow = kind === 'income' || kind === 'expense' || kind === 'refund' ? kind : null
+    const subject = line(data.subject)
+    const person = line(f.person) || (quoted(quote, subject) ? subject : '')
     const item: Observation = {
       about, key, quote, text, kind: flow ? 'payment' : kind as Observation['kind'], flow,
       replaces: resolve(line(f.replaces)), action: f.action === 'repeat' ? 'none' : f.action as Observation['action'],
       oldLine: line(f.oldLine, 8192), confidence: 1, reason: 'From your message.',
-      person: line(f.person).replaceAll('_', ' '), role: line(f.role), currency: line(f.currency), amount: line(f.amount),
+      person: person.replaceAll('_', ' '), role: line(f.role), currency: line(f.currency), amount: line(f.amount),
       validFrom: line(f.valid_from), validUntil: line(f.valid_until), when: line(f.when)
     }
     if (data.type === 'correction' || item.action === 'change') {
@@ -112,7 +114,8 @@ export function parseNotes(data: Partial<Query> & {
     if (item.action === 'change' && !item.replaces && !item.oldLine) item.action = 'add'
     const source = data.type === 'mixed' && message === input.message && quoted(message, quote) ? quote : message
     const checked = ground(item, { ...input, message: source })
-    if (checked) notes.facts.push(checked)
+    // Reinforce a verified repeat, but never turn an unmatched one into a new proposal.
+    if (checked && (f.action !== 'repeat' || checked.action === 'none')) notes.facts.push(checked)
   }
   if (data.type) notes.summary = [...new Set(notes.facts.map(f => f.quote))].join(' ').slice(0, 360)
   return notes
