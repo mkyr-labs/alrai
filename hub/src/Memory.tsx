@@ -179,7 +179,7 @@ export function Approvals({ hub }: { hub: Hub }) {
       </>}
       {suggestions.length > 0 && <>
         <div className="reviewHead"><h2>Your Map</h2><AddAll hub={hub} /></div>
-        <p className="hint">Only approved changes go on your Map. Dismissed payments and refunds still count in your totals. Other dismissed details stay out of memory.</p>
+        <p className="hint">Dismiss leaves your Map unchanged. Alrai still remembers the detail. Use Forget to remove it from memory.</p>
         {suggestions.map(item => <Review key={item.id} item={item} hub={hub} detail />)}
       </>}
       {!plan.pending.length && !suggestions.length && <div className="empty">No changes waiting for your OK.</div>}

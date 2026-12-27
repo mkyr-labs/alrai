@@ -491,21 +491,21 @@ test('dismissing Map edits keeps payments, corrections and refunds, including in
   dismiss()
   for (const context of [memory.recent('money', true), memory.episodes(true), memory.episodes()]) {
     assert.match(JSON.stringify(context), /Nova/)
-    assert.doesNotMatch(JSON.stringify(context), /Ines/)
+    assert.match(JSON.stringify(context), /Ines/)
   }
   const corrected = 'Actually Nova paid £450.'
   await moneyChat(memory, corrected, [{ ...payment(corrected, '450'), action: 'change',
-    replaces: memory.facts()[0]!.id }], { type: 'correction' })
+    replaces: memory.facts().find(f => f.kind === 'payment')!.id }], { type: 'correction' })
   dismiss()
   const refund = 'Refunded one buyer £149 today.'
   await moneyChat(memory, refund, [payment(refund, '149', 'today', 'return')])
   dismiss()
-  assert.deepEqual(memory.facts().map(f => f.amount), ['-14900', '45000'])
+  assert.deepEqual(memory.facts().filter(f => f.kind === 'payment').map(f => f.amount), ['-14900', '45000'])
   assert.match((await moneyChat(memory, 'How much did I earn?', [])).answer, /£301/)
   assert.equal(memory.mapPages().length, 0)
 })
 
-test('a payment status question stays read-only and rejected entries stay out of memory', async t => {
+test('a payment status question stays read-only and dismissing a Map line preserves the fact', async t => {
   const { memory } = fixture(t)
   const text = 'second invoice sent to Northwind'
   await moneyChat(memory, text, [payment(text, '', '', 'unpaid')])
@@ -519,10 +519,10 @@ test('a payment status question stays read-only and rejected entries stay out of
   const charge = 'he gets 300 eur a month'
   await moneyChat(memory, charge, [payment(charge, '300', '', 'rate')])
   memory.decide(memory.suggestions()[0]!.id, 'reject')
-  assert.deepEqual(memory.visibleFacts().map(f => f.text), [text])
-  assert.doesNotMatch(JSON.stringify([memory.recall(charge), memory.recent('money', true), memory.episodes()]), /300/)
+  assert.deepEqual(memory.visibleFacts().map(f => f.text), [charge, text])
+  assert.match(JSON.stringify(memory.recall(charge).facts), /300/)
   await moneyChat(memory, charge, [payment(charge, '300', '', 'rate')])
-  assert.equal(memory.suggestions().length, 1)
+  assert.equal(memory.suggestions().length, 0)
 })
 
 test('a payment clause survives a task, a question mark or a status marker, or asks for missing evidence', async t => {
