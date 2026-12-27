@@ -86,7 +86,7 @@ export function paymentWindow(f: Pick<Fact, 'key' | 'validFrom' | 'created'>) {
   return { from, until, month }
 }
 
-export function calculation(query: Query, versions: Fact[], at: string, message: string, currency: string) {
+export function calculation(query: Query, versions: Fact[], at: string, message: string, currency: string, reviewed?: Set<string>) {
   const facts = selectVersions(versions, at, query.until || query.from)
   if (query.operation === 'rate' && query.from) {
     const prices = facts.filter(f => f.kind === 'rate' && f.amount && f.person &&
@@ -146,6 +146,13 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     }
     return true
   }
+  // An ID missing from the prompt cannot be classified as unrelated.
+  // Check coverage against the ledger again after same-turn changes.
+  if (topic && transfers.some(f => {
+    if (reviewed?.has(f.id)) return false
+    const { from, until } = paymentWindow(f)
+    return (!query.from || query.from <= until) && (!query.until || query.until >= from)
+  })) return { answer: 'I couldn’t check every payment in that category. Could you narrow the date range?', ids: [] }
   const items = transfers.filter(f => (topic ? matches.has(f.id) : party(f)) && inPeriod(f))
   if (partial.length) {
     const { from, until } = paymentWindow(partial[0]!)

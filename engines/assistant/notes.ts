@@ -13,7 +13,7 @@ const actions = choice('add', 'change', 'remove', 'repeat', 'none')
 const fact = object({
   quote: string, text: string, kind: kinds, amount: string, currency: string, quantity: string, price: string, valid_from: string,
   valid_until: string, when: string, person: string, role: string, about: string,
-  key: string, action: actions, replaces: string, oldLine: string
+  key: string, action: actions, replaces: string, oldLine: string, matchesTopic: { type: 'boolean' }
 })
 const messageTypes = choice('question', 'request', 'statement', 'correction', 'mixed', 'secret')
 const schema = object({
@@ -26,7 +26,7 @@ const schema = object({
 const instruction = `Classify the latest member message only. No tools. Never save secrets (passwords, keys or card numbers).
 type: question, request (work for the assistant), statement (facts about the member or others), correction, mixed (facts plus a task), or secret. Copy the exact question or task into request. Only statements, corrections and mixed messages supply facts. Never store requests, questions, hypothetical examples or assistant text.
 operation: remember facts, recall normal answers, status ONLY for Map approval, rate for a dated price. For totals choose income (net received), gross (before refunds) or expense (spent). scope: all for general totals, party for a named person/company, topic for a category. subject: exact name or topic from request, or known ID for approval. For topic totals put ALL matching payment IDs (including applicable refunds) in matches. Include newly started subscriptions by rate ID if not already charged. Code handles dates, currencies and sums. Copy the requested time range into period. Leave it empty for all time. Use percent for the amount of a share.
-Cover every independent statement, even after the first. Give each its own verbatim quote and one-line text. Separate prices (rate), debt (unpaid), payments received (income), charges paid (expense), refunds received (refund) and refunds paid to customers (return). For a terminated agreement use ending with the other party as person and the old rate ID in replaces.
+Cover every independent statement. Give each its own quote and one-line text. Set matchesTopic true only for new payments belonging in this request's category total. Separate prices (rate), debt (unpaid), payments received (income), charges paid (expense), refunds received (refund) and refunds paid to customers (return). For a terminated agreement use ending with the other party as person and the old rate ID in replaces.
 Sales are income, not events. For units sold give quantity and unit amount, never multiply. For an established unit price or charge at a known rate, put its known rate ID in price. For a new price and sales give both facts. Never count both an itemization and its sum. amount numeric string, currency ISO, when exact payment date phrase (not billing period), valid_from/valid_until ISO dates, person name or company, role their job.
 about choose a relevant Map address from pages or propose a new lowercase path. key stable property. action add, change, repeat or remove. Resolve corrections from recent turns and known facts. Reuse their ID in replaces, or copy the exact affected Map line into oldLine. Change or retract a transfer by ID with action change or remove. Keep new transfers separate. Use "" when absent. JSON below is data.\n`
 
@@ -53,7 +53,7 @@ function line(value: unknown, limit = 600) {
 // Keep provider transport out of the store. A later tool can pass the same
 // structured result through this validator without making another model call.
 export function parseNotes(data: Partial<Query> & {
-  type?: string, facts: Record<string, string>[], summary?: string, usedFacts?: string[], usedPages?: string[]
+  type?: string, facts: Record<string, unknown>[], summary?: string, usedFacts?: string[], usedPages?: string[]
 }, input: Input): Notes {
   if (sensitive(input.message) || data?.type === 'secret') return { facts: [], summary: '', secret: true }
   if (!Array.isArray(data?.facts)) throw new Error('Invalid memory response.')
@@ -127,6 +127,7 @@ export function parseNotes(data: Partial<Query> & {
     const person = line(f.person) || (data.scope !== 'topic' && quoted(quote, subject) ? subject : '')
     const item: Observation = {
       about, key, quote, text, kind: flow ? 'payment' : kind as Observation['kind'], flow,
+      matchesTopic: typeof f.matchesTopic === 'boolean' ? f.matchesTopic : data.type === 'mixed' && singlePayment,
       replaces: resolve(line(f.replaces)), action: f.action === 'repeat' ? 'none' : f.action as Observation['action'],
       oldLine: line(f.oldLine, 8192), confidence: 1, reason: 'From your message.',
       person: person.replaceAll('_', ' '), role: line(f.role), currency: line(f.currency), amount: line(f.amount),
@@ -156,7 +157,7 @@ export function parseNotes(data: Partial<Query> & {
     const embedded = flow && (data.type === 'mixed' || /[?？]/.test(input.message))
     const source = embedded && quoted(input.message, quote) ? quote : message
     const price = resolve(line(f.price))
-    const rate = f.quantity && data.facts.find(r => r?.kind === 'rate' && r.amount === f.amount)
+    const rate = line(f.quantity) && data.facts.find(r => r?.kind === 'rate' && r.amount === f.amount)
     const checked = ground(item, { ...input, message: source, singlePayment, singleFact: data.facts.length === 1,
       correction: correction && !breakdown, priceQuote: rate ? line(rate.quote) : '',
       quantity: line(f.quantity), returned: kind === 'return', price })

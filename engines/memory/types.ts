@@ -22,6 +22,7 @@ export interface Query {
 
 export interface Observation extends Measures {
   quantity?: number
+  matchesTopic?: boolean
   when?: string
   validFrom?: string
   validUntil?: string

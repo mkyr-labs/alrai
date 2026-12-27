@@ -69,7 +69,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const deferred = !privateTurn && ['[STATUS]', '[INCOME]', '[EXPENSE]'].includes(marker)
   // Ranked chat context can omit older receipts for the same topic.
   // Let the classifier select IDs from the full period, not just top hits.
-  if (marker === '[INCOME]' || marker === '[EXPENSE]') {
+  if (marker === '[INCOME]' || marker === '[EXPENSE]' || /[?？]/.test(message) && period(message, at, true)?.from) {
     const range = period(message, at, true)
     const known = new Set(context.facts.map(f => f.id))
     for (const f of memory.evidence(memory.mapPages())) {

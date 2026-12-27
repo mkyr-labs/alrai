@@ -200,17 +200,22 @@ export class Memory {
     transaction(this.db, () => {
       this.db.prepare('INSERT INTO summaries VALUES (?,?,?,?)').run(turn.id, turn.session, turn.at, notes.summary)
       const mention = this.db.prepare('INSERT OR IGNORE INTO mentions SELECT ?,id FROM facts WHERE id=?')
+      const query = notes.query
+      const reviewed = new Set(context.facts.map(f => f.id))
       for (const item of notes.facts) {
         const key = this.observe(turn, item, context, map)
         if (key === 'overlap') notes.paymentIssue = 'overlap'
-        else if (key) mention.run(turn.id, key)
+        else if (key) {
+          mention.run(turn.id, key)
+          reviewed.add(key)
+          if (query?.scope === 'topic' && item.matchesTopic) query.matches?.push(key)
+        }
         else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue ??= 'target'
       }
       // Compute after observation, in the same transaction as the turn.
       // The member, the transcript and Forget must see the same inputs.
-      const query = notes.query
       if (!notes.paymentIssue && query && query.operation !== 'remember' && query.operation !== 'recall') {
-        const result = calculation(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()))
+        const result = calculation(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()), reviewed)
         if (result) {
           turn.answer = result.answer
           notes.usedFacts = result.ids

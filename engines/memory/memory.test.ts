@@ -255,6 +255,35 @@ test('two receipts retain their own dates, names and quotes through a date clari
   assert.equal(localDay(memory.facts()[0]!.validFrom), '2027-02-05')
 })
 
+test('category totals classify same-turn payments and never add a truncated list', async t => {
+  const { memory } = fixture(t)
+  const figma = 'Paid Figma £50 today.'
+  await moneyChat(memory, figma, [payment(figma, '50', 'today', 'expense')])
+  const canva = 'Paid Canva £30 today.'
+  const train = 'Train ticket £15.'
+  const request = 'What did I spend on software this month?'
+  const query = { operation: 'expense', scope: 'topic', subject: 'software' }
+  const result = await moneyChat(memory, [canva, train, request].join(' '), [
+    { ...payment(canva, '30', 'today', 'expense'), matchesTopic: true },
+    { ...payment(train, '15', '', 'expense'), matchesTopic: false }
+  ], { ...query, type: 'mixed', request, matches: ['1'] }, '[EXPENSE]')
+  assert.equal(result.answer.split('\n')[0], '£80')
+  for (let i = 1; i <= 28; i++) {
+    const text = 'Software tool number ' + i + ' cost £' + i + ' today, paid by card on the business account.'
+    await moneyChat(memory, text, [{ ...payment(text, String(i), 'today', 'expense'), key: 'tool' + i }])
+  }
+  const ask = (message: string) => chat(memory, message, 'money', {
+    async complete(task, prompt) {
+      if (task === 'chat') return 'You bought several tools.'
+      const { known } = JSON.parse(prompt.split('\n').at(-1)!)
+      const matches = known.filter((f: { text: string }) => f.text.includes('tool number')).map((f: { id: string }) => f.id)
+      return JSON.stringify({ ...query, type: 'question', matches, facts: [] })
+    }
+  })
+  assert.equal((await ask(request)).answer.split('\n')[0], '£406')
+  assert.doesNotMatch((await ask('My total for software tools')).answer, /£/)
+})
+
 test('category answers survive and mixed totals include the payment just reported', async t => {
   const { memory } = fixture(t)
   for (const [quote, amount] of [['£45 on train tickets', '45'], ['£300 on a camera', '300']] as const) {
