@@ -194,6 +194,7 @@ export class Memory {
           if (query?.scope === 'topic' && item.matchesTopic) query.matches?.push(key)
         }
         else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue ??= 'target'
+        else notes.missingFact = true
       }
       // Compute after observation, in the same transaction as the turn.
       // The member, the transcript and Forget must see the same inputs.
@@ -213,6 +214,7 @@ export class Memory {
         turn.notice = approvalNotice(created)
         this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE turn=?').run(turn.id)
       }
+      if (notes.missingFact) turn.notice = 'I couldn’t verify every detail. Could you repeat the missing part?'
       const uncertain = this.facts().find(f => f.turn === turn.id && f.kind === 'undated' &&
         !context.facts.some(old => old.kind === 'undated' && old.amount === f.amount &&
           old.currency === f.currency && old.flow === f.flow && old.person === f.person))

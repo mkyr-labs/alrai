@@ -60,7 +60,7 @@ export function parseNotes(data: Partial<Query> & {
   const resolve = (ref: string) => input.context.facts[Number(ref) - 1]?.id ?? ref
   const transfers = data.facts.filter(f => ['income', 'expense', 'refund', 'return'].includes(line(f?.kind)))
   const record = data.type ? ['mixed', 'statement', 'correction'].includes(data.type) :
-    data.facts.length > 0 && (!data.operation || data.operation === 'remember' || data.operation === 'status' && transfers.length > 0)
+    data.facts.length > 0 && (!data.operation || data.operation === 'remember' || data.operation === 'status')
   const operation = record && data.type !== 'mixed' ? 'remember' : data.operation ?? 'recall'
   if (!operations.enum.includes(operation)) throw new Error('Invalid memory operation.')
   const request = line(data.request, 4000)
@@ -81,6 +81,7 @@ export function parseNotes(data: Partial<Query> & {
   if (!record) {
     if (data.type || /[?？]/.test(input.message)) notes.summary = ''
     if (possiblePayment && data.type && !messageTypes.enum.includes(data.type)) notes.paymentIssue = 'details'
+    if (data.type && !messageTypes.enum.includes(data.type) && data.facts.length) notes.missingFact = true
     return notes
   }
   // Keep the task out of fallback wording even when the quote is too short.
@@ -106,16 +107,16 @@ export function parseNotes(data: Partial<Query> & {
     if (!kinds.enum.includes(kind)) continue
     const key = line(f.key) || line(f.person) || kind
     const text = line(f.text)
-    const quote = line(f.quote)
+    const raw = line(f.quote)
+    const quote = data.type === 'mixed' && request && raw.includes(request) && raw !== request
+      ? raw.replace(request, '').trim() : raw
     if (!text || !quote || sensitive(text) || /[?？]/.test(quote)) continue
     const flow = kind === 'return' ? 'income' : kind === 'income' || kind === 'expense' || kind === 'refund' ? kind : null
-    // A payment clause may be embedded in the task itself. Validate it
-    // against the original message before removing any request wording.
-    if (!flow) {
-      if (data.operation === 'status' || !message || data.type !== 'mixed' && /[?？]\s*$/.test(message)) continue
-      if (data.type === 'mixed' && message === input.message && quoted(quote, message)) continue
-      if (message.split(/(?<=[.!?。！？])\s*/).some(part => /[?？]$/.test(part) && quoted(part, quote))) continue
-    }
+    // A statement can be embedded inside a request, even when the
+    // provider copies the whole message into request. Only use its clause.
+    const embedded = data.type === 'mixed' || /[?？]/.test(input.message)
+    if (embedded && quoted(quote, input.message)) continue
+    if (request && quoted(quote, request) && data.type === 'mixed') continue
     let about: string
     // Providers sometimes express a new Map branch as a rooted path.
     // Strip only its root marker. mapPath still checks every component.
@@ -154,7 +155,6 @@ export function parseNotes(data: Partial<Query> & {
       }
     }
     if (!flow && item.action === 'change' && !item.replaces && !item.oldLine) item.action = 'add'
-    const embedded = flow && (data.type === 'mixed' || /[?？]/.test(input.message))
     const source = embedded && quoted(input.message, quote) ? quote : message
     const price = resolve(line(f.price))
     const rate = line(f.quantity) && data.facts.find(r => r?.kind === 'rate' && r.amount === f.amount)
@@ -170,6 +170,7 @@ export function parseNotes(data: Partial<Query> & {
   if (transfers.length > notes.facts.filter(f => f.kind === 'payment' || f.kind === 'undated').length) {
     notes.paymentIssue ??= 'details'
   }
+  if (!notes.facts.length || notes.facts.length < data.facts.length) notes.missingFact = true
   // Keep the member's other clauses available for recall even if the
   // classifier misses a fact. Never turn the paragraph into a Map line.
   if (data.type) notes.summary = (data.type === 'statement' && !/[?？]/.test(message) && notes.facts.length

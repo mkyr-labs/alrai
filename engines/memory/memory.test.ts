@@ -555,6 +555,21 @@ test('a day reply resolves the previous turn even when a name was added or the r
   assert.equal(localDay(memory.facts()[0]!.validFrom), '2027-05-14')
 })
 
+test('a status label or an embedded question cannot silently discard a personal detail', async t => {
+  const { memory } = fixture(t)
+  const editor = 'My editor is Ines'
+  const accountant = 'Tomas is my accountant'
+  const fact = (text: string) => ({ kind: 'detail', key: text, text, quote: text, about: 'map:team', action: 'add' })
+  await moneyChat(memory, editor + ', can you note it?', [fact(editor)],
+    { type: 'statement', operation: 'status' }, '[STATUS]')
+  const message = 'Can you note that ' + accountant + '?'
+  await moneyChat(memory, message, [fact(accountant)], { type: 'mixed', request: message, operation: 'status' })
+  assert.deepEqual(memory.facts().map(f => f.text), [accountant, editor])
+  const missed = await moneyChat(memory, 'Our deadline is Friday.', [fact('Our deadline is Monday.')])
+  assert.match(missed.notice!, /repeat/)
+  assert.equal(memory.facts().length, 2)
+})
+
 test('a writing request is answered before extraction and never becomes a fact', async t => {
   const { memory } = fixture(t)
   const request = 'Write me a short plan for my podcast.'

@@ -91,13 +91,13 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     notes = await extract(ai, input, signal)
   } catch {
     notes = { facts: [], summary: '' }
-    if (!signal?.aborted) warning = 'I couldn’t check this message for new details.'
+    if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }
   const query = notes.query
   if (query?.operation === 'status' || marker === '[STATUS]') {
     // The extraction classifier sometimes mistakes a business status
     // question for an approval check. Keep an actual answer intact.
-    if (marker === '[STATUS]') answer = notes.facts.length || notes.paymentIssue
+    if (marker === '[STATUS]') answer = notes.facts.length || notes.paymentIssue || notes.missingFact
       ? 'Understood.' : approval(memory, context.facts, message, query?.subject)
     delete notes.query
   } else if (query) {

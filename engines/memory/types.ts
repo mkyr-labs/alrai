@@ -39,6 +39,7 @@ export interface Observation extends Measures {
 }
 
 export interface Notes {
+  missingFact?: boolean
   paymentIssue?: 'target' | 'details' | 'overlap'
   secret?: boolean
   query?: Query
