@@ -21,6 +21,16 @@ interface Source {
 export function ground(item: Observation, input: Source) {
   const { message, at, context, currency } = input
   if (!quoted(message, item.quote)) return
+  // A date clarification can complete the previous transfer without
+  // requiring its amount to be repeated or inferred a second time.
+  const pending = context.facts.find(f => f.kind === 'undated' && f.id === item.replaces)
+  if (pending && item.action === 'change' && pending.flow && pending.amount) {
+    const range = period(message, at, true)
+    if (!range?.from || range.from !== range.until || range.from > localDay(at)) return
+    return { ...item, kind: 'payment' as const, validFrom: range.from, validUntil: '',
+      about: pending.about, key: pending.key, amount: pending.amount, flow: pending.flow,
+      currency: pending.currency, person: pending.person, text: pending.text, oldLine: '' }
+  }
   const original = numbers(message)
   const amount = minor(item.amount ?? '')
   // A change can have a second clause. Keep the source together when the
@@ -30,7 +40,6 @@ export function ground(item: Observation, input: Source) {
     item.text = item.quote = message
   }
   const evidence = numbers(item.quote)
-  const isPayment = item.kind === 'payment'
   const supported = (number: ReturnType<typeof numbers>[number]) =>
     original.some(n => n.amount === number.amount && n.unit === number.unit)
   if (!evidence.every(supported)) return
@@ -42,9 +51,22 @@ export function ground(item: Observation, input: Source) {
   item.currency = supplied.find(u => u === requested) ?? (supplied.length === 1 ? supplied[0] : null)
   if (item.kind === 'currency' && !item.currency) return
   if (evidence.some(n => n.unit === '%') && item.amount) item.kind = 'percent'
-  const monetary = item.kind === 'payment' || item.kind === 'rate'
-  const value = minor((item.amount ?? '').replace(/[{}%]/g, ''))
+  const isPayment = item.kind === 'payment'
+  if (!isPayment) item.flow = null
+  let monetary = item.kind === 'payment' || item.kind === 'rate'
+  let value = minor((item.amount ?? '').replace(/[{}%]/g, ''))
+  if (!value && monetary && supplied.length === 1) {
+    const amounts = evidence.filter(n => !n.unit && n.amount)
+    if (amounts.length === 1) value = amounts[0]!.amount
+  }
   item.amount = value && evidence.some(n => n.amount === value && (!n.unit || item.kind === 'percent' && n.unit === '%')) ? value : null
+  // A frequency or clock time can be labelled a rate. Keep its actual
+  // wording as a plain detail, never a fee or transfer.
+  if (item.kind === 'rate' && !item.amount && !supplied.length) {
+    item.kind = 'detail'
+    item.text = item.quote
+    monetary = false
+  }
   if (monetary && !item.amount) return
   if (monetary) item.currency ||= currency || null
   if (!monetary && item.kind !== 'currency') item.currency = null
@@ -53,8 +75,9 @@ export function ground(item: Observation, input: Source) {
   const start = item.validFrom
   const end = item.validUntil
   if (isPayment) {
-    const range = period(item.quote, at, true) ?? period(message, at, true)
-    const day = range?.from ?? (start || localDay(at))
+    const when = item.when && quoted(message, item.when) ? item.when : ''
+    const range = (when ? period(when, at, true) : undefined) ?? period(item.quote, at, true) ?? period(message, at, true)
+    const day = range?.from ?? (when ? '' : start || localDay(at))
     if (!day || (range && range.until !== day) || day > localDay(at) || (!range && day !== localDay(at))) {
       item.kind = 'undated'
       item.validFrom = ''
@@ -81,6 +104,7 @@ export function ground(item: Observation, input: Source) {
     person && f.person && words(f.person) === words(person))
   const ref = item.replaces && cited.length === 1 ? cited[0]!.id : item.replaces
   const prior = named ?? context.facts.find(f => f.id === ref && item.action !== 'add' &&
+    (!isPayment || f.flow === item.flow) &&
     (sameKind(f) || (item.kind === 'person' && f.kind === 'rate' && person && f.person && quoted(f.person, person))) &&
     (f.key === item.key || words(f.text) === words(item.oldLine)))
   if (prior) {
@@ -124,6 +148,7 @@ export function ground(item: Observation, input: Source) {
     const next = evidence.find(v => v.amount === item.amount && v.unit === old?.unit)
     if (old && next) item.text = prior.text.replace(old.raw, next.raw)
   }
+  if (item.role && !quoted(item.text, item.role) && quoted(item.quote, item.role)) item.text = item.quote
   if (item.person && !quoted(item.text, item.person)) item.text = item.person + ' — ' + item.text
   // A repeated, quoted value of a specific property needs no second
   // approval, even when the provider changed its surrounding prose.

@@ -10,13 +10,14 @@ export interface Measures {
 }
 
 export interface Query {
-  operation: 'remember' | 'recall' | 'income' | 'expense' | 'percent' | 'status'
+  operation: 'remember' | 'recall' | 'rate' | 'income' | 'expense' | 'percent' | 'status'
   from?: string
   until?: string
   subject?: string
 }
 
 export interface Observation extends Measures {
+  when?: string
   validFrom?: string
   validUntil?: string
   about: string

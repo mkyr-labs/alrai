@@ -57,9 +57,10 @@ export function samePayment(fact: Fact, text: string) {
 
 export function calculation(query: Query, versions: Fact[], at: string, message: string, currency: string) {
   const facts = selectVersions(versions, at, query.until || query.from)
-  if (query.operation === 'recall' && query.from) {
+  if (query.operation === 'rate' && query.from) {
     const prices = facts.filter(f => f.kind === 'rate' && f.amount && f.person &&
-      message.toLowerCase().includes(f.person.toLowerCase()) &&
+      (query.subject ? f.person.toLowerCase().includes(query.subject.toLowerCase()) :
+        message.toLowerCase().includes(f.person.toLowerCase())) &&
       (f.validUntil || versions.some(v => v.replacedBy === f.id)))
     if (prices.length === 1) {
       const rate = prices[0]!

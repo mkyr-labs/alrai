@@ -1,11 +1,16 @@
 import { clockStyle, localDay } from '@alrai/kit/day'
-import type { Fact, Query } from './types.ts'
+import type { Fact } from './types.ts'
 
 const locales = ['en', 'de', 'fr', 'es', 'it', 'pt', 'nl']
+const shortMonths = new Map<string, number>()
 const months = new Map<string, number>(), weekdays = new Map<string, number>()
 for (const locale of locales) {
   const format = new Intl.DateTimeFormat(locale, { month: 'long' })
   for (let i = 0; i < 12; i++) months.set(format.format(new Date(2024, i, 1)).toLowerCase(), i)
+  if (locale === 'en' || locale === 'de') {
+    const short = new Intl.DateTimeFormat(locale, { month: 'short' })
+    for (let i = 0; i < 12; i++) shortMonths.set(short.format(new Date(2024, i, 1)).toLowerCase().replace('.', ''), i)
+  }
   const day = new Intl.DateTimeFormat(locale, { weekday: 'long' })
   for (let i = 0; i < 7; i++) weekdays.set(day.format(new Date(2024, 0, 7 + i)).toLowerCase(), i)
 }
@@ -50,7 +55,8 @@ export function period(text: string, at: string, payment = false): Period | unde
   const weekday = words.map(w => weekdays.get(w)).find(d => d !== undefined)
   if (weekday !== undefined) {
     let offset = (today.getDay() - weekday + 7) % 7
-    if (offset === 0 && /\b(last|letzten)\b/i.test(text)) offset = 7
+    if (/\b(next|nächsten)\b/i.test(text)) offset -= 7
+    else if (offset === 0 && /\b(last|letzten)\b/i.test(text)) offset = 7
     return one(localDay(at, -offset))
   }
   for (const locale of locales) {
@@ -71,11 +77,14 @@ export function period(text: string, at: string, payment = false): Period | unde
   const year = text.match(/(?<![£€$\d])\b(?:19|20)\d{2}\b(?!\s*(?:[£€$]|[A-Z]{3}\b))/)?.[0]
   for (const match of text.matchAll(/\p{L}+/gu)) {
     const name = match[0]
-    const month = months.get(name.toLowerCase())
-    if (month === undefined) continue
+    const long = months.get(name.toLowerCase())
+    if (long === undefined && !shortMonths.has(name.toLowerCase())) continue
     const before = text.slice(0, match.index).match(/(?:^|[^\d£$€.,])(\d{1,2})(?:st|nd|rd|th|\.)?\s+$/i)
     const after = text.slice(match.index + name.length).match(/^\s+(\d{1,2})(?:st|nd|rd|th)?\b/i)
     const day = Number(before?.[1] ?? after?.[1])
+    // Only a complete day and month can use an abbreviation.
+    const month = long ?? (day ? shortMonths.get(name.toLowerCase()) : undefined)
+    if (month === undefined) continue
     if (name.toLowerCase() === 'may' && !day && !year && !/\b(?:in|from|for|during|until|since|of)\s+May\b/.test(text)) continue
     const target = year ? Number(year) : y - Number(payment && month > m)
     if (day) return exact(target, month, day)
@@ -89,22 +98,10 @@ export function period(text: string, at: string, payment = false): Period | unde
   if (year && (!payment || /\b(?:in|im|jahr)\s+(?:19|20)\d{2}\b/i.test(text))) return { from: year + '-01-01', until: year + '-12-31' }
 }
 
-export function requestedPeriod(query: Query, text: string, at: string) {
-  const range = period(text, at)
-  if (range) {
-    if (!range.from) return false
-    query.from = range.from
-    query.until = range.until
-  } else {
-    query.from = query.until = ''
-  }
-  return true
-}
-
 export function supportedDay(day: string, text: string, at: string) {
   if (!validDay(day)) return false
   const range = period(text, at)
-  return range ? day === range.from || text.includes(day) : day === localDay(at)
+  return range ? day === range.from || day === range.until || text.includes(day) : day === localDay(at)
 }
 
 export function midnight(day: string) {

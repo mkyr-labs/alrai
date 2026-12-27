@@ -14,7 +14,7 @@ export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
 export { calculation, currencyFor } from './money.ts'
-export { period, requestedPeriod } from './dates.ts'
+export { period } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
@@ -81,7 +81,7 @@ export class Memory {
       }
       return true
     }).map(s => s.fact))
-    return facts.filter(f => f.replacedBy ? true : !stale.has(f.id))
+    return facts.filter(f => f.replacedBy || !stale.has(f.id))
   }
 
   suggestions(): Suggestion[] {
@@ -92,7 +92,8 @@ export class Memory {
     const row = this.db.prepare("SELECT status,about,afterText FROM suggestions WHERE fact=? ORDER BY rowid DESC").get(fact)
     if (row?.status === 'pending') return 'Waiting for your OK: ' + label(String(row.about)) + '.'
     const page = row && readPage(this.home, String(row.about))
-    if (page && row?.status === 'accepted' && row.afterText && matchStatement(page.text, [row.afterText])) {
+    if (page && row?.status === 'accepted' && row.afterText &&
+        this.evidence([page]).some(f => f.id === fact && !f.replacedBy)) {
       return 'Saved to ' + label(String(row.about)) + '.'
     }
     return 'I can’t confirm that on your Map.'
@@ -144,9 +145,17 @@ export class Memory {
   recent(session: string, forPrompt = false) {
     const at = now(this.home)
     const forgotten = this.db.prepare("SELECT 1 FROM state WHERE name='forgotten:' || ?")
-    return turns(this.home, session, this.warn)
-      .filter(t => Date.parse(t.at) <= Date.parse(at) && !(forPrompt && forgotten.get(t.id))).slice(-6)
-      .map(t => ({ at: t.at, day: localDay(t.at), user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
+    const exists = this.db.prepare('SELECT 1 FROM facts WHERE id=?')
+    const recent: Turn[] = []
+    for (const t of turns(this.home, session, this.warn).reverse()) {
+      if (Date.parse(t.at) > Date.parse(at)) continue
+      // An answer may repeat any supplied fact, even without an explicit citation.
+      if (forPrompt && (forgotten.get(t.id) || t.links.some(link =>
+        link.startsWith('memory:f') && !exists.get(link.slice('memory:'.length))))) continue
+      recent.unshift(t)
+      if (recent.length === 6) break
+    }
+    return recent.map(t => ({ at: t.at, day: localDay(t.at), user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
   }
 
   recall(question: string, budget = 2000, related?: Related, recent: Pick<Turn, 'user' | 'answer'>[] = [], day?: string) {
@@ -190,6 +199,13 @@ export class Memory {
     const payment = item.kind === 'payment' || item.kind === 'undated'
     const target = current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id) &&
       (f.kind === 'payment' || f.kind === 'undated') === payment)
+    if (target?.kind === 'undated' && item.kind === 'payment' && item.action === 'change') {
+      const text = localDay(start) + ' — ' + target.text
+      this.db.prepare("UPDATE facts SET kind='payment', validFrom=?, lastSeen=?, source=?, turn=? WHERE id=?")
+        .run(start, at, 'chat:' + turn.session, turn.id, target.id)
+      this.propose(target.id, 'add', '', item.reason, false, text)
+      return target.id
+    }
     const change = item.action === 'change' || item.action === 'remove'
     const additional = item.action === 'add' && !target
     let key = target?.key ?? normalize(item.key)
@@ -302,14 +318,6 @@ export class Memory {
     transaction(this.db, () => {
       const fact = this.facts(true).find(f => f.id === key)
       if (!fact) throw new Error('Unknown fact.')
-      // A fact may have been visible to a reply without being cited by the model.
-      // Keep these dependencies separate from unrelated user statements.
-      const hide = this.db.prepare("INSERT OR IGNORE INTO state(name,value) VALUES (?, '1')")
-      for (const session of sessions(this.home, this.warn)) {
-        for (const turn of turns(this.home, session.last.session, this.warn)) {
-          if (turn.links.includes('memory:' + key)) hide.run('forgotten:' + turn.id)
-        }
-      }
       // Keep the original transcript visible to the member. Never feed these turns back to a model.
       this.db.prepare(`INSERT OR IGNORE INTO state(name,value)
         SELECT 'forgotten:' || turn, '1' FROM mentions WHERE fact=?`).run(key)
