@@ -77,7 +77,8 @@ function csv<T>(rows: T[], keys: (keyof T & string)[]) {
     if (/^\s*[=+@-]/u.test(s)) s = "'" + s
     return /[",\r\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s
   }
-  return [keys.join(','), ...rows.map(row => keys.map(k => cell(row[k])).join(','))].join('\r\n') + '\r\n'
+  // Excel uses the UTF-8 marker to recognize accented names when opening a CSV.
+  return '\ufeff' + [keys.join(','), ...rows.map(row => keys.map(k => cell(row[k])).join(','))].join('\r\n') + '\r\n'
 }
 
 class Store {
