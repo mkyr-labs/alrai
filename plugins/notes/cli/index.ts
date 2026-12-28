@@ -54,8 +54,9 @@ export function runNotes(home: string, args: string[], json: boolean) {
       return output(notes(home, { command, id, ...values, version: values.version ?? '' }))
     }
     case 'append': {
-      const { id, values, second } = parse({ version: string }, 2)
-      return output(notes(home, { command, id, version: values.version ?? '', text: second }))
+      const { id, values, second } = parse({ version: string, text: string },
+        rest.some(arg => arg === '--text' || arg.startsWith('--text=')) ? 1 : 2)
+      return output(notes(home, { command, id, version: values.version ?? '', text: values.text ?? second }))
     }
     case 'tag': {
       const { id, values, second } = parse({ version: string, remove: flag }, 2)

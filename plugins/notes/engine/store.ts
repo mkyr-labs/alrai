@@ -14,9 +14,9 @@ export function withNotes<T>(home: string, run: (db: DB) => T) {
   const db = database(home, file)
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS notes(
-      file TEXT PRIMARY KEY, trash INTEGER, stamp TEXT, created TEXT,
+      file TEXT PRIMARY KEY, trash INTEGER, stamp TEXT, sortKey TEXT,
       archived INTEGER, pinned INTEGER, summary TEXT, words TEXT);
-      CREATE INDEX IF NOT EXISTS newest ON notes(trash, created DESC);
+      CREATE INDEX IF NOT EXISTS newest ON notes(trash, sortKey DESC);
       CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, summary TEXT, proposal TEXT);`)
     return transaction(db, () => run(db))
   } finally { db.close() }
@@ -65,7 +65,10 @@ function refresh(home: string, db: DB, trash: boolean) {
       if (old.get(file) !== stamp) {
         const note = open(home, entry.name.slice(0, -3), trash).note
         const words = [note.title, ...note.tags, note.text].join(' ').toLowerCase()
-        put.run(file, +trash, stamp, note.created, +note.archived, +note.pinned, JSON.stringify(summary(note)), words)
+        // A frozen clock can give several notes the same creation instant.
+        // Break ties by file creation order, independent of the directory scan.
+        const sortKey = (note.created ?? '') + '/' + String(stat.birthtimeNs).padStart(20, '0')
+        put.run(file, +trash, stamp, sortKey, +note.archived, +note.pinned, JSON.stringify(summary(note)), words)
       }
       old.delete(file)
     } catch (error) {
@@ -88,8 +91,11 @@ export function list(home: string, db: DB, filters: Filters, query?: string): Su
   const values: (number | string)[] = [+trash]
   if (archived !== undefined) { conditions.push('archived=?'); values.push(+archived) }
   if (filters.pinned !== undefined) { conditions.push('pinned=?'); values.push(+filters.pinned) }
-  for (const word of words) { conditions.push('instr(words,?)>0'); values.push(word) }
-  const rows = db.prepare('SELECT summary FROM notes WHERE ' + conditions.join(' AND ') + ' ORDER BY created DESC, rowid DESC')
+  if (words.length) {
+    conditions.push('NOT EXISTS (SELECT 1 FROM json_each(?) WHERE instr(words, value)=0)')
+    values.push(JSON.stringify(words))
+  }
+  const rows = db.prepare('SELECT summary FROM notes WHERE ' + conditions.join(' AND ') + ' ORDER BY sortKey DESC')
     .all(...values)
   return rows.map(row => JSON.parse(String(row.summary)) as Summary)
     .filter(note => tag === undefined || note.tags.some(t => t.toLowerCase() === tag))
