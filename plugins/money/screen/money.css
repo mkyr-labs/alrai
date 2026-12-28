@@ -31,6 +31,8 @@
 .money .empty { margin: 32px var(--pad); padding: 44px 20px; font-size: 13px; }
 .money .empty strong { font-size: 16px; }
 .money .empty .btn { margin-top: 16px; }
+.money .empty .btn svg { margin: 0; color: inherit; }
+.money .empty p { margin-top: 6px; }
 .money-start { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
 .money .empty > svg { margin-bottom: 12px; }
 .money-scroll { flex: 1; min-height: 132px; overflow-y: auto; scrollbar-width: thin; overflow-anchor: none; }

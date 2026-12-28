@@ -33,6 +33,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
   const [trash, setTrash] = useState(false)
   const [group, setGroup] = useState<Group>()
   const [entries, setEntries] = useState<Entry[]>([])
+  const [first, setFirst] = useState(false)
   const [totals, setTotals] = useState<Total[]>([])
   const [edit, setEdit] = useState<Entry | "new">()
   const [defaults, setDefaults] = useState<Suggestions>()
@@ -44,6 +45,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
   const [ledgerKey, resetFilters] = useState(0)
   const reload = () => update(n => n + 1)
   const filename = file?.path.split(/[\\/]/).at(-1)
+  const reversed = !trash && !!period.from && !!period.to && period.from > period.to
   useEffect(() => { setView?.(trash ? "Trash" : tab) }, [setView, tab, trash])
   useEffect(() => {
     if (!file) return
@@ -68,12 +70,21 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
     if (busy || tab === "Import CSV") return
     let current = true
     fail("")
+    if (reversed) {
+      setLoading(false)
+      return
+    }
     const ledger = tab === "Entries"
-    const args = ledger ? { ...period, trash } : group ? { ...period, by: group } : period
-    run(ledger ? "list" : "totals", args).then(data => {
+    const args = trash ? { trash: true } : ledger || !group ? period : { ...period, by: group }
+    run(ledger ? "list" : "totals", args).then(async data => {
       if (!current) return
-      if (ledger) setEntries((data as Entry[]).reverse())
-      else setTotals(data as Total[])
+      if (ledger) {
+        const rows = data as Entry[]
+        const empty = !trash && !rows.length && !(await run("suggestions"))
+        if (!current) return
+        setFirst(empty)
+        setEntries(rows.reverse())
+      } else setTotals(data as Total[])
     }).catch(e => {
       if (!current) return
       fail(message(e))
@@ -81,7 +92,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
       setTotals([])
     }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [run, at, tab, period, trash, group, revision, busy])
+  }, [run, at, tab, period, trash, group, revision, busy, reversed])
 
   function navigate(next: Tab) {
     if (next !== tab) {
@@ -148,13 +159,14 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
       <span title={file.path}>Saved {file.exported} {file.exported === 1 ? "entry" : "entries"} to {filename}</span>
       {reveal && <button className="btn" onClick={() => reveal(filename).catch(e => setNotice(message(e)))}>Show in folder</button>}
       <button className="btn" onClick={() => setFile(undefined)}>Dismiss</button></div>}
-    {error && <div className="money-warning" role="alert">{error}
+    {error && !reversed && <div className="money-warning" role="alert">{error}
       <button className="btn" onClick={reload}>Try again</button></div>}
     {loading ? <div className="empty" role="status">Opening {tab.toLowerCase()}…</div>
       : tab === "Entries" ? <Ledger key={ledgerKey} rows={entries} dates={dates} period={period} trash={trash} busy={busy}
+        first={first} reversed={reversed}
         add={add} upload={() => navigate("Import CSV")}
         toggleTrash={() => { setTrash(!trash); setLoading(true) }} open={setEdit} restore={restore} reset={showAll} />
-      : tab === "Totals" ? <Totals rows={totals} group={group} select={setGroup} dates={dates} />
+      : tab === "Totals" ? <Totals rows={totals} group={group} select={setGroup} dates={dates} reversed={reversed} />
       : <Import run={run} change={change} busy={busy} finish={imported} />}
     {edit && <Edit item={edit === "new" ? undefined : edit} defaults={defaults}
       day={today} rows={entries} save={save} close={() => setEdit(undefined)} Editor={Editor} busy={busy} />}

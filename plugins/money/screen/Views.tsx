@@ -36,9 +36,11 @@ export function Dates({ period, today, select }: { period: Period, today: string
   </>
 }
 
-export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, reset, period, add, upload }: {
+const rangeError = <p role="alert" className="money-warning">The first day must be on or before the last day.</p>
+
+export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, reset, period, add, upload, first, reversed }: {
   rows: Entry[], dates: ReactNode, trash: boolean, toggleTrash(): void, busy: boolean,
-  add(): void, upload(): void,
+  add(): void, upload(): void, first: boolean, reversed: boolean,
   open(item: Entry): void, restore(item: Entry): void, reset(): void, period: Period
 }) {
   const [query, search] = useState("")
@@ -53,10 +55,10 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
     (!currency || currency === row.currency) && (!text ||
       [row.party, row.category, row.note, row.amount, number(row.amount), row.currency].join(" ").toLowerCase().includes(text))), [rows, kind, status, currency, text])
   function clear() { search(""); pickKind(""); pickStatus(""); pickCurrency("") }
-  const limited = text || active || Object.keys(period).length > 0
+  const limited = text || active || (!trash && !first && Object.keys(period).length > 0)
   return <>
     <div className="money-toolbar">
-      {dates}
+      {trash ? <strong>All dates</strong> : dates}
       <label className="money-search"><Mark name="search" /><input type="search" aria-label="Search entries"
         placeholder="Search" value={query} onChange={e => search(e.target.value)} /></label>
       <button className="btn" aria-expanded={filters} onClick={() => expand(!filters)}>
@@ -79,14 +81,16 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
       <button className="btn" onClick={clear} disabled={!text && !active}>Clear filters</button>
     </div>}
     {trash && <p className="money-info">Trash · These entries are excluded from totals and exports.</p>}
-    {!items.length ? <div className="empty">
+    {reversed ? rangeError : !items.length ? <div className="empty">
       <Mark name={trash ? "trash" : "ledger"} />
       <strong>{text || active ? "No matching entries" : trash ? "Trash is empty" : limited ? "No entries for this period" : "No entries yet"}</strong>
+      {first && !text && !active && <p>Add your first payment or import a bank file.</p>}
       {!trash && !text && !active && <div className="money-start">
         <button className="btn primary" disabled={busy} onClick={add}>+ New entry</button>
         <button className="btn" disabled={busy} onClick={upload}><Mark name="upload" />Import CSV</button>
       </div>}
-      {limited && <button className="btn" onClick={() => { clear(); reset() }}>Show all dates and entries</button>}
+      {limited && <button className="btn" onClick={() => { clear(); if (!trash) reset() }}>
+        {trash ? "Clear filters" : "Show all dates and entries"}</button>}
     </div> : <>
       <div className="money-grid money-head"><span>Date</span><span>Details</span><span>Category</span>
         <span>Amount</span><span /></div>
@@ -113,8 +117,8 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
   </>
 }
 
-export function Totals({ rows, group, select, dates }: {
-  rows: Total[], group?: Group, select(group?: Group): void, dates: ReactNode
+export function Totals({ rows, group, select, dates, reversed }: {
+  rows: Total[], group?: Group, select(group?: Group): void, dates: ReactNode, reversed: boolean
 }) {
   const sorted = useMemo(() => {
     if (group !== "category") return rows
@@ -131,7 +135,7 @@ export function Totals({ rows, group, select, dates }: {
           </button>)}
       </div>
     </div>
-    {!rows.length ? <div className="empty"><Mark name="totals" /><strong>No completed payments for this period</strong>
+    {reversed ? rangeError : !rows.length ? <div className="empty"><Mark name="totals" /><strong>No completed payments for this period</strong>
       Planned entries and transfers stay out of totals.
     </div> : <>
       <div className="money-total-grid money-head">
