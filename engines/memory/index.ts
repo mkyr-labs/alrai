@@ -208,13 +208,13 @@ export class Memory {
         turn.notice = approvalNotice(created)
         this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE turn=?').run(turn.id)
       }
-      if (notes.missingFact) turn.notice = 'I couldn’t verify every detail. Could you repeat the missing part?'
       const uncertain = this.facts().find(f => f.turn === turn.id && f.kind === 'undated' &&
         !context.facts.some(old => old.kind === 'undated' && old.amount === f.amount &&
           old.currency === f.currency && old.flow === f.flow && old.person === f.person))
-      if (uncertain) turn.notice = 'What day did that payment happen?'
-      if (notes.paymentIssue === 'target') turn.notice = 'Which payment did you mean?'
-      if (notes.paymentIssue === 'details') turn.notice = 'Could you repeat the payment amount and date?'
+      if (notes.paymentIssue === 'details') turn.notice ??= 'Could you repeat the payment amount and date?'
+      if (notes.paymentIssue === 'target') turn.notice ??= 'Which payment did you mean?'
+      if (uncertain) turn.notice ??= 'What day did that payment happen?'
+      if (notes.missingFact) turn.notice ??= 'I couldn’t verify every detail. Could you repeat the missing part?'
       append(this.home, turn)
     })
     this.refresh()

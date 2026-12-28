@@ -495,7 +495,7 @@ test('a status label or an embedded question cannot silently discard a personal 
   const message = 'Can you note that ' + accountant + '?'
   await moneyChat(memory, message, [fact(accountant)], { type: 'mixed', request: message, operation: 'status' })
   assert.deepEqual(memory.facts().map(f => f.text), [accountant, editor])
-  const missed = await moneyChat(memory, 'Our deadline is Friday.', [fact('Our deadline is Monday.')])
+  const missed = await moneyChat(memory, 'Our deadline is Friday.', [{ ...fact('Our deadline is Friday.'), text: '' }])
   assert.match(missed.notice!, /repeat/)
   assert.equal(memory.facts().length, 2)
 })

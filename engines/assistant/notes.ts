@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { currencies, dayReply, ground, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { dayReply, ground, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -74,14 +74,8 @@ export function parseNotes(data: Partial<Query> & {
     usedFacts: Array.isArray(data.usedFacts) ? data.usedFacts.map((ref: string) => resolve(ref)) : [],
     usedPages: Array.isArray(data.usedPages) ? data.usedPages : []
   }
-  // A malformed extraction mustn't silently lose a transfer. Never turn
-  // a task, a question or a quote from a previous turn into a receipt.
-  const possiblePayment = transfers.length && currencies(input.message).length &&
-    /\d/.test(input.message) && !/[?？]/.test(input.message)
   if (!record) {
     if (data.type || /[?？]/.test(input.message)) notes.summary = ''
-    if (possiblePayment && data.type && !messageTypes.enum.includes(data.type)) notes.paymentIssue = 'details'
-    if (data.type && !messageTypes.enum.includes(data.type) && data.facts.length) notes.missingFact = true
     return notes
   }
   // Keep the task out of fallback wording even when the quote is too short.
@@ -167,13 +161,16 @@ export function parseNotes(data: Partial<Query> & {
   }
   // Some providers echo older observations as well. Only ask about
   // missing current details, never about an unrelated prior turn.
-  const current = (f: Record<string, unknown>) => quoted(input.message, line(f?.quote))
+  const current = (f: Record<string, unknown>) => {
+    const quote = line(f?.quote)
+    return !/[?？]/.test(quote) && quoted(input.message, quote) && !quoted(request, quote)
+  }
   const expected = notes.facts.length ? transfers.filter(current) : transfers
   if (expected.length > notes.facts.filter(f => f.kind === 'payment' || f.kind === 'undated').length) {
     notes.paymentIssue ??= 'details'
   }
   const fresh = data.facts.filter(f => current(f) && f.action !== 'repeat')
-  if (!notes.facts.length || notes.facts.length < fresh.length) notes.missingFact = true
+  if (notes.facts.length < fresh.length) notes.missingFact = true
   // Keep the member's other clauses available for recall even if the
   // classifier misses a fact. Never turn the paragraph into a Map line.
   if (data.type) notes.summary = (data.type === 'statement' && !/[?？]/.test(message) && notes.facts.length
