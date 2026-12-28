@@ -49,7 +49,7 @@ Use the local CLI for private contact lookups, for example `alrai deals contact 
 
 Register a local stdio MCP server named `deals` using `node` with the absolute path to `plugins/deals/connector/index.ts` as its sole argument. Install [the skill](connector/SKILL.md) as `alrai-deals/SKILL.md` in your client's skills directory. Use the same data home for the connector and the CLI.
 
-The connector can read `overview` immediately. It returns IDs, versions, client kinds, deal stages, amounts, dates and IDs of due deals. Filter by one client using an ID or an unambiguous name. Lists and searches omit contact details.
+The connector can read `overview` immediately. It returns client names and types, deal titles and client names, IDs, versions, stages, amounts, dates and IDs of due deals. Filter by one client using an ID or an unambiguous name. Lists and searches omit email, phone, notes and timeline entries.
 
 If you explicitly ask chat for one client's email address or phone number, the `contact` tool can share just that field with your AI provider. It asks you to choose an ID if the name is ambiguous. Client notes and timeline entries stay private.
 

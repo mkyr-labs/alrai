@@ -95,8 +95,11 @@ export function runDeals(home: string, args: string[], json: boolean) {
   if (command === 'client') return detail(result as ClientDetail)
   if ('pipeline' in result && result.pipeline) {
     const groups = result.pipeline.filter(g => g.deals.length)
-    return ['Today  ' + result.today, 'Follow-ups due  ' + (result.due.join(', ') || 'None'),
-      ...groups.map(g => g.stage + '  ' + g.totals.map(t => t.amount).join(' · ')),
+    const due = new Set(result.due)
+    return ['Today  ' + result.today, 'Follow-ups due  ' + due.size,
+      ...groups.flatMap(g => [g.stage + '  ' + g.totals.map(t => t.amount).join(' · '),
+        ...g.deals.map(d => '  ' + [d.title, d.clientName, d.amount, due.has(d.id) && 'Follow up ' + d.followUp]
+          .filter(Boolean).join('  '))]),
       !groups.length && 'No deals yet.'].filter(Boolean).join('\n')
   }
   if ('deals' in result && result.deals) return result.deals.map(d =>

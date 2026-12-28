@@ -145,19 +145,20 @@ class Store {
       .sort((a, b) => a.followUp.localeCompare(b.followUp))
   }
 
-  // Keep free text out of every overview, even when filtered to one client.
-  // Only an explicit contact lookup can return an email address or phone.
+  // Names and titles identify deals in chat. Keep contact fields, notes and
+  // timeline entries out of the overview, even when filtered to one client.
   overview(client?: string) {
     const key = client === undefined ? undefined : this.client(client).id
     const rows = this.deals(key)
     const clients = this.clients().filter(c => !key || c.id === key)
-      .map(({ id, kind, version }) => ({ id, kind, version }))
+      .map(({ id, name, kind, version }) => ({ id, name, kind, version }))
     const groups = pipeline(rows).map(group => ({
       stage: group.stage,
       totals: group.totals.map(total => ({ ...total, amount: amount(total) })),
       deals: group.deals.map(deal => {
-        const { id, client, version, stage, valueMinor, currency, deliverBy, paymentDue, followUp } = deal
-        return { id, client, version, stage, valueMinor, currency, amount: amount(deal), deliverBy, paymentDue, followUp }
+        const { id, title, client, clientName, version, stage, valueMinor, currency, deliverBy, paymentDue, followUp } = deal
+        return { id, title, client, clientName, version, stage, valueMinor, currency,
+          amount: amount(deal), deliverBy, paymentDue, followUp }
       }),
     }))
     return { today: this.today, due: this.due(rows).map(d => d.id), clients, pipeline: groups }
