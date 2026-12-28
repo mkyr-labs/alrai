@@ -9,6 +9,7 @@ export type ScreenProps = {
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
   setNotice(text: string, undo?: () => void): void;
   setView(label: string): void;
+  focusAfterTrash(id: string): () => void;
   confirmPurge(item: { id: string; title: string; related?: string; purge(): Promise<unknown> }): void;
   Editor: ComponentType<{
     title: string; submit: string; children: ReactNode; save(): Promise<void>;

@@ -17,6 +17,7 @@ export type ScreenProps = {
   refresh(): Promise<void>;
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
   setNotice(text: string, undo?: () => void): void;
+  focusAfterTrash(id: string): () => void;
   confirmPurge(item: { id: string; title: string; related?: string; detail?: string; purge(): Promise<unknown> }): void;
   Editor: EditorComponent;
 };
@@ -70,7 +71,7 @@ function Details({ client, actions, open }: { client: ClientDetail; actions: Act
   </>;
 }
 
-export default function Deals({ run, reveal, at, refreshCount, busy, refresh, change, setNotice, Editor, setView, confirmPurge }:
+export default function Deals({ run, reveal, at, refreshCount, busy, refresh, change, setNotice, Editor, setView, confirmPurge, focusAfterTrash }:
   ScreenProps & { setView(label: string): void }) {
   const [tab, setTab] = useState<Tab>("Pipeline");
   useLayoutEffect(() => setView(tab), [tab, setView]);
@@ -174,9 +175,11 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
     } else notice(message, undo?.(row));
   };
   async function apply(input: Change, message: string, undo?: (saved: Entry) => Change) {
+    const focusNext = input.command === "restore" ? focusAfterTrash(input.id) : undefined;
     let saved: Entry;
     if (await change(async () => { saved = await execute(input) as Entry; })) {
       retry();
+      focusNext?.();
       notice(message, undo?.(saved!));
     }
   }

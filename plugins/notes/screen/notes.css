@@ -42,7 +42,7 @@
 .notes-row:is([aria-selected=true], [aria-current=true])::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--text); }
 .notes-row > div, .notes-row span { display: flex; align-items: center; gap: 6px; }
 .notes-preview { width: 100%; text-align: left; color: inherit; display: block; min-height: 44px; }
-.notes-trash-actions { margin-top: 6px; color: var(--text); }
+.notes-trash-actions { width: max-content; margin-top: 6px; color: var(--text); }
 .notes-trash-detail { display: flex; }
 .notes-row svg { width: 14px; height: 14px; }
 .notes-row strong, .notes-row small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -124,7 +124,6 @@
   .notes-screen .tabs { order: 0; }
   .notes-screen .tabs button { padding: 5px 8px; }
   .notes-body { grid-template-columns: 220px minmax(0, 1fr); }
-  .notes-row[role=listitem] { padding-inline: 12px; }
   .notes-reader article { padding: 12px 16px 32px; }
   .notes-reader h2 { font-size: 22px; }
   .notes-actions .icon-button { width: 32px; }

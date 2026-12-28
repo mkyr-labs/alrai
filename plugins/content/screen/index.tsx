@@ -15,7 +15,7 @@ const saved = {
   "script-write": "Script saved.", copy: "Piece and script copied.",
 };
 
-export default function ContentStudio({ run, at, refresh, setNotice, setView, busy, change, Editor, confirmPurge }: ScreenProps) {
+export default function ContentStudio({ run, at, refresh, setNotice, setView, busy, change, Editor, confirmPurge, focusAfterTrash }: ScreenProps) {
   const [view, setTab] = useState<View>("Ideas");
   useLayoutEffect(() => setView(view), [view, setView]);
   const [selected, focus] = useState("");
@@ -93,11 +93,13 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
     return await run(command, fields) as ChangeResult;
   }
   async function quick(input: Change, message: string, undo?: (result: Piece) => Change) {
+    const focusNext = trash && input.command === "restore" ? focusAfterTrash(input.id) : undefined;
     let result: Piece;
     const ok = await change(async () => { result = await apply(input); });
     if (ok) {
       if (input.command === "stage") nextStep.current = result!;
       reload();
+      focusNext?.();
       setNotice(message, undo ? () => quick(undo(result), "Change undone.") : undefined);
     }
   }
