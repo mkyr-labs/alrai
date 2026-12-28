@@ -64,12 +64,15 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
     </select></label>
     {channel}
   </div>;
+  const past = (action.kind === "plan" || action.kind === "schedule") && !!day && day < today;
   const date = <label>{action.kind === "posted" ? "Posted on" : "Planned day"}
     <span className="date-field">{displayDate(day)}
-      <input required type="date" min="1000-01-01" max={action.kind === "posted" ? today : "2999-12-31"}
+      <input required type="date" min={action.kind === "posted" ? "1000-01-01" : today}
+        max={action.kind === "posted" ? today : "2999-12-31"} aria-invalid={past}
         data-error={action.kind === "posted" ? "Choose today or an earlier posting day." : "Choose a valid date."}
         value={day} onClick={e => e.currentTarget.showPicker()} onChange={e => setDay(e.target.value)} />
     </span>
+    {past && <span role="alert">That day has passed. Pick today or later.</span>}
   </label>;
   const heading = <p className="cs-subject">{piece?.title}</p>;
   const target = { id: piece?.id ?? "", version: piece?.version };
@@ -143,7 +146,7 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
         <p className="cs-hint">Mark a piece ready in Pipeline or check your platform filter. Then choose a day to schedule it.</p>
       </Editor>;
       return <Editor {...editor} title="Schedule piece" submit="Save schedule" dirty={!!piece || day !== action.day}
-        disabled={busy || !piece} save={() => save({ command: "schedule", ...target, day })}>
+        disabled={busy || !piece || past} save={() => save({ command: "schedule", ...target, day })}>
         <label>Ready piece<select required value={selected} onChange={e => select(e.target.value)}>
           <option value="" disabled>Choose a piece</option>
           {action.ready.map(p => <option key={p.id} value={p.id}>{p.title} · {p.platform} · {formats[p.format!]}</option>)}
@@ -154,7 +157,7 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
     case "schedule": {
       const changed = day !== (action.piece.plannedDay ?? today) || platform !== action.piece.platform;
       return <Editor {...editor} title={action.piece.plannedDay ? "Edit schedule" : "Schedule piece"} submit="Save schedule"
-        dirty={changed} disabled={busy || (!!action.piece.plannedDay && !changed)}
+        dirty={changed} disabled={busy || past || (!!action.piece.plannedDay && !changed)}
         save={() => save({ command: "schedule", ...target, day, platform })}>
         {heading}<div className="cs-fields">{date}{channel}</div>{suggestions}
         <p className="cs-hint">This adds the piece to your calendar. You’ll publish it yourself.</p>
