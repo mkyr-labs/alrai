@@ -94,6 +94,20 @@ export async function correctPayment(tools: PluginTools, fix: { person: string, 
   } catch { return 'I couldn’t send that correction to Money.' }
 }
 
+// The rest of a part payment is usually already a deal. The member decides.
+async function earlierDeal(tools: PluginTools, client: string, request: string, session: string, turn: string) {
+  try {
+    const waiting = (await tools.pending?.('deals'))?.find(({ item }) => item.id !== request &&
+      item.summary.startsWith('Add ') && item.summary.toLowerCase().includes(' for ' + client.toLowerCase() + ' · '))
+    const output = await tools.call('deals', 'overview', { client }, session, turn)
+    const open = 'result' in output ? (output.result as { pipeline: { deals: { title: string, amount: string }[] }[] })
+      .pipeline.flatMap(group => group.deals)[0] : undefined
+    const known = open ? 'Deals already has ' + [client, open.title, open.amount].filter(Boolean).join(' · ') + '.' :
+      waiting && 'Also waiting: ' + waiting.item.summary + '.'
+    if (known && !sensitive(known)) return known + ' If this is the same job, cancel the new request.'
+  } catch { /* The new request is already safe in Deals. */ }
+}
+
 // If the first call only acknowledged a statement, the independent classifier
 // may still have verified one new transfer. Never turn a correction or repeat
 // into an addition, or bypass a plugin's approval requirement.
@@ -114,7 +128,7 @@ export async function proposeMissed(tools: PluginTools, fact: Observation, messa
   try {
     const result = await tools.call(plugin, 'add', args, session, turn)
     if ('pending' in result) return { pending: result.pending,
-      notice: debt ? undefined : await earlierPayment(tools, result.pending, session, turn, message) }
+      notice: debt ? await earlierDeal(tools, fact.person!, result.pending, session, turn) : await earlierPayment(tools, result.pending, session, turn, message) }
   } catch (error) {
     if (debt && error instanceof Error && error.message.startsWith('Client not found.')) return { notice: missingClient }
   }

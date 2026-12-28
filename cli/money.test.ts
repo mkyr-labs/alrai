@@ -307,3 +307,15 @@ test('chat identifies the earlier payment on a pending payer correction and an a
   assert.match(await say(repeated.quote, ['OK.'], [repeated]), /Adidas.*cancel/i)
   assert.equal(money(home, { command: 'list' }).length, 1)
 })
+
+test('a part payment flags the existing deal before the remaining amount can be counted twice', async t => {
+  const home = fixture(t)
+  await run(['map', 'set', 'business/finance', 'Currency: EUR'])
+  await run(['deals', 'client-add', 'Nike'])
+  await run(['deals', 'add', 'Video', '--client', 'Nike', '--stage', 'delivered', '--value', '2000', '--currency', 'EUR'])
+  const paid = { ...payment('Nike paid 500 today', '500', 'Nike'), action: 'partial' }
+  const due = { ...payment('1500 is still open', '1500', 'Nike'), kind: 'unpaid', action: 'add' }
+  const reply = await say(paid.quote + ', ' + due.quote, [income('Nike', '500')], [paid, due])
+  assert.equal(money(home, { command: 'pending' }).length, 1)
+  assert.match(reply, /Nike.*Video.*2,000\.00 EUR.*cancel/i)
+})
