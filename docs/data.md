@@ -39,6 +39,9 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 Notes keeps working documents separate from memory and the Map. Each UTF-8 file in `notes/*.md` holds its title, tags, creation time, pin and archive settings, and Markdown text. The filename without the extension is its ID. A hand edit changes the version. Run `alrai notes read ID` for the latest version before editing or appending. Delete moves the original file to `notes/.trash/`. Use `alrai notes list --trash` and `alrai notes restore ID` to recover it.
 
 `notes/notes.sqlite` holds a local search index and unapproved requests. List and search pick up file changes and rebuild a missing index. Removing this database discards pending requests only. See [Notes](../plugins/notes/README.md) for commands and connector setup.
+### Content Studio
+
+`content/content.sqlite` holds ideas, pieces, tags, formats, platforms, stages, planned and posted local dates, published links, versions, trash and pending approvals. Each script lives in `content/scripts/<title>-<id>.md`. Editing the Markdown file changes its script version. Before replacing a non-empty script, Content Studio keeps a copy in `content/scripts/previous/`. Moving a piece to the trash leaves the file in place for recovery. Back up the whole `content/` folder together.
 
 ## Addresses and links
 
