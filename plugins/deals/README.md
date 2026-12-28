@@ -55,4 +55,4 @@ If you explicitly ask chat for one client's email address or phone number, the `
 
 When adding a client in chat, you can include an email address, phone number and notes in your request. Check these fields in the approval summary before saving. To keep them off your AI provider, enter them locally instead.
 
-All changes, including exports, wait for a member to review them locally with `alrai deals pending` and run `alrai deals approve ID` or `alrai deals cancel ID`. The connector cannot approve requests. A repeated pending request reuses the same ID. A stale request can be cancelled and submitted again after a fresh read.
+All changes, including exports, wait for a member to review them locally with `alrai deals pending` and run `alrai deals approve ID` or `alrai deals cancel ID`. The connector cannot approve requests. It tells you if the same request is already waiting. In hub chat, a retry within the same message reuses the pending ID. A new message creates a separate request. A stale request can be cancelled and submitted again after a fresh read.

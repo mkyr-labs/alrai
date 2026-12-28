@@ -298,11 +298,14 @@ class Store {
       .map(row => JSON.parse(row.proposal) as Request)
   }
 
-  propose(input: Change) {
+  propose(input: Change, session = '', turn = '') {
     const { change, summary } = this.prepare(input)
-    const existing = this.pending().find(request => request.summary === summary && isDeepStrictEqual(request.change, change))
+    // Older connector requests have neither field. A new chat turn is a new intent.
+    const existing = this.pending().find(request =>
+      (request.session ?? '') === session && (request.turn ?? '') === turn &&
+      request.summary === summary && isDeepStrictEqual(request.change, change))
     if (existing) return { id: existing.id, reused: true }
-    const request = { id: id('r'), summary, change }
+    const request = { id: id('r'), session, turn, summary, change }
     this.db.prepare('INSERT INTO requests VALUES (?,?)').run(request.id, JSON.stringify(request))
     return { id: request.id }
   }

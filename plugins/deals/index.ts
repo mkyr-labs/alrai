@@ -11,7 +11,8 @@ type Read =
   | { command: 'contact', id: string, field: 'email' | 'phone' }
   | { command: 'pipeline' | 'due' | 'trash' | 'pending' }
   | { command: 'overview', client?: string }
-export type Input = Read | Change | { command: 'propose', change: Change } | { command: 'approve' | 'cancel', id: string }
+type Proposal = { command: 'propose', change: Change, session?: string, turn?: string }
+export type Input = Read | Change | Proposal | { command: 'approve' | 'cancel', id: string }
 
 const commands = manifest.commands
 
@@ -53,7 +54,7 @@ function execute(home: string, input: Input, cli: boolean) {
         const change = input.change
         const action = validate(change)
         if (!action.requiresApproval || !action.tool) throw new DealsError('Choose a change for review.')
-        return store.propose(change)
+        return store.propose(change, input.session, input.turn)
       }
       case 'pending': return store.pending()
       case 'cancel': store.take(input.id); return { cancelled: input.id }
@@ -63,7 +64,7 @@ function execute(home: string, input: Input, cli: boolean) {
   })
 }
 
-export function deals(home: string, input: { command: 'propose', change: Change }): { id: string, reused?: boolean }
+export function deals(home: string, input: Proposal): { id: string, reused?: boolean }
 export function deals(home: string, input: Input): ReturnType<typeof execute>
 export function deals(home: string, input: Input) {
   return execute(home, input, false)

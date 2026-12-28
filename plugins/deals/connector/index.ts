@@ -30,8 +30,9 @@ server.setRequestHandler(CallToolRequestSchema, ({ params }) => {
       throw new DealsError('Check the Deals & clients command and its fields.')
     if (name === 'overview' || name === 'contact') return text(deals(home, { ...args, command: name } as Input))
     const change = { ...args, command: name } as Change
-    const { id } = deals(home, { command: 'propose', change })
-    return text({ pending: id, message: 'No change made. Review it locally with alrai deals pending, then approve or cancel.' })
+    const { id, reused } = deals(home, { command: 'propose', change })
+    const status = reused ? 'The same request is already waiting for approval.' : 'No change made.'
+    return text({ pending: id, reused: !!reused, message: status + ' Review it locally with alrai deals pending, then approve or cancel.' })
   } catch (error) {
     return { ...text({ error: error instanceof DealsError ? error.message : 'Deals & clients could not finish this action.' }), isError: true }
   }

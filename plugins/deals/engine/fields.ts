@@ -32,7 +32,7 @@ export type Change =
   | { command: 'log', client: string, note: string, version?: number }
   | { command: 'delete' | 'client-delete' | 'restore' } & Target
   | { command: 'export' }
-export type Request = { id: string, summary: string, change: Change }
+export type Request = { id: string, summary: string, change: Change, session?: string, turn?: string }
 
 // Never echo a bad field, a SQLite error or the member's path.
 export class DealsError extends Error {}
