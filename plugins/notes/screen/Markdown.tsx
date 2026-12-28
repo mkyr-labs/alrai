@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 type Props = {
   title: string;
   text: string;
+  busy: boolean;
   openLink: (url: string) => void;
   toggle?: (text: string) => void;
 };
@@ -16,7 +17,7 @@ function listItem(line: string) {
 const cells = (line: string) => line.trim().replace(/^\||\|$/g, "").split("|").map(cell => cell.trim());
 
 // Render text through React. Never load embedded HTML or remote images.
-export function Markdown({ title, text, openLink, toggle }: Props) {
+export function Markdown({ title, text, busy, openLink, toggle }: Props) {
   function inline(line: string) {
     return line.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|(?<!\w)_[^_]+_(?!\w)|\[[^[\]]+\]\(https?:\/\/[^\s)]+\)|https?:\/\/[^\s<>]*[^\s<>.,!?:;)])/i).map((part, i) => {
       if (!(i % 2)) return part;
@@ -56,8 +57,8 @@ export function Markdown({ title, text, openLink, toggle }: Props) {
         next = nested.next;
       }
       entries.push(<li key={index}>{row.check === undefined ? label :
-        <label><input type="checkbox" checked={row.check !== " "} disabled={!toggle}
-          onChange={event => tick(index, event.target.checked)} />{label}</label>}{children}</li>);
+        <label><input type="checkbox" checked={row.check !== " "} disabled={!toggle} aria-disabled={busy || !toggle}
+          onChange={event => { if (!busy) tick(index, event.target.checked); }} />{label}</label>}{children}</li>);
     }
     const block = first.number ? <ol key={start} start={Number(first.number)}>{entries}</ol> : <ul key={start}>{entries}</ul>;
     return { block, next };

@@ -41,6 +41,7 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
   const [revision, reload] = useState(0);
   const [notice, showNotice] = useState<{ text: string; undo?: () => void; error?: boolean }>();
   const search = useRef<HTMLInputElement>(null);
+  const lastAction = useRef<{ x: number; y: number; at: number } | null>(null);
   const today = localDay(at);
   const trash = view === "Trash";
   const words = query.trim();
@@ -144,7 +145,7 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
     if (focus === "edit" && note?.id !== id && !listError && !readError) return;
     const root = search.current?.closest(".notes-screen");
     const selector = focus === "list" ? ".notes-list" :
-      focus === "pin" ? ".notes-actions [aria-pressed]" : ".notes-actions .btn";
+      focus === "pin" ? ".notes-actions [aria-pressed]" : ".notes-actions .btn:enabled, .notes-warning .btn";
     const control = root?.querySelector<HTMLElement>(selector);
     (control?.clientWidth ? control : search.current)?.focus({ preventScroll: true });
     requestFocus(undefined);
@@ -197,8 +198,10 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
       await job();
       await refresh();
     } else if (!await update(job)) return;
-    if (undo || command === "restore") reveal(result);
-    else if (command === "pin" && view !== "Pinned") {
+    if (undo || command === "restore") {
+      reveal(result);
+      if (command === "restore") requestFocus("edit");
+    } else if (command === "pin" && view !== "Pinned") {
       select(item.id);
       requestFocus("pin");
     } else {
@@ -227,7 +230,20 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
         onClick={() => browse(name)}>{name}</button>)}</div>
       <button className="btn primary" aria-keyshortcuts="Control+n" title="New note (Ctrl+N)" disabled={busy} onClick={() => edit("new")}>+ New note</button>
     </header>
-    <div className="notes-body" data-detail={detail && !noItems}>
+    <div className="notes-body" data-detail={detail && !noItems} onClickCapture={event => {
+      // Replacing a note can put a different button under the pointer and
+      // restart the browser's click count. Never suppress keyboard activation.
+      if (!event.detail) return;
+      const { clientX: x, clientY: y, timeStamp: at } = event;
+      const last = lastAction.current;
+      if (last && at - last.at < 500 && Math.hypot(x - last.x, y - last.y) < 6) {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
+      lastAction.current = event.target instanceof Element && event.target.closest(".notes-actions button")
+        ? { x, y, at } : null;
+    }}>
       <aside>
         <div className="notes-tools">
           <div className="notes-search"><Icon name="search" />
@@ -287,9 +303,9 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
               {note.tags.map(t => <button className="notes-tag" key={t} aria-pressed={tag === t}
                 onClick={() => { setTag(tag === t ? "" : t); showDetail(false); }}>{t}</button>)}
             </div>}
-            {note.text.trim() ? <Markdown title={note.title} text={note.text}
+            {note.text.trim() ? <Markdown title={note.title} text={note.text} busy={busy}
               openLink={url => openLink(url).catch(() => report("Couldn’t open this web link."))}
-              toggle={busy || note.trash || note.problem ? undefined : text => check(note, text)} />
+              toggle={note.trash || note.problem ? undefined : text => check(note, text)} />
               : !note.unreadable && <p className="notes-no-text">No text in this note.</p>}
           </article>}
       </section>
