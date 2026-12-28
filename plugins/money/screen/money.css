@@ -103,7 +103,7 @@
 .money-question p { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
 .money-mapping, .money-options { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 var(--pad) 12px; font-size: 13px; }
 .money-mapping span { overflow-wrap: anywhere; }
-.money-options label, .money-preview-grid label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 12.5px; }
+.money-options label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 12.5px; }
 .money-import input[type=checkbox] { width: 14px; height: 14px; accent-color: var(--text); }
 .money-name .money-suggestion { color: var(--blue); }
 .money-overview { font-size: 13px; flex-wrap: wrap; }
@@ -113,6 +113,7 @@
 .money-preview-grid.money-head > :first-child { font-size: inherit; }
 .money-preview-grid > :last-child { justify-self: end; }
 .money .money-preview-grid select { font-size: 13px; padding: 5px; background: var(--canvas); border: 1px solid var(--line); }
+.money .money-name select { width: fit-content; max-width: 100%; padding: 2px 6px; font-size: 12px; }
 .money-skip { color: var(--muted); background: var(--chip); }
 .money-info, .money-warning, .money-matches, .money-import > [role=status] {
   margin: 0 var(--pad) 12px; border-left: 2px solid var(--blue); background: var(--bluesoft); padding: 10px 12px;

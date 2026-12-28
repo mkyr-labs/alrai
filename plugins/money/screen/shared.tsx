@@ -73,7 +73,7 @@ export function Rows<T>({ items, height, render, label, jump }: {
     setTop(Math.floor(list.scrollTop / height))
     // The target may be outside the mounted rows until the next render.
     const frame = requestAnimationFrame(() => {
-      list.querySelector<HTMLElement>(`[aria-posinset="${jump.index + 1}"] select`)?.focus()
+      list.querySelector<HTMLElement>(`[aria-posinset="${jump.index + 1}"] .money-decision`)?.focus()
     })
     return () => cancelAnimationFrame(frame)
   }, [jump, height])

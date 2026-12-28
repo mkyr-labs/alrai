@@ -9,7 +9,7 @@ type Decimal = 'dot' | 'comma'
 type Mapping = { dateColumn: string, amountColumn: string, descriptionColumn?: string, currencyColumn?: string }
 export type Csv = Partial<Mapping> & {
   csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal, keep?: string, skip?: string,
-  positive?: 'in' | 'out', refunds?: string, suggestCategories?: boolean
+  positive?: 'in' | 'out', refunds?: string, transfers?: string, suggestCategories?: boolean
 }
 export type Question = { needs: 'dateOrder' | 'decimal' | 'currency' | 'columns', question: string, columns?: string[] }
 
@@ -125,7 +125,7 @@ function fingerprint(item: Omit<Fields, 'amount'>) {
 const unescapeCell = (value: string) => value.replace(/^'(?=['=+@-])/, '')
 
 export function parseCsv(input: Csv, home: string) {
-  if ([input.keep, input.skip, input.refunds].some(list => list !== undefined && !/^[1-9]\d*(?:,\s*[1-9]\d*)*$/.test(list)))
+  if ([input.keep, input.skip, input.refunds, input.transfers].some(list => list !== undefined && !/^[1-9]\d*(?:,\s*[1-9]\d*)*$/.test(list)))
     throw new Error('Use the row numbers from the preview, separated by commas, such as 4,7.')
   const csv = input.csv.replace(/^\uFEFF/, '')
   const header = csv.split(/[\r\n]/, 1)[0]!
@@ -168,23 +168,31 @@ export function parseCsv(input: Csv, home: string) {
   const dateOrder = dates[0]!, format = formats[0]!
   if (rows.some(({ row }) => !row[col.currency]) && !currencyCodes.includes(fallback ?? ''))
     throw new FormatQuestion('currency', input.currency ? 'Choose a currency code such as EUR, USD or JPY.' : 'Which currency is this account in?')
-  const positiveOnly = col.amount >= 0 && rows.every(({ raw, row }) =>
-    !raw.startsWith('-') && !row[col.direction] && !row[col.kind])
+  const signed = col.amount >= 0 && rows.every(({ row }) => !row[col.direction] && !row[col.kind])
+  const positiveOnly = rows.every(({ raw }) => !raw.startsWith('-'))
+  const negativeOnly = rows.every(({ raw }) => raw.startsWith('-'))
   const refunds = new Set(input.refunds?.split(',').map(Number))
-  if ((!positiveOnly && (input.positive || refunds.size)) || [...refunds].some(n => n < 2 || n > rows.length + 1))
-    throw new Error('Only change directions for rows in an all-positive statement.')
+  const transfers = new Set(input.transfers?.split(',').map(Number))
+  if (!signed && (input.positive || refunds.size || transfers.size))
+    throw new Error('The file already specifies the direction of the payments.')
+  if ([...refunds, ...transfers].some(n => n < 2 || n > rows.length + 1 || (refunds.has(n) && transfers.has(n))))
+    throw new Error('Choose a refund or transfer only once per row. Check the preview and row numbers.')
   return {
-    dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns, directionWarning, positiveOnly,
+    dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns, directionWarning, positiveOnly, negativeOnly, signed,
     suggestCategories: input.suggestCategories, mapping, fallback, remember, headers: first,
     keep: input.keep?.split(',').map(Number) ?? [], skip: input.skip?.split(',').map(Number) ?? [],
     rows: rows.map(({ row, record, raw, direction }) => {
       const cell = (index: number) => row[col.moneyId] ? unescapeCell(row[index] ?? '') : row[index] ?? ''
       try {
         const day = parseDay(row[col.date]!, dateOrder)!
-        const normal = input.positive ?? direction as Add['direction']
+        const reverse = (value: string) => value === 'in' ? 'out' : 'in'
+        const normal = input.positive === 'out' ? reverse(direction) : direction as Add['direction']
         const refund = refunds.has(record)
-        const item = fields({ day, direction: refund ? (normal === 'in' ? 'out' : 'in') : normal, amount: parseAmount(raw, format)!,
-          currency: row[col.currency] || fallback, kind: refund ? 'refund' : (row[col.kind]?.toLowerCase() || undefined) as Add['kind'],
+        // Mixed signs already put the refund on the opposite side of the purchase.
+        const flip = refund && (positiveOnly || negativeOnly)
+        const kind = refund ? 'refund' : transfers.has(record) ? 'transfer' : row[col.kind]?.toLowerCase() || undefined
+        const item = fields({ day, direction: flip ? reverse(normal) : normal, amount: parseAmount(raw, format)!,
+          currency: row[col.currency] || fallback, kind: kind as Add['kind'],
           status: (row[col.status]?.toLowerCase() || undefined) as Add['status'],
           category: cell(col.category), party: cell(col.party), note: cell(col.note) }, day)
         const source = row[col.bankId] ? 'bank:' + hash([row[col.bankId]!, item.currency, item.direction, item.amountMinor, item.status])
@@ -278,7 +286,8 @@ export function preview(batch: Batch, existing: Saved[]) {
   const review = createHash('sha256').update(JSON.stringify([batch.rows, rows.map(row => [row.match, row.suggestion])])).digest('hex')
   return { review, dateOrder: batch.dateOrder, decimal: batch.decimal, unusedColumns: batch.unusedColumns,
     directionWarning: batch.directionWarning,
-    positiveOnly: batch.positiveOnly, mapping: batch.mapping, fallback: batch.fallback, headers: batch.headers,
+    positiveOnly: batch.positiveOnly, negativeOnly: batch.negativeOnly, signed: batch.signed,
+    mapping: batch.mapping, fallback: batch.fallback, headers: batch.headers,
     inCount, outCount: rows.length - inCount, rows, duplicates, skipped, newEntries: rows.length - skipped }
 }
 

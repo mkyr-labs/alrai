@@ -114,6 +114,14 @@ test('equal payments to different shops need review while a longer bank name sti
   assert.equal(money(home, { command: 'totals' })[0]?.spending, '46.36')
 })
 
+test('a card statement with positive purchases and negative refunds reduces spending once', t => {
+  const home = fixture(t)
+  const csv = 'Date,Description,Amount\n04/26/2027,Flights,300.00\n04/27/2027,Flights credit,-40.00\n04/28/2027,Payment,-260.00'
+  money(home, { command: 'import', csv, currency: 'EUR', positive: 'out', refunds: '3', transfers: '4' })
+  const [total] = money(home, { command: 'totals' })
+  assert.deepEqual([total?.income, total?.spending, total?.net], ['0.00', '260.00', '-260.00'])
+})
+
 test('refunds reverse the correct side, transfers and plans do not affect completed totals', t => {
   const home = fixture(t)
   const add = { command: 'add', currency: 'EUR', category: 'work' } as const

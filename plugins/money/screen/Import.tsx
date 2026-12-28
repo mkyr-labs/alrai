@@ -18,9 +18,8 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
   const [jump, setJump] = useState<{ index: number, record: number }>()
   const locked = busy || reading
   const statement = result && "rows" in result ? result : undefined
-  const askDirection = statement?.positiveOnly && !input.positive
+  const askDirection = statement?.signed && !input.positive
   const preview = askDirection ? undefined : statement
-  const refunds = new Set(input.refunds?.split(",").map(Number))
   const matches = preview?.rows.filter(row => row.duplicate) ?? []
   const decision = (row: Preview["rows"][number]) => choices.get(row.record) ?? (row.exact ? "skip" : "")
   const pending = matches.filter(row => !decision(row))
@@ -29,6 +28,17 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
   const kept = matches.filter(row => decision(row) === "keep").map(row => row.record)
   const skipped = matches.filter(row => !row.exact && decision(row) === "skip").map(row => row.record)
   const count = preview ? preview.rows.length - matches.length + kept.length : 0
+  function classify(record: number, kind: string) {
+    const next = { ...input }
+    for (const key of ["refunds", "transfers"] as const) {
+      const selected = new Set(next[key]?.split(",").map(Number))
+      if (kind === key) selected.add(record)
+      else selected.delete(record)
+      if (selected.size) next[key] = [...selected].join(",")
+      else delete next[key]
+    }
+    void inspect(next, true)
+  }
   async function inspect(next: Csv, preserveChoices = false) {
     setReading(true)
     if (!preserveChoices) {
@@ -110,10 +120,12 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
             onClick={() => inspect({ ...input, [result.needs]: choice })}>{label}</button>)}</div>}
       </div>}
       {askDirection && <div className="money-question">
-        <h2>Are these purchases (money out) or money in?</h2>
-        <p>All the amounts are positive. You can mark individual refunds in the preview.</p>
-        <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: "out" })}>Purchases (money out)</button>
-        <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: "in" })}>Money in</button>
+        <h2>{statement.positiveOnly || statement.negativeOnly ? "Are these purchases (money out) or money in?"
+          : "Are positive amounts purchases (money out) or money in?"}</h2>
+        <p>{statement.positiveOnly ? "All amounts are positive." : statement.negativeOnly ? "All amounts are negative." :
+          "Negative amounts will go the other way."} You can mark refunds and transfers in the preview.</p>
+        <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: statement.negativeOnly ? "in" : "out" })}>Purchases (money out)</button>
+        <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: statement.negativeOnly ? "out" : "in" })}>Money in</button>
       </div>}
       {preview && <>
         <div className="money-overview">
@@ -141,7 +153,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
         {preview.directionWarning && <p className="money-warning">{preview.directionWarning}</p>}
         {(input.positive || preview.rows.some(row => row.suggestion)) && <div className="money-options">
           {input.positive && <button className="btn" disabled={locked} onClick={() => {
-            const { positive, refunds, ...rest } = input
+            const { positive, refunds, transfers, ...rest } = input
             void inspect(rest)
           }}>Change direction</button>}
           {preview.rows.some(row => row.suggestion) && <label><input type="checkbox" checked={suggest} disabled={locked}
@@ -155,7 +167,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
             {kept.length === matches.length ? "Skip matches" : "Keep all"}</button>
         </div>}
         <div className="money-preview-grid money-head"><span>Row</span><span>Statement</span><span>Saved entry</span><span>Amount</span><span>Import</span></div>
-        <Rows items={preview.rows} height={preview.positiveOnly ? 112 : 84} jump={jump} label="CSV preview" render={row =>
+        <Rows items={preview.rows} height={preview.signed ? 116 : 84} jump={jump} label="CSV preview" render={row =>
           <div className={"money-preview-grid money-row" + (row.duplicate && decision(row) === "skip" ? " money-skip" : "")}>
             <span>{row.record}</span>
             <span className="money-name" title={[dayLabel(row.day), kindName(row), row.status, row.party, row.category, row.note].filter(Boolean).join(" · ")}>
@@ -163,19 +175,17 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
               <small>{dayLabel(row.day)} · {kindName(row)}{row.status === "planned" ? " · Planned" : ""}
                 {row.category && " · " + row.category}{row.note && row.party && " · " + row.note}</small>
               {suggest && row.suggestion && <small className="money-suggestion" title={row.suggestion}>Suggested · {row.suggestion}</small>}
-              {preview.positiveOnly && <label><input type="checkbox" checked={refunds.has(row.record)} disabled={locked}
-                aria-label={"Refund on row " + row.record} onChange={e => {
-                  if (e.target.checked) refunds.add(row.record)
-                  else refunds.delete(row.record)
-                  const { refunds: previous, ...rest } = input
-                  void inspect(refunds.size ? { ...rest, refunds: [...refunds].join(",") } : rest, true)
-                }} />Refund</label>}
+              {preview.signed && <select aria-label={"Type on row " + row.record} disabled={locked}
+                value={row.kind === "refund" ? "refunds" : row.kind === "transfer" ? "transfers" : ""}
+                onChange={e => classify(row.record, e.target.value)}>
+                <option value="">Payment</option><option value="refunds">Refund</option><option value="transfers">Transfer</option>
+              </select>}
             </span>
             <span className="money-name money-saved">
               {row.match && <Saved item={row.match} />}
             </span>
             <Amount item={row} />
-            {row.duplicate ? <select disabled={locked} aria-label={"Import row " + row.record} value={decision(row)}
+            {row.duplicate ? <select className="money-decision" disabled={locked} aria-label={"Import row " + row.record} value={decision(row)}
               onChange={e => setChoices(new Map(choices).set(row.record, e.target.value))}>
               {!row.exact && <option value="" disabled>Choose</option>}
               <option value="skip">Skip</option><option value="keep">Keep</option>

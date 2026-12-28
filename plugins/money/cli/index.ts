@@ -116,8 +116,8 @@ export function runMoney(home: string, args: string[], json: boolean) {
       const hint = (example ? `\nTo include matches, use --keep ${example}.` : '') +
         (nearby ? `\nTo leave out other matches, use --skip ${nearby}.` : '') +
         (csv.keep || csv.skip ? '\nRepeat your choices when confirming.' : '')
-      const direction = result.positiveOnly && !csv.positive
-        ? '\nAre these purchases (money out) or money in? Use --positive out or --positive in. Mark refund rows with --refunds 4,7.' : ''
+      const direction = result.signed && !csv.positive
+        ? '\nAre positive amounts purchases or money in? Use --positive out or --positive in. Mark refunds with --refunds 4,7 and transfers with --transfers 5.' : ''
       return describePreview(result) + direction + hint +
         '\nNothing saved. Check these rows, then repeat money import with --confirm.'
     }
