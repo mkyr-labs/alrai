@@ -1,0 +1,63 @@
+{
+  "name": "Daily brief",
+  "id": "brief",
+  "version": "0.1.0",
+  "reads": [
+    "planner.list", "planner.search", "planner.pending",
+    "notes.pending", "content.pending", "deals.pending", "money.pending"
+  ],
+  "commands": {
+    "today": {
+      "description": "Build and save today's local Daily brief once. Use show to read a saved brief.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {}, "required": []
+    },
+    "show": {
+      "description": "Show a saved Daily brief after removing forgotten facts. Defaults to today. Returns null if there is no page yet.",
+      "tool": true, "requiresApproval": false,
+      "arguments": { "day": { "type": "string", "format": "date", "description": "Local date, YYYY-MM-DD" } },
+      "required": []
+    },
+    "history": {
+      "description": "Remove forgotten facts from saved briefs and list the dates, newest first.",
+      "tool": true, "requiresApproval": false,
+      "arguments": {}, "required": []
+    },
+    "settings": {
+      "description": "Read the Daily brief time, sections and settings version.",
+      "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
+    "configure": {
+      "description": "Change the preferred local time or sections for future briefs. Creation is manual for now.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "version": { "type": "integer", "minimum": 0, "description": "Current version from settings" },
+        "time": { "type": "string", "description": "Local HH:MM, 24-hour clock" },
+        "sections": { "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "type": "string", "enum": ["today", "todos", "approvals", "learned"] } }
+      },
+      "required": ["version"]
+    },
+    "propose": {
+      "description": "Ask the member to approve saving a brief or changing its settings.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "change": { "type": "object" } }, "required": ["change"]
+    },
+    "pending": {
+      "description": "Read Daily brief changes waiting for the member's OK.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
+    "approve": {
+      "description": "Apply the chosen Daily brief request once.",
+      "tool": false, "requiresApproval": true,
+      "arguments": { "id": { "type": "string" } }, "required": ["id"]
+    },
+    "cancel": {
+      "description": "Decline the chosen request without applying it.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "id": { "type": "string" } }, "required": ["id"]
+    }
+  }
+}
