@@ -11,7 +11,7 @@ Open **Deals & clients** from the rail. Start with **New client**, then add a de
 - **Follow-ups** shows client reminders, deal reminders, deliveries and payments through today, oldest first. Choose a date to reschedule. **Done** lets you log what happened and choose another follow-up in one step. Both fields are optional. Change the stage when delivered or paid.
 - Use **Undo** after a change, or open **Trash** to restore a removed record later. The export button saves a private CSV copy after confirmation. Choose **Open folder** to see those files.
 
-Chat proposals appear under **Needs your OK**. A deal marked **New client** adds the client and the deal together when you choose **Approve**. **Cancel** saves neither.
+Chat proposals appear under **Needs your OK**. You can also review proposed deals in **Pipeline**. A deal marked **New client** adds the client and the deal together when you choose **Approve**. **Cancel** saves neither.
 
 ## Follow a sponsorship
 

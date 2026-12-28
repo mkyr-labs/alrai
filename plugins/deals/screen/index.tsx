@@ -2,10 +2,11 @@ import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "r
 import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import {
   amount, dueRows, openTotals, totalsByCurrency, type Change, type ClientDetail, type ClientRow,
-  type Client, type DealRow, type Entry, type Group, type Interaction, type Stage,
+  type Client, type DealRow, type Entry, type Group, type Interaction, type Request, type Stage,
 } from "../engine/fields";
 import { clientLabels, DealList, Icon, matches, Page, Search, Stages, title, type Actions } from "./Lists";
 import { Edit, target, type EditorComponent, type Form, type Save } from "./Edit";
+import Review from "./Review";
 import "./deals.css";
 
 export type ScreenProps = {
@@ -22,7 +23,7 @@ export type ScreenProps = {
   Editor: EditorComponent;
 };
 type Trashed = (Client & { latest: string; dealCount: number }) | DealRow | (Interaction & { clientName: string });
-type Data = { clients: ClientRow[]; groups: Group[]; currency: string };
+type Data = { clients: ClientRow[]; groups: Group[]; currency: string; proposals: Request[] };
 type Tab = "Pipeline" | "Clients" | "Follow-ups" | "Trash";
 
 function Empty({ heading, hint, children }: { heading: string; hint?: string; children?: ReactNode }) {
@@ -92,10 +93,11 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
   useEffect(() => {
     if (busy) return;
     let live = true;
-    Promise.all([run("directory"), run("pipeline"), inTrash ? run("trash") : undefined])
-      .then(([directory, groups, removed]) => {
+    Promise.all([run("directory"), run("pipeline"), inTrash ? run("trash") : undefined, run("pending")])
+      .then(([directory, groups, removed, pending]) => {
         if (!live) return;
-        setData({ ...directory as Pick<Data, "clients" | "currency">, groups: groups as Group[] });
+        const proposals = (pending as Request[]).filter(item => item.change.command === "add");
+        setData({ ...directory as Pick<Data, "clients" | "currency">, groups: groups as Group[], proposals });
         setTrash(removed as Trashed[] | undefined);
         setError("");
       }).catch(() => { if (live) setError("Couldn’t load Deals & clients."); });
@@ -193,6 +195,7 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
     done: row => open({ kind: "done", row }),
   };
   const newClient = tab === "Clients" || !clients.length;
+  const proposals = tab === "Pipeline" && !error ? data?.proposals ?? [] : [];
   const isDue = tab === "Follow-ups";
   const shown = useMemo(() => (isDue ? due : deals).filter(d => "name" in d ? matches(d.name, query) :
     (!stage || d.stage === stage) && (!query || matches(d.title + " " + d.clientName, query))),
@@ -220,6 +223,9 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
           ? { kind: "client" } : { kind: "deal", stage: stage || undefined })}>+ New {newClient ? "client" : "deal"}</button>
       </div>
     </header>
+    {proposals.length > 0 && <div className="dl-proposals">
+      {proposals.map(item => <Review key={item.id} {...{ item, run, change, busy, setNotice }} />)}
+    </div>}
     {exportFolder && <div className="dl-export" role="status">
       <p>Saved in <b>deals/{exportFolder}</b>. These CSV files contain contact details and notes.</p>
       <button className="btn" onClick={() => reveal(exportFolder)
@@ -245,6 +251,7 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
           </div>)}</Page>
           : <div className="empty"><strong tabIndex={-1} data-trash-empty>Trash is empty</strong>Removed clients, deals and interactions appear here.</div>}
       </div>
+      : !clients.length && proposals.length ? null
       : !clients.length ? <div className="dl-state">
         <Empty heading="Start with a client" hint="Add a person or company, then create a deal or set a follow-up.">
           <button className="btn primary" onClick={() => open({ kind: "client" })}>+ New client</button>

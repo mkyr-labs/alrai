@@ -4,7 +4,9 @@
 }
 .dl-screen h1 { font-size:21px; }
 .dl-screen h2 { font:600 18px var(--display); letter-spacing:-.02em; }
-.dl-screen h3 { font:600 15px var(--display); }
+.dl-screen h3:not(.caption) { font:600 15px var(--display); }
+.dl-proposals { padding:16px 22px 0; overflow-y:auto; scrollbar-width:thin; }
+.dl-proposals:has(~ .dl-body) { max-height:40%; }
 .dl-screen .tabs button { white-space:nowrap; }
 .dl-screen .tabs button span { margin-left:6px; font-size:11px; font-variant-numeric:tabular-nums; }
 .dl-tools { margin-left:auto; display:flex; align-items:center; gap:4px; }
