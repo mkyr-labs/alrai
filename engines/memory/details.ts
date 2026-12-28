@@ -43,11 +43,10 @@ function openReceipt(item: Observation, input: Source) {
   const { quote, person, flow, replaces } = item
   const amount = minor(item.amount ?? '')
   const clause = quote.split(/[,;:!?]\s+/).find(s => numbers(s).some(n => n.amount === amount)) ?? quote
-  const figure = numbers(clause).find(n => n.amount === amount)
   const dated = item.when && quoted(quote, item.when) && period(item.when, input.at, true)?.from
   // A date on checking the receipt is not a new transfer. Only use
   // the payment's own date phrase or immediacy next to the payment verb.
-  if (/\b(?:just|now|gerade)\s+(?:paid|bezahlt)\b/i.test(clause)) return
+  if (!replaces && /\b(?:just|now|gerade)\s+(?:paid|bezahlt)\b/i.test(clause)) return
   const followup = input.correction || dated || /\b(?:was|were|war|waren)\b/i.test(quote)
   const picked = input.context.facts.find(f => f.id === replaces)
   const compatible = (name?: string | null) => !person || !name || quoted(name, person) || quoted(person, name)
@@ -62,6 +61,12 @@ function openReceipt(item: Observation, input: Source) {
     if (f.kind !== 'event' || f.amount || dated && !separateCheck && localDay(f.validFrom) !== dated ||
         f.flow !== flow && !(linked && input.correction && !f.flow)) return []
     if (!compatible(f.person) || conflict && !f.person) return []
+    // A separate statement can repeat the original payment clause
+    // before introducing another amount. Don't merge those two events.
+    const lead = terms(quote.slice(0, quote.indexOf(clause)))
+    if (linked && !input.correction && person && lead.length > terms(person).length + 1 &&
+        quoted(lead.join(' '), person) && quoted(f.text, lead.slice(0, -1).join(' ')) && /^[\d£€$]/.test(clause)) return []
+    if (linked && item.action === 'change') return [{ f, score: 1 }]
     const omit = [f.person, person, ...currencies(quote)].join(' ')
     const words = itemWords(quote, omit)
     const source = itemWords(f.text, omit)
@@ -69,16 +74,9 @@ function openReceipt(item: Observation, input: Source) {
     if (!words.length && linked && f.flow) return [{ f, score: 1 }]
     const score = words.filter(w => source.includes(w)).length
     if (replaces && !conflict) {
-      if (!linked || !score) return []
-      // An addition can refer to a related job without closing it.
-      // Compare the item attached to the amount, not a shared noun.
-      if (!input.correction && item.action === 'add') return []
-      if (!input.correction && figure) {
-        const detail = clause.slice(clause.indexOf(figure.raw) + figure.raw.length)
-        const description = itemWords(detail, omit)
-        if (description.some(w => source.includes(w)) && description.some(w => !source.includes(w))) return []
-      }
-      return [{ f, score }]
+      // An add may cite a related receipt. Complete it only if the
+      // description actually matches.
+      return linked && score && score === words.length ? [{ f, score }] : []
     }
     if (!followup || f.person && !quoted(quote, f.person) && !(person && quoted(quote, person))) return []
     return score && (score >= 2 || score === words.length || score === source.length) ? [{ f, score }] : []
@@ -288,8 +286,9 @@ export function ground(item: Observation, input: Source) {
   const source = new Set(words(item.quote).split(' '))
   const related = words(item.text).split(' ').some(w => source.has(w) && (w.length > 3 || /\d/.test(w)))
   const differs = (a: typeof values, b: typeof values) => a.some(n => !b.some(v => n.unit === v.unit && n.amount === v.amount))
-  const clockChange = !monetary && (item.oldLine ? selectedTime(item.oldLine, item.quote, item.text) :
-    correctedTime(item.quote, item.text) !== undefined)
+  const moved = !monetary && correctedTime(item.quote, item.text) !== undefined
+  if (moved && input.correction && !item.replaces && item.action === 'add') item.action = 'change'
+  const clockChange = moved || !monetary && item.oldLine && selectedTime(item.oldLine, item.quote, item.text)
   if (item.text.length > item.quote.length * 2 + 60 || !related ||
       !clockChange && (!monetary && differs(evidence, values) || differs(values, evidence)) ||
       currencies(item.text).some(u => u !== item.currency && !supplied.includes(u)) ||

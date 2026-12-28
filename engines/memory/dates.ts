@@ -1,7 +1,9 @@
 import { clockStyle, localDay } from '@alrai/kit/day'
 import type { Fact } from './types.ts'
 
-const locales = ['en', 'de', 'fr', 'es', 'it', 'pt', 'nl']
+export const locales = ['en', 'de', 'fr', 'es', 'it', 'pt', 'nl']
+const calendarWords = (text: string) => text.toLowerCase().match(/[\p{L}\d]+/gu)?.join(' ') ?? ''
+const relative = new Map<string, { unit: Intl.RelativeTimeFormatUnit, delta: number }>()
 const shortMonths = new Map<string, number>()
 const months = new Map<string, number>(), weekdays = new Map<string, number>()
 for (const locale of locales) {
@@ -13,6 +15,21 @@ for (const locale of locales) {
   }
   const day = new Intl.DateTimeFormat(locale, { weekday: 'long' })
   for (let i = 0; i < 7; i++) weekdays.set(day.format(new Date(2024, 0, 7 + i)).toLowerCase(), i)
+  const formatRelative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  for (const unit of ['day', 'week', 'quarter', 'month', 'year'] as const) {
+    for (const delta of unit === 'day' ? [0, -1, 1, -2] : [0, -1, 1]) {
+      relative.set(calendarWords(formatRelative.format(delta, unit)), { unit, delta })
+    }
+  }
+}
+
+function relativeDate(text: string, dayOnly = false) {
+  const phrase = calendarWords(text)
+  for (const [label, date] of relative) {
+    if (dayOnly && date.unit !== 'day') continue
+    // French yesterday is also German "here". Require an explicit date phrase.
+    if (phrase === label || label !== 'hier' && (' ' + phrase + ' ').includes(' ' + label + ' ')) return date
+  }
 }
 
 export function validDay(day: string) {
@@ -53,7 +70,7 @@ export function weeklyScope(text: string) {
 
 // Keep explicit seasonal ranges ambiguous, but don't treat a seasonal
 // name as a date constraint. Weekdays can also be part of an item name.
-export function lookupText(text: string, descriptions: string[]) {
+export function lookupText(text: string, descriptions: string[], subject = '') {
   return text.replace(/\p{L}+/gu, (word, i) => {
     const before = text.slice(0, i)
     const after = text.slice(i + word.length)
@@ -62,6 +79,9 @@ export function lookupText(text: string, descriptions: string[]) {
     if (months.has(word.toLowerCase())) {
       const billing = before.match(/\p{L}+\s+(?:for|für|pour)\s+$/iu)?.[0]
       if (billing && descriptions.some(line => line.toLowerCase().includes((billing + word).toLowerCase()))) return ''
+      const name: string[] = subject.toLowerCase().match(/\p{L}+/gu) ?? []
+      if (name.length > 1 && name.includes(word.toLowerCase()) &&
+          descriptions.some(line => name.every(w => line.toLowerCase().includes(w)))) return ''
     }
     if (season.test(word)) return !/^\s+\p{L}/u.test(after) ||
       /\b(?:in|last|this|im|letzten|diesem|over|during|since|from|between|until)(?: the)?\s+$/i.test(before) ? word : ''
@@ -108,7 +128,7 @@ function interval(text: string, at: string, payment: boolean): Period | undefine
   if (!result) {
     return /\b(?:last|past|previous|next|before|after|between|until|ago|vor|letzte[nrs]?)\b/i.test(text) ? one('') : undefined
   }
-  for (const sep of text.matchAll(/\s+(to|through|until|and|bis|und|[-–—])\s+/gi)) {
+  for (const sep of text.matchAll(/\s+(to|through|until|and|bis|und|al|[-–—])\s+/gi)) {
     const left = single(text.slice(0, sep.index), at, payment)
     if (!left) continue
     const right = single(text.slice(sep.index + sep[0].length), at, payment)
@@ -158,7 +178,7 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
     const name = match[0]
     const long = months.get(name.toLowerCase())
     if (long === undefined && !shortMonths.has(name.toLowerCase())) continue
-    const before = text.slice(0, match.index).match(/(?:^|[^\d£$€.,])(\d{1,2})(?:st|nd|rd|th|\.)?\s+(?:of\s+)?$/i)
+    const before = text.slice(0, match.index).match(/(?:^|[^\d£$€.,])(\d{1,2})(?:st|nd|rd|th|\.)?\s+(?:(?:of|de)\s+)?$/i)
     const after = text.slice(match.index + name.length).match(/^\s+(\d{1,2})(?:st|nd|rd|th)?\b/i)
     const day = Number(before?.[1] ?? after?.[1])
     // Only a complete day and month can use an abbreviation.
@@ -184,23 +204,20 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
     else if (offset === 0 && /\b(last|letzten)\b/i.test(text)) offset = 7
     return one(localDay(at, -offset))
   }
-  for (const locale of new Set(['en', 'de', clockStyle().locale])) {
-    const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
-    for (const delta of [0, -1, 1]) {
-      const has = (unit: Intl.RelativeTimeFormatUnit) => (' ' + words.join(' ') + ' ').includes(
-        ' ' + relative.format(delta, unit).toLowerCase().replace(/[^\p{L}]+/gu, ' ') + ' ')
-      if (has('day')) return one(localDay(at, delta))
-      if (has('week')) {
-        const monday = delta * 7 - (today.getDay() + 6) % 7
-        return { from: localDay(at, monday), until: localDay(at, monday + 6) }
-      }
-      if (has('quarter')) {
-        const first = 3 * (Math.floor(m / 3) + delta)
-        return { from: calendar(y, first, 1), until: calendar(y, first + 3, 0) }
-      }
-      if (has('month')) return { from: calendar(y, m + delta, 1), until: calendar(y, m + delta + 1, 0) }
-      if (has('year')) return { from: calendar(y + delta, 0, 1), until: calendar(y + delta, 11, 31) }
+  const range = relativeDate(text)
+  if (range) {
+    const { unit, delta } = range
+    if (unit === 'day') return one(localDay(at, delta))
+    if (unit === 'week') {
+      const monday = delta * 7 - (today.getDay() + 6) % 7
+      return { from: localDay(at, monday), until: localDay(at, monday + 6) }
     }
+    if (unit === 'quarter') {
+      const first = 3 * (Math.floor(m / 3) + delta)
+      return { from: calendar(y, first, 1), until: calendar(y, first + 3, 0) }
+    }
+    if (unit === 'month') return { from: calendar(y, m + delta, 1), until: calendar(y, m + delta + 1, 0) }
+    if (unit === 'year') return { from: calendar(y + delta, 0, 1), until: calendar(y + delta, 11, 31) }
   }
   if (year) return { from: year + '-01-01', until: year + '-12-31' }
 }
@@ -215,15 +232,11 @@ export function paymentDay(when: string, quote: string, at: string, fallback: st
   // explicit relative day in that clause anchors the transfer.
   if (!when || !range || range.from !== range.until) {
     const words: string[] = quote.toLowerCase().match(/\p{L}+/gu) ?? []
-    for (const locale of new Set(['en', 'de', clockStyle().locale])) {
-      const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
-      for (const delta of [0, -1]) {
-        if (words.includes(relative.format(delta, 'day').toLowerCase())) {
-          const date = localDay(at, delta)
-          if (words.some(w => weekdays.has(w) && weekdays.get(w) !== new Date(date + 'T12:00:00').getDay())) return ''
-          return date
-        }
-      }
+    const relative = relativeDate(quote, true)
+    if (relative && relative.delta <= 0) {
+      const date = localDay(at, relative.delta)
+      if (words.some(w => weekdays.has(w) && weekdays.get(w) !== new Date(date + 'T12:00:00').getDay())) return ''
+      return date
     }
   }
   // A transfer reported as happening now can mention a different
@@ -243,12 +256,8 @@ export function paymentDay(when: string, quote: string, at: string, fallback: st
 // Never treat it as a new independent detail about the member.
 export function dayReply(text: string, at: string) {
   const words = text.toLowerCase().match(/\p{L}+/gu) ?? []
-  const relative = new Set<string>()
-  for (const locale of new Set(['en', 'de', clockStyle().locale])) {
-    const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
-    for (const n of [-1, 0, 1]) relative.add(format.format(n, 'day').toLowerCase())
-  }
-  if (!words.every(w => relative.has(w) || weekdays.has(w) || months.has(w) || shortMonths.has(w) ||
+  if (relative.get(calendarWords(text))?.unit !== 'day' && !words.every(w => relative.get(w)?.unit === 'day' ||
+    weekdays.has(w) || months.has(w) || shortMonths.has(w) ||
     /^(?:on|the|of|st|nd|rd|th|am|der)$/.test(w))) return
   const day = paymentDay('', text, at, '')
   if (!day) return

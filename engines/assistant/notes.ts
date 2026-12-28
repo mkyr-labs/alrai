@@ -172,7 +172,7 @@ export function parseNotes(data: Partial<Query> & {
       person: person.replaceAll('_', ' '), role: line(f.role), currency: line(f.currency), amount: line(f.amount),
       validFrom: line(f.valid_from), validUntil: line(f.valid_until), when: line(f.when)
     }
-    if (correction || item.action === 'change') {
+    if (item.action === 'change' || correction && !hasSchedule(item.text)) {
       const match = item.replaces ? input.context.facts.find(f => f.id === item.replaces) :
         input.context.facts.find(f => f.about === about && (f.text === item.oldLine || f.key === key && !hasSchedule(item.text)))
       if (match && match.id === item.replaces && (match.kind === 'payment' || match.kind === 'undated') &&
@@ -199,7 +199,7 @@ export function parseNotes(data: Partial<Query> & {
       item.oldLine = ''
       item.action = 'none'
     }
-    if (!flow && item.action === 'change' && !item.replaces && !item.oldLine) item.action = 'add'
+    if (!flow && item.action === 'change' && !item.replaces && !item.oldLine && !hasSchedule(item.text)) item.action = 'add'
     const source = embedded && quoted(input.message, quote) ? quote : message
     const price = resolve(line(f.price))
     const checked = ground(item, { ...input, message: source, singlePayment, singleFact: data.facts.length === 1,
@@ -207,7 +207,8 @@ export function parseNotes(data: Partial<Query> & {
       quantity: line(f.quantity), returned: kind === 'return', price })
     if (!checked && flow && (correction || item.action === 'remove')) notes.paymentIssue = 'target'
     if (checked?.kind === 'event' && flow && !f.quantity) notes.paymentIssue ??= 'amount'
-    if (checked && (disputed || crossesPayment || f.action === 'keep' && checked.action === 'add' ||
+    if (checked && (disputed && !checked.person && checked.kind !== 'payment' && checked.kind !== 'rate' ||
+        crossesPayment || f.action === 'keep' && checked.action === 'add' ||
         kind === 'unpaid' && data.facts.some(other => other.kind === 'return' || other.kind === 'event') &&
         !checked.amount && !checked.person)) checked.action = 'none'
     // The store checks duplicate transfers by date, even if a model

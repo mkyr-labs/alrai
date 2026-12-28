@@ -7,7 +7,7 @@
   "type": "module",
   "main": "out/main.js",
   "scripts": {
-    "check": "tsc --noEmit && tsc --noEmit -p electron && node --test tests/plugins.test.ts",
+    "check": "tsc --noEmit && tsc --noEmit -p electron && node --test --test-concurrency=1 tests/*.test.ts",
     "build": "npm run check && vite build --config electron/build.ts && vite build --config electron/build.ts --mode preload && vite build --base ./",
     "start": "npm run build && electron .",
     "test:desktop": "npm run build && node electron/desktop.test.ts",

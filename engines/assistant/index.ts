@@ -1,6 +1,6 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, lookupText, Memory, moneyQuestion, period, possibleTotal, quoted, unknownPrice, verifyAmount, withoutParty,
+import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, lookupText, Memory, period, possibleTotal, quoted, unknownPrice, verifyAmount, withoutParty,
   type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, safeReply } from './replies.ts'
@@ -33,9 +33,14 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
   query.subject = payments && query.scope === 'all' ? '' : query.scope === 'party' && contact ? contact :
     requested && quoted(question, requested) ? requested : shortName || contact || (referenced ? requested : '')
   if (payments && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
+  // A named payout may refer to a billing month, even though the
+  // transfer arrived later. Validate the pick against active transfers.
+  if (payments && query.scope === 'topic' && query.matches?.length === 1 && facts.some(f =>
+    f.id === query.matches![0] && f.kind === 'payment' && f.amount &&
+    (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund'))) return
   const descriptions = facts.filter(f => f.flow || f.kind === 'event').map(f => f.text)
   const item = withoutParty(question, query)
-  const calendar = payments ? lookupText(item, descriptions) : item
+  const calendar = payments ? lookupText(item, descriptions, query.scope === 'topic' ? query.subject : '') : item
   const range = period(calendar, at, payments)
   if (calendar !== item && !range) query.period = ''
   const phrase = payments && query.period
@@ -116,10 +121,10 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   // Don't preview yesterday's receipts when a provider sends a lookup
   // for a new amount. The second call can still classify a mixed request.
   const unclassified = command && withoutParty(message, command).replace(command.period || '', '')
-  const statement = unclassified && /\d/.test(unclassified) && (!moneyQuestion(message) ||
+  const statement = unclassified && /\d/.test(unclassified) && (!/[?？]/.test(message) ||
     currencies(unclassified).length > 0 && /[,.;!]\s+[^?？]+[?？]/.test(unclassified))
   const lookup = statement ? undefined : command
-  const checkFigure = !command && !ran && !privateTurn && !prose && moneyQuestion(message) &&
+  const checkFigure = !command && !ran && !privateTurn && !prose &&
     /\d/.test(draft) && currencies(draft).length
   const map = lookup || checkFigure ? memory.mapPages() : []
   const versions = lookup || checkFigure ? memory.evidence(map) : []
@@ -151,7 +156,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   // A number can be a name, filter or date. If there was no statement
   // to record, honor the first call's lookup even under a recall label.
   if (statement && !warning && !notes.facts.length && !notes.paymentIssue && !notes.missingFact) {
-    notes.query = command
+    // A bare marker leaves the actual scope and IDs to extraction.
+    if (command?.scope || !notes.query || notes.query.operation === 'recall') notes.query = command
     // Unknown prices normally leave a provider's prose intact. A bare
     // command has no prose to preserve when no record matches.
     if (command?.operation === 'rate') answer = unknownPrice

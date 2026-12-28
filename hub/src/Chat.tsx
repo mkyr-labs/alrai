@@ -5,6 +5,7 @@ import { PluginReview } from "./Plugins";
 import { Icon } from "./Icon";
 import type { Hub } from "./model";
 import { Markdown, plain } from "./Markdown";
+import { follow } from "./follow";
 
 export function Recent({ hub, all = false }: { hub: Hub; all?: boolean }) {
   return <>{hub.data.chats.filter(c => !all || !hub.data.jobs.some(j => "chat:" + j.session === c.address))
@@ -39,21 +40,18 @@ export function Chat({ hub }: { hub: Hub }) {
   const jobs = data.jobs.filter(job => job.session === hub.session);
   const active = data.jobs[0];
   const log = useRef<HTMLDivElement>(null);
-  const previousBottom = useRef(0);
+  const previous = useRef<Parameters<typeof follow>[0]>(null);
   const full = display === "full";
   const sizeAction = full ? "Return to panel" : "Expand chat";
   const newChat = () => showChat(crypto.randomUUID(), full);
   const pending = data.suggestions.filter(s => s.source === "chat:" + hub.session);
 
-  useLayoutEffect(() => { previousBottom.current = 0; }, [hub.session]);
   useLayoutEffect(() => {
     const el = log.current;
     if (!el || display === "closed") return;
-    // A reply update can precede the browser's scroll event. Read the
-    // position itself against the bottom before this update grew the log.
     const bottom = el.scrollHeight - el.clientHeight;
-    if (el.scrollTop >= previousBottom.current - 4) el.scrollTop = bottom;
-    previousBottom.current = bottom;
+    if (follow(previous.current, hub.session, jobs.length, el.scrollTop)) el.scrollTop = bottom;
+    previous.current = { session: hub.session, jobs: jobs.length, bottom };
   }, [data.turns.length, display, jobs.length, jobs[0]?.partial, jobs[0]?.reply, hub.session]);
 
   return (

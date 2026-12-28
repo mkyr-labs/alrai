@@ -15,7 +15,7 @@ export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
 export { hasSchedule } from './statements.ts'
-export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, moneyQuestion, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
+export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
 export { period, lookupText, dayReply } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
@@ -336,7 +336,7 @@ export class Memory {
     const simple = item.oldLine.length <= 240 && !/[,;|]/.test(item.oldLine)
     if (matchStatement(body, [item.text])) return next
     if (schedule) {
-      const before = changedTime(body, item.quote, item.text, selected)
+      const before = item.action === 'change' ? changedTime(body, item.quote, item.text, selected) : undefined
       this.propose(next, before ? 'change' : 'add', before ?? '', item.reason, false)
       return next
     }

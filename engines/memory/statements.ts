@@ -64,31 +64,13 @@ export function hasSchedule(text: string) {
   return times(text).length > 0 || hours.test(text)
 }
 
-// Validate the selected rule, independently of how the change was phrased.
-// A pair of new times must not replace a single time (or vice versa).
+// The provider selects the rule. A new day qualifies a general rule,
+// but moving an existing weekly appointment can change its day too.
 export function selectedTime(before: string, quote: string, next: string) {
-  const old = times(before)
-  const after = times(next)
+  if (!hasSchedule(before) || !weeklyScope(before).size && weeklyScope(next + ' ' + quote).size) return false
   const evidence = times(quote)
-  const days = weeklyScope(before)
-  if ([...weeklyScope(next + ' ' + quote)].some(day => !days.has(day))) return false
-  // An existing clock rule gives context to a bare hour. Keep the
-  // spelling supplied by the member and don't guess AM or PM.
-  if (old.length === 1 && !after.length && !evidence.length) {
-    const hour = next.match(/\b(?:[01]?\d|2[0-3])\b/g)
-    return hour?.length === 1 && quote.match(/\d+/g)?.join(' ') === hour[0]
-  }
-  // A duration changes a quantity, not a time of day.
-  if (!old.length && !after.length && hours.test(before) && hours.test(next)) {
-    return key(before).replace(hours, '#') === key(next).replace(hours, '#') &&
-      quote.match(hours)?.[0] === next.match(hours)?.[0]
-  }
-  if (!old.length || old.length !== after.length || !after.every(t => evidence.some(e => e.minute === t.minute))) return false
-  if (evidence.length === after.length) return true
-  // When both values are quoted, an extra clause with its own subject
-  // (e.g. a second day) must stay separate.
-  return after.length === 1 && evidence.length === 2 && evidence.some(t => t.minute === old[0]!.minute) &&
-    itemWords(next.replace(clock, '')).every(w => itemWords(before.replace(clock, '')).includes(w))
+  const otherNumbers = (line: string) => line.replace(clock, '').match(/\d+\p{L}*/gu)?.join(' ')
+  return otherNumbers(next) === otherNumbers(quote) && times(next).every(t => evidence.some(e => e.minute === t.minute))
 }
 
 export function correctedTime(message: string, next: string) {
@@ -100,12 +82,15 @@ export function correctedTime(message: string, next: string) {
   if (reverse && singleTime(next) === a.minute) return b.minute
 }
 
-// A selected line can be paraphrased in any language. Only a unique
-// exact match with the clock removed is stronger than the provider's pick.
+// Prefer a unique matching subject to an unrelated pick, otherwise
+// allow the provider to paraphrase the selected line.
 export function changedTime(text: string, quote: string, next: string, selected: string) {
-  const subject = (line: string) => key(line).replace(clock, '#').replace(/\s+/g, ' ').trim()
+  const subject = (line: string) => {
+    const name = key(line).replace(clock, '')
+    return [...itemWords(name), ...name.match(/\d+/g) ?? []].sort().join(' ') || name
+  }
   const target = subject(next)
-  const matches = statements(text).filter(({ source }) => subject(source) === target)
+  const matches = statements(text).filter(({ source }) => hasSchedule(source) && subject(source) === target)
   const chosen = matchStatement(text, [selected])
   const before = matches.length === 1 ? matches[0]!.source : chosen
   if (!before || !selectedTime(before, quote, next)) return

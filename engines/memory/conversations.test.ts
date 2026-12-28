@@ -1,0 +1,607 @@
+// Scripted provider turns, through both chat calls and the actual memory store.
+// Each scenario has an isolated home. The dates are local, independent of the test machine.
+import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { chat } from '@alrai/assistant'
+import { localDay, readPage, writePage } from '@alrai/kit'
+import { Memory } from '@alrai/memory'
+
+type Known = { text: string, id: string, flow?: string, person?: string }
+type Pick<T> = T | ((facts: Known[]) => T)
+type Check = (label: string, ok: boolean, actual?: unknown) => void
+
+function replay(name: string, count: number, run: (t: TestContext, check: Check) => Promise<void>) {
+  test(name, async t => {
+    const previous = process.env.ALRAI_NOW
+    t.after(() => {
+      if (previous === undefined) delete process.env.ALRAI_NOW
+      else process.env.ALRAI_NOW = previous
+    })
+    let total = 0
+    const failures: string[] = []
+    await run(t, (label, ok, actual) => {
+      total++
+      if (!ok) failures.push(label + ' → ' + JSON.stringify(actual))
+    })
+    t.diagnostic(name + ' ' + (total - failures.length) + '/' + total)
+    assert.equal(total, count)
+    assert.deepEqual(failures, [])
+  })
+}
+
+function trial(t: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), 'memory-case-'))
+  process.env.ALRAI_NOW = '2027-05-03T09:00'
+  const memory = new Memory(home)
+  t.after(() => { memory.close(); rmSync(home, { recursive: true, force: true }) })
+  // No durability checks here. Avoid flushing hundreds of disposable transactions.
+  for (const db of [memory.db, memory.index.db]) db.exec('PRAGMA synchronous=OFF; PRAGMA journal_mode=MEMORY')
+  const page = (address: string, text: string) => writePage(home, 'map:' + address, text)
+  const accept = () => { for (const s of memory.suggestions()) memory.decide(s.id, 'accept') }
+  async function send(day: number | string, message: string, facts: Pick<object[]> = [], data = {},
+    draft: Pick<string> = 'OK', session = 'work', stream = false) {
+    process.env.ALRAI_NOW = (typeof day === 'number' ? '2027-05-' + String(day).padStart(2, '0') : day) + 'T09:00'
+    let preview = '', partial = ''
+    const order = new Set<string>()
+    const { answer } = await chat(memory, message, session, {
+      async complete(task, prompt, _schema, _signal, onText) {
+        const input = JSON.parse(prompt.split('\n').at(-1)!)
+        if (task === 'chat') {
+          const text = typeof draft === 'function' ? draft(input.context.facts) : draft
+          if (stream) for (let i = 3; i < text.length + 3; i += 3) onText?.(text.slice(0, i))
+          return text
+        }
+        order.add('memory')
+        const rows = typeof facts === 'function' ? facts(input.known) : facts
+        return JSON.stringify({ type: rows.length ? 'statement' : 'question', operation: 'remember', facts: rows, ...data })
+      }
+    }, {
+      onPartial(text) { partial = text; order.add('partial') },
+      onReply(text) { preview = text; order.add('reply') }
+    })
+    return { answer, preview, partial, order: [...order].join(' ') }
+  }
+  const ask = (q: string, draft: Pick<string>, labels = {}, session = 'exam') =>
+    send(28, q, [], { operation: 'recall', scope: 'all', ...labels }, draft, session)
+  return { home, memory, page, accept, send, ask }
+}
+
+type Trial = ReturnType<typeof trial>
+function fact(text: string, amount = '', person = '', kind = 'income', when = '', extra = {}) {
+  const page = kind === 'expense' ? 'spending' : kind === 'income' ? 'income' : 'other'
+  return { text, quote: text, amount, kind, person, when, currency: '', about: 'map:finance/' + page,
+    key: person || kind, action: 'add', ...extra }
+}
+function marker(op: string, subject: string, scope = 'topic', extra = {}) {
+  return '[' + op + ']' + JSON.stringify({ subject, scope, matches: [], refund: false, total: false, unit: '', period: '', ...extra })
+}
+const includes = (...parts: string[]) => (text: string) => parts.every(part => text.includes(part))
+const unknown = (text: string) => /confirmed price|unknown|don't know|don’t know/.test(text)
+function both(check: Check, label: string, result: Awaited<ReturnType<Trial['ask']>>, ok: (text: string) => boolean) {
+  check(label, [result.preview, result.answer].every(text => !!text && !/\[(INCOME|EXPENSE|PRICE)\]/.test(text) && ok(text)), result)
+}
+
+type Price = readonly [question: string, topic: string, amounts: string, unit?: string, matches?: string[]]
+async function prices({ ask }: Trial, check: Check, cases: readonly Price[]) {
+  for (const [q, subject, expected, unit = '', matches = []] of cases) {
+    const r = await ask(q, marker('PRICE', subject, subject ? 'topic' : 'all', { unit, matches }), { operation: 'rate' })
+    both(check, q + ' ' + matches, r, expected ? includes(...expected.split(' ')) : unknown)
+  }
+}
+async function drafts({ ask }: Trial, check: Check, cases: readonly (readonly [string, string, string?])[], labels = {}) {
+  for (const [q, text, expected] of cases) {
+    const r = await ask(q, text, labels)
+    both(check, q, r, expected === '' ? unknown : expected ? includes(expected) : s => s === text)
+  }
+}
+
+type Rule = readonly [old: string, message: string, next: string, options?: {
+  other?: string, pickOther?: boolean, omit?: boolean, line?: boolean, add?: boolean, exception?: boolean,
+  targetOther?: boolean, about?: string
+}]
+async function rules(t: TestContext, check: Check, rows: readonly Rule[]) {
+  for (const [old, message, next, options = {}] of rows) {
+    const { memory, send, accept } = trial(t)
+    const about = options.about ?? 'map:about/routine'
+    const rule = (text: string) => fact(text, '', '', 'preference', '', { about, key: text.slice(0, 14).toLowerCase() })
+    for (const line of [old, options.other]) if (line) await send(3, line, [rule(line)])
+    accept()
+    const pick = options.pickOther ? options.other : old
+    await send(10, message, known => [{ ...rule(next), quote: message, action: options.add ? 'add' : 'change',
+      key: 'x', replaces: options.omit ? '' : known.find(f => f.text === pick)?.id, oldLine: options.line ? old : '' }],
+      { type: options.add ? 'statement' : 'correction' })
+    const card = memory.suggestions()[0]
+    const before = options.targetOther ? options.other : old
+    const add = options.add || options.exception
+    const retained = memory.facts().some(f => f.text === before)
+    accept()
+    const active = memory.facts().map(f => f.text)
+    check(message, retained && card?.action === (add ? 'add' : 'change') && card.beforeText === (add ? '' : before) &&
+      active.includes(next) && active.includes(before!) === !!add, { card, active })
+  }
+}
+
+type Receipt = readonly [message: string, amount: string, expectedDay: number, options?: {
+  add?: boolean, correction?: boolean, when?: string, extra?: [string, string], person?: string, noId?: boolean
+}]
+async function receipts(t: TestContext, check: Check, open: string, person: string, when: string, cases: readonly Receipt[],
+  kind = 'income', first = 4, last = 12) {
+  for (const [message, amount, day, opts = {}] of cases) {
+    const { send, memory } = trial(t)
+    await send(first, open, [fact(open, '', person, kind, when)])
+    if (opts.extra) await send(5, opts.extra[0], [fact(opts.extra[0], '', opts.extra[1], kind, 'today')])
+    const r = await send(last, message, known => [fact(message, amount, opts.person ?? person, kind, opts.when, {
+      action: opts.add ? 'add' : 'change', replaces: opts.noId ? '' : known.find(f => f.text.includes(open))?.id
+    })], { type: opts.correction ? 'correction' : 'statement' })
+    const facts = memory.facts()
+    const payments = facts.filter(f => f.kind === 'payment')
+    const events = facts.filter(f => f.kind === 'event')
+    const paid = payments[0]
+    check(message, day ? payments.length === 1 && paid?.amount === amount + '00' &&
+      localDay(paid.validFrom) === '2027-05-' + String(day).padStart(2, '0') &&
+      events.length === Number(!!opts.extra) + Number(day === last) &&
+      (day === first || events.some(f => localDay(f.validFrom).endsWith('-0' + first))) :
+      !payments.length && events.length === 2 && r.answer.includes('Which payment'),
+      facts.map(f => [f.kind, f.amount, f.person, localDay(f.validFrom)]))
+  }
+}
+
+async function income({ ask }: Trial, check: Check,
+  rows: readonly (readonly [question: string, subject: string, scope: string, period: string, expected: string, options?: object])[]) {
+  for (const [q, subject, scope, period, expected, opts] of rows) {
+    const r = await ask(q, marker('INCOME', subject, scope, { period, ...opts }), { operation: 'income', scope, subject, period })
+    const matches = (s: string) => expected.split('|').some(option => includes(...option.split(' '))(s))
+    // A numeric filter can get a brief acknowledgement before extraction.
+    if (/\d/.test(q)) check(q, matches(r.answer), r)
+    else both(check, q, r, matches)
+  }
+}
+
+const reel = 'Brooklyn paid me for the reel edit today'
+const photos = 'Çelik Kahve hat heute für die Fotos bezahlt'
+const refund = 'gave Ines back 48 USD for the recipe course today'
+const thankYou = '[SOCIAL] :)'
+
+replay('review n6–n13', 131, async (t, check) => {
+  const edits = trial(t)
+  edits.page('business/prices', 'Video edit: €120\nBrand audit: €900\nI charge €75 per hour for coaching.\nTag cleanup: €40\nMembership costs $15 per month')
+  await prices(edits, check, [
+    ['How much do I charge for an edit?', 'edit', '120'], ['What do I ask for an audit?', 'audit', '900'],
+    ['How much is a brand audit?', 'brand audit', '900'], ['What is my rate for an hour of coaching?', 'coaching', '75', 'hour'],
+    ['How much is the tag cleanup?', 'tag cleanup', '40'], ['Was kostet ein Video edit?', 'Video edit', '120'],
+    ['Combien coûte mon membership par mois ?', 'membership', '15', 'month'],
+    ['How much is membership per year?', 'membership', '', 'year'], ['What do I charge for coaching each week?', 'coaching', '75']
+  ])
+  const emails = [
+    ['Write an email to Brooklyn about coaching', 'Hi Brooklyn,\n\nMy coaching rate is €75 per hour. Shall we start?'],
+    ['Write a pitch for Brooklyn, they want coaching next week', 'Hi Brooklyn,\n\nI have room next week. Coaching is €75 per hour.']
+  ] as const
+  const writing = trial(t)
+  writing.page('business/prices', 'I charge €75 per hour for coaching.\nVideo edit: €120')
+  await drafts(writing, check, [...emails,
+    ['Draft a reply: they need coaching for one day', 'Thanks! Coaching is €75 per hour.'],
+    ['Schreib eine Mail an Jonas über coaching nächste Woche', 'Hallo Jonas, coaching kostet €75 pro Stunde.'],
+    ['Write an ad for my video edit', 'Video edit: €120. Book now!'],
+    ['Plan my week with two coaching calls', 'Mon and Wed: coaching calls (€75 per hour).']
+  ], { type: 'request' })
+  const coaching = trial(t)
+  const hourly = 'I charge 75 EUR per hour for coaching'
+  await coaching.send(3, hourly, [fact(hourly, '75', '', 'rate', '', { key: 'coaching', about: 'map:business/rates' })])
+  await drafts(coaching, check, emails, { type: 'request' })
+
+  await rules(t, check, [
+    ['Podcast records at 14:00 on Tuesdays.', 'we record the podcast at 15:30 on Tuesdays these days', 'Podcast records at 15:30 on Tuesdays.'],
+    ['Bedtime is 23:00.', 'I go to bed at 22:15 lately', 'I go to bed at 22:15.'],
+    ['Keine Anrufe vor 10:00.', 'Anrufe gehen jetzt ab 09:30', 'Anrufe ab 09:30.'],
+    ['Ich poste um 18:00 Uhr.', 'ich poste jetzt immer um 19:00', 'Ich poste um 19:00 Uhr.'],
+    ['Je publie à 18h30.', 'je publie à 20h maintenant', 'Je publie à 20h.'],
+    ['Gym is at 7am.', 'gym is at 6 now', 'Gym is at 6.'],
+    ['Lunch break is 12:00 to 13:00.', 'lunch break is 12:30 to 13:00 now', 'Lunch break is 12:30 to 13:00.'],
+    ['School pickup at 3pm.', 'I pick the kids up from school at 3:30pm now', 'School pickup at 3:30pm.'],
+    ['Twitch stream starts at 8pm.', 'the YouTube stream now starts at 7pm', 'YouTube stream starts at 7pm.',
+      { other: 'YouTube stream starts at 6pm.', targetOther: true }],
+    ['Meditation at 06:45.', 'meditation at 06:30 now', 'Meditation at 06:30.', { other: 'Dog walk at 07:15.', pickOther: true }],
+    ['Trading desk opens at 08:00.', 'Trading desk opens at 07:30 now', 'Trading desk opens at 07:30.', { omit: true, line: true }],
+    ['Trading desk opens at 08:00.', 'Trading desk opens at 07:30 now', 'Trading desk opens at 07:30.', { omit: true }],
+    ['I trade from 09:00 to 11:00.', 'on Fridays I trade from 09:00 to 10:00 only', 'On Fridays I trade from 09:00 to 10:00.', { exception: true }],
+    ['Feierabend ist um 18:00.', 'ich mache jetzt um 17:00 Schluss', 'Schluss um 17:00.'],
+    ['Dinner is at 19:00.', 'we eat at 20:00 now', 'We eat at 20:00.'],
+    ['I wake up at 06:00.', 'my alarm is 05:30 now', 'Alarm at 05:30.'],
+    ['Market review at 16:00.', 'I do my chart check at 17:00 now', 'Chart check at 17:00.'],
+    ['Kids bedtime 20:00.', 'the kids go to bed at 20:30 now', 'Kids go to bed at 20:30.'],
+    ['I post at 18:00.', 'on weekends I post at 11:00', 'On weekends I post at 11:00.', { exception: true }],
+    ['Ich trainiere um 07:00.', 'samstags trainiere ich um 10:00', 'Samstags trainiere ich um 10:00.', { exception: true }],
+    ['Monday stream at 20:00.', 'Monday gym is at 18:00 now', 'Monday gym at 18:00.', { other: 'Monday gym at 17:00.', targetOther: true }]
+  ])
+  const correction = { correction: true }
+  const second: [string, string] = ['Brooklyn paid me for the reel edit today too', 'Brooklyn']
+  await receipts(t, check, reel, 'Brooklyn', 'today', [
+    ['ok found it, reel edit was $275', '275', 4, correction],
+    ['Brooklyn sent 275 USD for that reel edit', '275', 4, correction],
+    ['the bank app says Brooklyn’s reel edit = 275 USD', '275', 4, correction],
+    ['Brooklyn paid me 500 USD for the podcast edit today', '500', 12, { when: 'today' }],
+    ['Brooklyn paid me again, 500 USD for the second reel edit', '500', 12],
+    ['Dimitri’s logo was 90 USD', '90', 5, { ...correction, extra: ['Dimitri paid me for the logo today', 'Dimitri'], person: 'Dimitri' }],
+    ['the reel edit on the 5th was 310 USD', '310', 5, { ...correction, extra: second, when: 'the 5th' }],
+    ['the reel edit was 310 USD', '310', 0, { ...correction, extra: second, noId: true }],
+    ['Brooklyn paid me 500 USD for the podcast edit', '500', 12, { add: true }],
+    ['Brooklyn paid me 500 USD for another reel', '500', 12, { add: true }],
+    ['Brooklyn paid me 500 USD for the logo', '500', 12, { add: true }]
+  ])
+  await receipts(t, check, photos, 'Çelik Kahve', 'heute', [
+    ['Die Fotos für Çelik Kahve waren 320 EUR', '320', 4, correction],
+    ['Çelik Kahve: 320 EUR für die Fotos', '320', 4, correction],
+    ['Çelik Kahve hat 200 EUR für neue Fotos überwiesen', '200', 12, { add: true }]
+  ])
+  await receipts(t, check, 'bought a ring light today', '', 'today', [
+    ['the ring light was 64 EUR', '64', 4, correction], ['ring light receipt says 64 EUR', '64', 4, correction]
+  ], 'expense')
+
+  const offers = trial(t)
+  offers.page('business/offers', 'Thumbnail pack: €60\nPodcast edit: €140')
+  offers.page('finance/fixed-costs', 'Rent: €900\nInsurance: €85 per month')
+  offers.page('business/plan', 'Income target: €5,000 per month')
+  offers.page('life/car', 'Lease: €210')
+  const paid = 'Brooklyn paid me 275 USD for the reel edit today'
+  await offers.send(4, paid, [fact(paid, '275', 'Brooklyn', 'income', 'today')])
+  offers.accept()
+  for (const q of ['What are my prices?', 'Was sind meine Preise?']) {
+    both(check, q, await offers.ask(q, marker('PRICE', '', 'all'), { operation: 'rate' }),
+      s => includes('€60', '€140')(s) && !/900|€85|5,000|210|275/.test(s))
+  }
+  await prices(offers, check, [
+    ['How much is a podcast edit?', 'podcast edit', '€140'], ['How much is podcast editing?', 'podcast editing', '€140'],
+    ['What do I charge for thumbnails?', 'thumbnails', '€60']
+  ])
+  const refunds = trial(t)
+  await refunds.send(4, refund, [fact(refund, '48', 'Ines', 'return', 'today')])
+  await drafts(refunds, check, [
+    ['What does the recipe course go for?', 'The recipe course goes for $48.', ''],
+    ['¿Cuánto cuesta el curso de recetas (recipe course)?', 'El recipe course cuesta 48 USD.', ''],
+    ['Write a caption for the recipe course', 'Cook along! My recipe course is $48.'],
+    ['What did I give back for the recipe course?', 'You gave Ines back $48 for the recipe course.'],
+    ['How much did I send Ines?', 'You sent Ines $48 for the recipe course.']
+  ])
+  both(check, 'refund lookup', await refunds.ask('How much did I refund Ines?',
+    marker('EXPENSE', 'Ines', 'party', { refund: true }), { operation: 'expense' }), includes('Ines', '$48'))
+  const digits = trial(t)
+  const studio = 'Studio 54 paid me 610 EUR for photos today'
+  await digits.send(4, studio, [fact(studio, '610', 'Studio 54', 'income', 'today')])
+  for (const [q, period = '', recall = false] of [
+    ['list the payments from Studio 54'], ['Zeig mir die Zahlungen von Studio 54'],
+    ['give me all income since 1 May', 'since 1 May'], ['income for May 2027 please', 'May 2027'],
+    ['income for May 2027 please'], ['payments over 500 EUR'], ['list the payments from Studio 54', '', true]
+  ] as const) {
+    const subject = q.includes('54') ? 'Studio 54' : ''
+    const scope = subject ? 'party' : 'all'
+    const result = await digits.ask(q, marker('INCOME', subject, scope, { period }), recall ?
+      { operation: 'recall' } : { operation: 'income', scope, subject })
+    check(q, result.answer.includes('610'), result)
+  }
+  const social = trial(t)
+  for (const [type, keep, messages] of [
+    ['statement', true, ["I'm vegan", "i'm pregnant!", 'no sugar please', 'ich bin Veganer', 'thanks! moving to Porto in June', 'thanks, dog died today']],
+    ['statement', undefined, ['you rock', 'obrigado!', 'gracias, eres genial', 'haha nice one, thank you',
+      "you're the best, thanks", 'appreciate it a lot', 'danke dir vielmals']],
+    ['social', false, ["thanks, I'm deaf in one ear btw", 'hi! I have two kids now', 'love it!! I got engaged']]
+  ] as const) {
+    for (const m of messages) {
+      const n = social.memory.facts().length, c = social.memory.suggestions().length
+      await social.send(5, m, [fact(m, '', '', 'preference', '', { about: 'map:about/me' })], { type }, thankYou)
+      check(m, (keep === undefined || social.memory.facts().length === n + Number(keep)) &&
+        social.memory.suggestions().length === c, social.memory.suggestions())
+    }
+  }
+
+  const dates = trial(t)
+  for (const [day, m, amount, person] of [
+    ['2027-03-12', 'Summer Okafor paid me 150 EUR for the spring lookbook today', '150', 'Summer Okafor'],
+    ['2027-04-11', 'got 1140 EUR ad payout for March today', '1140', ''],
+    [17, 'Ngũgĩ Prints paid me 90 EUR for posters today', '90', 'Ngũgĩ Prints'],
+    [25, 'Ngũgĩ Prints paid me 410 EUR for the banner today', '410', 'Ngũgĩ Prints'],
+    [27, 'Winter & Co paid me 75 EUR for a tag set today', '75', 'Winter & Co']
+  ] as const) await dates.send(day, m, [fact(m, amount, person, 'income', 'today')])
+  await income(dates, check, [
+    ['What did I earn Tuesday to Thursday?', '', 'all', 'Tuesday to Thursday', '410 €75'],
+    ['Was habe ich am Dienstag verdient?', '', 'all', 'am Dienstag', '410'],
+    ['What did I earn last week?', '', 'all', 'last week', '€90'],
+    ['Income in the past two weeks?', '', 'all', 'past two weeks', 'Which dates|410 €75 €90'],
+    ['How much did I make in spring 2027?', '', 'all', 'spring 2027', 'Which dates'],
+    ['What did Summer Okafor pay me?', 'Summer Okafor', 'party', '', '150'],
+    ['What has Winter & Co paid me?', 'Winter & Co', 'party', '', '€75'],
+    ['any payments from Winter & Co?', 'Winter & Co', 'party', '', '€75'],
+    ['How much was my ad payout for March?', 'ad payout', 'topic', 'March', '1,140'],
+    ['How much did I earn in March?', '', 'all', 'March', '150'],
+    ['What did I make on the 25th?', '', 'all', 'on the 25th', '410'],
+    ['How much did I earn Tuesday?', '', 'all', 'Tuesday', '410']
+  ])
+  const sponsor = trial(t)
+  const original = 'Brooklyn paid me 300 USD for a sponsor video today', changed = 'sorry, Brooklyn paid 350 USD, not 300'
+  await sponsor.send(4, original, [fact(original, '300', 'Brooklyn', 'income', 'today')])
+  await sponsor.send(4, changed, [fact(changed, '350', 'Brooklyn', 'income', '', { action: 'change', replaces: '1' })], { type: 'correction' })
+  await drafts(sponsor, check, [
+    ['Write a sponsor pitch for a new brand', 'Hi! A sponsor video with me starts at $300. Want to talk?'],
+    ['Give me 3 ideas for the sponsor video', '1. Unboxing\n2. A $300 challenge sponsor video\n3. Q&A'],
+    ['What did Brooklyn pay?', 'Brooklyn paid $300 for the sponsor video.', '350']
+  ])
+  const posters = trial(t)
+  const print = 'Ngũgĩ Prints paid me 90 EUR for posters today'
+  await posters.send(4, print, [fact(print, '90', 'Ngũgĩ Prints', 'income', 'today')])
+  for (const m of ['actually the posters were 95 EUR', 'es waren 95 EUR, nicht 90']) {
+    const result = await posters.send(5, m, k => [fact(m, '95', 'Ngũgĩ Prints', 'income', '',
+      { action: 'change', replaces: k.find(f => f.flow)?.id })], { type: 'correction' }, marker('INCOME', 'posters'))
+    both(check, m, result, s => !s.includes('€90'))
+  }
+
+  const rates = trial(t)
+  rates.page('business/offers', 'Podcast edit: €140\nReel: €220')
+  const retouch = 'I charge 45 EUR per hour for retouching'
+  await rates.send(3, retouch, [fact(retouch, '45', '', 'rate', '', { key: 'ret', about: 'map:business/offers' })])
+  rates.accept()
+  await prices(rates, check, [
+    ['What do I charge for a podcast edit this year?', 'podcast edit', '140'],
+    ['What are my prices this month?', '', '140 220 45'], ['Can you send me an overview of my prices?', '', '140 220 45'],
+    ['What is my retouching rate for an hour?', 'retouching', '45', 'hour'], ['What do I charge an hour?', '', '45', 'hour'],
+    ['Client wants the reel next week, what is my price?', 'reel', '220'], ['Was kostet ein Reel diese Woche?', 'Reel', '220'],
+    ['How much is a reel today?', 'reel', '220']
+  ])
+  const prose = trial(t)
+  prose.page('business/offers', 'Podcast edit: €140\nRetouching is €45 per hour')
+  const back = 'refunded Ines 48 EUR for the recipe course today'
+  await prose.send(4, back, [fact(back, '48', 'Ines', 'return', 'today')])
+  await drafts(prose, check, [
+    ['What should I charge for the recipe course?', 'I would start at €48 for the recipe course.'],
+    ['Is an hour of retouching worth it for me?', 'Yes. You charge €45 per hour for retouching.'],
+    ['Should I raise my retouching price this year?', 'You are at €45 per hour for retouching. I would go to 55.'],
+    ['Write an invoice text for 2 hours of retouching', '2 hours of retouching at €45 per hour.'],
+    ['Make a price list for an Instagram post', 'Podcast edit €140, retouching €45 per hour'],
+    ['Reply to Sam: they want an offer for retouching', 'Hi Sam, retouching is €45 per hour.']
+  ])
+
+  const stream = trial(t)
+  stream.page('business/offers', 'Podcast edit: €140')
+  for (const [q, text, needle, allow] of [
+    ['What did I earn?', 'Let me check. [INCOME]{"scope":"all"}', '[INCOME]', false],
+    ['Give me hook ideas', 'Try these:\n\n1. Ask a question\n2. Show the result first\n3. Tell a story', 'Tell a story', true],
+    ['What is my card?', 'Your card number is 4111 1111 1111 1111.', '4111', false],
+    ['What is my pass?', 'Your password is hunterblue.', 'hunterblue', false],
+    ['Preis?', 'Dein Preis liegt bei CHF 90.', '90', false]
+  ] as const) {
+    const r = await stream.send(28, q, [], { operation: 'recall' }, text, 's', true)
+    check(q, r.order === 'partial reply memory' && r.partial.includes(needle) === allow, r.order)
+  }
+
+  const selected = trial(t)
+  for (const [m, a, key] of [['Podcast edit costs 140 EUR', '140', 'pod'], ['I charge 220 EUR for a reel', '220', 'reel'],
+    ['Coaching call is 90 EUR', '90', 'call'], ['Kleine Logos kosten 75 EUR', '75', 'logo']] as const) {
+    await selected.send(3, m, [fact(m, a, '', 'rate', '', { key, about: 'map:business/rates' })])
+  }
+  for (const [q, s, hit, amount] of [
+    ['How much is podcast editing?', 'podcast editing', 'Podcast', '140'],
+    ['Was kostet ein Podcast-Schnitt?', 'Podcast-Schnitt', 'Podcast', '140'],
+    ['What do I ask for a short vertical video?', 'short vertical video', 'reel', '220'],
+    ['How much is a mentoring session?', 'mentoring session', 'Coaching', '90'],
+    ['What does a small logo cost?', 'small logo', 'Logos', '75'],
+    ['What do reels cost?', 'reels', 'reel', '220'], ['How much is my yoga guide?', 'yoga guide', '', '']
+  ] as const) {
+    const result = await selected.ask(q, known => marker('PRICE', s, 'topic',
+      { matches: hit ? [known.find(f => f.text.includes(hit))?.id] : [] }), { operation: 'rate' }, 'q' + q.length)
+    both(check, q, result, amount ? includes(amount) : unknown)
+  }
+})
+
+replay('fresh variants (two scroll cases in hub)', 18, async (t, check) => {
+  for (const [q, topic, line, amount] of [
+    ['What did I quote for an illustration this month?', 'illustration', 'Illustration: €212', '212'],
+    ['Quel est mon tarif de traduction cette semaine ?', 'traduction', 'Traduction: €92 par heure', '92']
+  ] as const) {
+    const x = trial(t)
+    x.page('studio/offers', line)
+    await prices(x, check, [[q, topic, amount]])
+  }
+  const x = trial(t)
+  const m = 'I gave Maren 86 GBP back for the ceramics workshop today'
+  await x.send(4, m, [fact(m, '86', 'Maren', 'return', 'today')])
+  await drafts(x, check, [
+    ['Send me a draft for a ceramics workshop next month', 'Hi Nia, the ceramics workshop is £86 and includes supplies.'],
+    ['Écris une invitation au stage de poterie', 'Bonjour Lou, atelier de poterie à 86 GBP, matériel inclus.']
+  ], { type: 'request' })
+  const editing = trial(t)
+  const rate = 'Copyediting service costs 370 EUR'
+  await editing.send(3, rate, [fact(rate, '370', '', 'rate', '', { key: rate, about: 'map:work/prices' })])
+  await prices(editing, check, [
+    ['What is the fee for polishing a manuscript?', 'polishing a manuscript', '370', '', ['1']],
+    ['Was kostet das Lektorat?', 'Lektorat', '370', '', ['1']]
+  ])
+  await receipts(t, check, 'Birna paid me today for the map design', 'Birna', 'today',
+    [['Birna sent 380 USD for the calendar design', '380', 17, { add: true }]], 'income', 3, 17)
+  await receipts(t, check, 'Éloïse hat heute die kleinen Plakate bezahlt', 'Éloïse', 'heute',
+    [['Éloïse hat 380 EUR für neue Plakate bezahlt', '380', 17, { add: true }]], 'income', 3, 17)
+  await rules(t, check, [
+    ['The bakery opens at 06:00.', 'First customers can come at 05:45 now.', 'First customers can come at 05:45 now.', { about: 'map:about/hours' }],
+    ['Ich lese um 20:00.', 'Montags lese ich um 17:30.', 'Montags lese ich um 17:30.', { about: 'map:about/hours', exception: true }]
+  ])
+  for (const [p, q, amount] of [
+    ['District 31', 'show receipts from District 31', '340'], ['Kollektiv 89', 'Zahlungseingänge von Kollektiv 89 auflisten', '340'],
+    ['Tuesday Club', 'What did Tuesday Club pay me?', '715'], ['Herbst KG', 'Was hat mir Herbst KG bezahlt?', '715']
+  ] as const) {
+    const x = trial(t)
+    const lookup = amount === '340'
+    const text = p + (lookup ? ' paid me 340 USD today' : ' paid me 715 EUR today')
+    await x.send(lookup ? 3 : 8, text, [fact(text, amount, p, 'income', 'today')])
+    const r = await x.ask(q, marker('INCOME', p, 'party'), lookup ? { operation: 'recall' } : { operation: 'income', subject: p, scope: 'party' })
+    check(q, r.answer.includes(amount) && (lookup || r.preview.includes(amount)), r)
+  }
+  const list = trial(t)
+  list.page('studio/prices', 'Portrait: €139')
+  list.page('life/housing', 'Utilities: €337')
+  list.page('work/vendors', 'Hosting: €24 per month')
+  for (const q of ['Which prices do I advertise?', 'Quels sont mes tarifs ?']) {
+    const r = await list.ask(q, marker('PRICE', '', 'all'), { operation: 'rate' })
+    check(q, r.answer.includes('139') && !/337|24/.test(r.answer), r)
+  }
+  for (const q of ['i avoid dairy', 'je suis gauchère']) {
+    const x = trial(t)
+    await x.send(5, q, [fact(q, '', '', 'preference')], { type: 'statement' }, '[SOCIAL] 🙂')
+    check(q, x.memory.facts().some(f => f.text.includes(q)) && !x.memory.suggestions().length)
+  }
+})
+
+replay('review n14–n18 (send while scrolled up in hub)', 79, async (t, check) => {
+  const team = 'Team call is Tuesday at 14:00.'
+  await rules(t, check, [
+    [team, 'the team call moved to Thursday at 15:00', 'Team call is Thursday at 15:00.'],
+    [team, 'team call moved from Tuesday 14:00 to Thursday 15:00', 'Team call is Thursday at 15:00.'],
+    ['Der Newsletter geht montags um 09:00 raus.', 'der Newsletter geht jetzt mittwochs um 09:00 raus', 'Der Newsletter geht mittwochs um 09:00 raus.'],
+    ['Yoga los lunes a las 18:00.', 'yoga pasó al martes a las 19:00', 'Yoga los martes a las 19:00.'],
+    ['I post at 18:00.', 'I also post at 21:00', 'I post at 21:00.', { add: true, omit: true }],
+    ['Ich streame um 19:00.', 'zusätzlich streame ich um 22:00', 'Ich streame um 22:00.', { add: true, omit: true }],
+    ['Client call at 10:00.', 'I have a second client call at 16:00', 'Client call at 16:00.', { add: true, omit: true }],
+    ['Take vitamins at 08:00.', 'take vitamins at 20:00 too', 'Take vitamins at 20:00.', { add: true }],
+    ['Shop hours are 09:00 to 17:00.', 'no more fixed shop hours, by appointment only', 'Shop hours are by appointment only.'],
+    ['Gym is at 07:00.', 'gym is in the evening now', 'Gym is in the evening.', { line: true }],
+    ['Gimnasio a las 07:00.', 'ahora voy al gimnasio por la tarde', 'Gimnasio por la tarde.', { line: true }],
+    ['Publico a las 18:00.', 'ahora publico a las 20:00', 'Publico a las 20:00.'],
+    ['Shop opens at 09:00.', 'we open the shop at 10:00 now', 'We open the shop at 10:00.', { other: 'Kwame call at 15:00.', pickOther: true }]
+  ])
+  await receipts(t, check, 'Nayeli paid me for the header design today', 'Nayeli', 'today', [
+    ['the header design was 340 USD', '340', 4],
+    ['the header design was 340 USD', '340', 4, { add: true }],
+    ['Nayeli paid 340 USD for the header design', '340', 4, { add: true }],
+    ['Nayeli sent 340 USD for the header design we finished last week', '340', 4],
+    ['340 USD for the header design, minus nothing', '340', 4],
+    ['it was 340 USD for the header design btw', '340', 4],
+    ['Nayeli paid me 90 USD for the footer design today', '90', 12, { when: 'today', add: true }],
+    ['Tobiasz paid me 410 PLN for the header design', '410', 12,
+      { extra: ['Tobiasz paid me for the poster today', 'Tobiasz'], person: 'Tobiasz' }]
+  ])
+  await receipts(t, check, 'Kwame hat heute für die Fotos bezahlt', 'Kwame', 'heute', [
+    ['Kwame hat 320 EUR für die Fotos überwiesen', '320', 4], ['für die Fotos hat Kwame 320 EUR bezahlt', '320', 4]
+  ])
+  await receipts(t, check, 'Café Olé me pagó el diseño hoy', 'Café Olé', 'hoy', [
+    ['Café Olé pagó 260 EUR por el diseño que hicimos', '260', 4], ['el diseño fue 260 EUR', '260', 4]
+  ])
+  for (const [m, a, person, when, correction, next] of [
+    ['Tobiasz paid me 410 PLN for the poster today', '410', 'Tobiasz', 'today', 'no, Tobiasz paid 440 PLN', '440'],
+    ['Kwame hat heute 320 EUR bezahlt', '320', 'Kwame', 'heute', 'falsch, es waren 230 EUR', '230'],
+    ['Café Olé me pagó 260 EUR hoy', '260', 'Café Olé', 'hoy', 'perdón, fueron 290 EUR', '290']
+  ] as const) {
+    const { send, memory } = trial(t)
+    const other = 'Nayeli paid me ' + a + ' EUR for a logo today'
+    await send(4, other, [fact(other, a, 'Nayeli', 'income', 'today')])
+    await send(4, m, [fact(m, a, person, 'income', when)])
+    await send(6, correction, k => [fact(correction, next, person, 'income', '',
+      { action: 'change', replaces: k.find(f => f.person === person || f.text === m)?.id })], { type: 'correction' })
+    const rows = memory.facts()
+    check(correction, rows.length === 2 && rows.some(f => f.person === person && f.amount === next + '00' &&
+      f.kind === 'payment' && localDay(f.validFrom) === '2027-05-04') &&
+      rows.some(f => f.person === 'Nayeli' && f.amount === a + '00'), rows.map(f => [f.text, f.amount, f.kind]))
+  }
+  const social = trial(t)
+  const thanks = 'thanks! Nayeli paid me 500 USD today'
+  await social.send(5, thanks, [fact(thanks, '500', 'Nayeli', 'income', 'today')], { type: 'statement' }, '[SOCIAL] Congrats!')
+  check(thanks, social.memory.facts()[0]?.amount === '50000' && social.memory.suggestions()[0]?.about === 'map:finance/income')
+  const studio = 'thank you, my studio moved to Valencia'
+  await social.send(5, studio, [fact(studio, '', '', 'detail', '', { about: 'map:business/studio' })], { type: 'social' }, 'Nice, Valencia is lovely!')
+  check(studio, social.memory.facts().some(f => f.text.includes('Valencia')) &&
+    !social.memory.suggestions().some(s => s.about === 'map:business/studio'))
+
+  const units = trial(t)
+  units.page('business/rates', 'Hourly rate: €60\nTutoring: €40/h\nRetoque: 45 EUR por hora\nCommunity: $15/month\nStudio hire: €30/hour\nVoiceover: €80 each hour')
+  await prices(units, check, [
+    ['What is my hourly rate?', 'hourly rate', '€60', 'hour'],
+    ['What do I charge for tutoring per hour?', 'tutoring', '€40', 'hour'],
+    ['¿Cuánto cobro por hora por retoque?', 'retoque', '45', 'hour'],
+    ['How much is the community per month?', 'community', '$15', 'month'],
+    ['Studio hire per hour?', 'studio hire', '€30', 'hour'],
+    ['How much is the community per year?', 'community', '', 'year']
+  ])
+  const map = trial(t)
+  map.page('finance/subscriptions', 'Canva: $15 per month\nAdobe: €62 per month')
+  map.page('finance/fixed-costs', 'Rent: €900')
+  map.page('business/services', 'Logo design: €300\nBrand kit: €750')
+  map.page('business/pricing', 'Workshop: €480')
+  map.page('negocio/precios', 'Taller: €95')
+  await prices(map, check, [
+    ['How much is Canva?', 'Canva', '$15'], ['Was kostet mich Adobe?', 'Adobe', '€62'],
+    ['How much is my rent?', 'rent', '€900'], ['What do I charge for a logo design?', 'logo design', '€300'],
+    ['How much is a workshop?', 'workshop', '€480'], ['¿Cuánto cuesta el taller?', 'taller', '€95']
+  ])
+  both(check, 'price list excludes expenses', await map.ask('What are my prices?', marker('PRICE', '', 'all'),
+    { operation: 'rate' }), s => !/900|62|15/.test(s))
+  await drafts(map, check, [['How much is Canva?', 'Canva is $15 per month.']], { operation: 'rate' })
+
+  const list = trial(t)
+  list.page('business/prices', 'Podcast edit: €140\nReel: €220')
+  for (const [m, a, key] of [['Brand strategy call costs 180 EUR', '180', 'b'], ['Voice coaching costs 95 EUR per hour', '95', 'v']] as const) {
+    await list.send(3, m, [fact(m, a, '', 'rate', '', { key, about: 'map:business/prices' })])
+  }
+  for (const q of ['What are my prices?', '¿Cuáles son mis precios?']) {
+    for (const matches of [[], ['1'], ['1', '2']]) await prices(list, check, [[q, '', '140 220 180 95', '', matches]])
+  }
+  await prices(list, check, [['How much is voice coaching per year?', 'voice coaching', '', 'year', ['1']]])
+
+  const pay = trial(t)
+  const payout = 'got 1140 EUR ad payout for March today'
+  for (const [day, m, a, person, kind] of [
+    ['2027-04-11', payout, '1140', ''], [18, 'Viernes Films paid me 330 EUR for subtitles today', '330', 'Viernes Films'],
+    [25, 'Kwame Boateng paid me 210 EUR for a menu today', '210', 'Kwame Boateng'],
+    [27, 'Nayeli paid me 95 EUR for stickers today', '95', 'Nayeli'],
+    [26, 'I gave Kwame Boateng 40 EUR back for the menu today', '40', 'Kwame Boateng', 'return']
+  ] as const) await pay.send(day, m, [fact(m, a, person, kind, 'today')])
+  await income(pay, check, [
+    ['What came in between Tuesday and Thursday?', '', 'all', 'between Tuesday and Thursday', '210 95'],
+    ['¿Cuánto gané del martes al jueves?', '', 'all', 'del martes al jueves', '210 95'],
+    ['Was kam am Donnerstag rein?', '', 'all', 'am Donnerstag', '95'],
+    ['What did Viernes Films pay me?', 'Viernes Films', 'party', '', '330'],
+    ['How much was my March payout?', 'March payout', 'topic', '', '1,140'],
+    ['How much was the ad payout for March?', 'ad payout', 'topic', '', '1,140'],
+    ['¿Cuánto me pagó Kwame Boateng?', 'Kwame Boateng', 'party', '', '210'],
+    ['Nayeli payments over 50 EUR', 'Nayeli', 'party', '', '95'],
+    ['Did Kwame Boateng pay 210 or 250 EUR?', 'Kwame Boateng', 'party', '', '210']
+  ])
+  const who = 'Kwame Boateng'
+  both(check, 'refund', await pay.ask('What did I refund Kwame Boateng?', marker('EXPENSE', who, 'party', { refund: true }),
+    { operation: 'expense', scope: 'party', subject: who }), includes('40'))
+  await prices(pay, check, [['How much does the menu cost?', 'menu', '']])
+
+  for (const [m, when, day] of [
+    ['Nayeli me pagó 260 EUR hoy', 'hoy', '12'], ['Nayeli me pagó 260 EUR ayer', 'ayer', '11'],
+    ['Nayeli hat gestern 260 EUR bezahlt', 'gestern', '11'], ['Nayeli hat vorgestern 260 EUR bezahlt', 'vorgestern', '10'],
+    ['Nayeli m’a payé 260 EUR aujourd’hui', 'aujourd’hui', '12'], ['Nayeli me pagó 260 EUR el lunes', 'el lunes', '10'],
+    ['Nayeli me pagó 260 EUR el 5 de mayo', 'el 5 de mayo', '05'], ['Nayeli me pagó 260 EUR', '', '12']
+  ] as const) {
+    const { send, memory } = trial(t)
+    const answer = await send(12, m, [fact(m, '260', 'Nayeli', 'income', when)])
+    const f = memory.facts()[0]
+    check(m, f?.kind === 'payment' && localDay(f.validFrom) === '2027-05-' + day, [f?.validFrom, answer.answer])
+  }
+  const picked = trial(t)
+  await picked.send('2027-04-11', payout, [fact(payout, '1140', '', 'income', 'today')])
+  await income(picked, check, [
+    ['How much was my March payout?', 'March payout', 'topic', '', '1,140', { matches: ['1'] }],
+    ['How much was my March payout?', 'March payout', 'topic', 'March', '1,140', { matches: ['1'] }],
+    ['Wie hoch war meine März-Auszahlung?', 'März-Auszahlung', 'topic', '', '1,140', { matches: ['1'] }]
+  ])
+  const returns = trial(t)
+  await returns.send(4, refund, [fact(refund, '48', 'Ines', 'return', 'today')])
+  await drafts(returns, check, [
+    ['price of the recipe course please', 'The recipe course is $48.', ''],
+    ['sag mir den Preis vom recipe course', 'Der recipe course kostet $48.', ''],
+    ['remind me what the recipe course costs', 'The recipe course costs $48.', '']
+  ])
+
+  const logo = trial(t)
+  const m = 'I charge 300 EUR for a logo design', about = 'map:business/services'
+  await logo.send(3, m, [fact(m, '300', '', 'rate', '', { key: 'logo', about })])
+  logo.accept()
+  await prices(logo, check, [['How much is a logo design?', 'logo design', '300']])
+  logo.page('business/services', readPage(logo.home, about)!.text.replace('300', '350') + 'Brand kit: €750\n')
+  logo.memory.refresh(true)
+  await prices(logo, check, [
+    ['How much is a logo design?', 'logo design', '350'], ['How much is a brand kit?', 'brand kit', '750']
+  ])
+})

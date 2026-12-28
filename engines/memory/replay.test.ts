@@ -11,6 +11,7 @@ import { Memory } from './index.ts'
 function trial(t: TestContext) {
   const home = mkdtempSync(join(tmpdir(), 'memory-replay-'))
   const memory = new Memory(home)
+  for (const db of [memory.db, memory.index.db]) db.exec('PRAGMA synchronous=OFF; PRAGMA journal_mode=MEMORY')
   t.after(() => { memory.close(); rmSync(home, { recursive: true, force: true }) })
   async function send(day: number, message: string, facts: object[], data = {}, draft = 'OK', session = 'work') {
     setClock(home, '2027-03-' + String(day).padStart(2, '0') + 'T09:00:00Z')

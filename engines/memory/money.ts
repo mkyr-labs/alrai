@@ -1,6 +1,6 @@
 import { localDay, terms } from '@alrai/kit'
 import { itemWords } from './items.ts'
-import { lookupText, period, selectVersions } from './dates.ts'
+import { locales, lookupText, period, selectVersions } from './dates.ts'
 import type { Context, Fact, Query } from './types.ts'
 
 const units: Record<string, string> = { '£': 'GBP', '€': 'EUR', '$': 'USD' }
@@ -91,32 +91,24 @@ function* figures(text: string) {
   }
 }
 
-export function moneyQuestion(message: string) {
-  return /[?？]|\bhow much\b|^(?:tell me|what|which|who|when|show me)\b/i.test(message.trim())
-}
-
-function askingPrice(message: string) {
-  return /\b(?:costs?|prices?|rates?|I charge|sell .+ for)\b/i.test(message)
-}
-
-// Recognize units, not question templates. The provider can also supply
-// the canonical unit when the member uses a different language.
+// Learn the local spelling of "/hour" and "per hour" from the same
+// locales as the calendar. A bare calendar noun isn't a billing unit.
 const durations = ['hour', 'day', 'week', 'month', 'year']
 const aliases = new Map<string, string>()
-for (const unit of durations) {
-  for (const locale of ['en', 'de', 'fr', 'es', 'it', 'pt']) {
-    const format = new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'long' })
-    for (const n of [1, 2]) {
-      const name = format.formatToParts(n).find(p => p.type === 'unit')?.value
-      if (name) aliases.set(name.toLowerCase(), unit)
-    }
+for (const unit of durations) aliases.set('a ' + unit, unit)
+for (const locale of locales) {
+  const name = (unit: string, unitDisplay: 'long' | 'narrow' = 'long') =>
+    new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay }).format(1).toLowerCase()
+  for (const unit of durations) {
+    const suffix = name('liter-per-' + unit).slice(name('liter').length).trim()
+    if (suffix) aliases.set(suffix, unit)
+    for (const style of ['long', 'narrow'] as const) aliases.set('/' + name(unit, style).slice(1).trim(), unit)
   }
 }
 function duration(text: string) {
-  for (const [, word] of text.toLowerCase().matchAll(/\b(?:per|a|pro|par)\s+(\p{L}+)/gu)) {
-    const unit = aliases.get(word!)
-    if (unit) return unit
-  }
+  const normalized = ' ' + text.toLowerCase().replace(/\s*\/\s*/g, ' /').replace(/[^\p{L}’/]+/gu, ' ') + ' '
+  for (const [phrase, unit] of aliases) if (normalized.includes(' ' + phrase + ' ')) return unit
+  return qualifier(text)?.slice(0, -2)
 }
 
 // Older markers omit unit entirely. Keep an explicit modifier (e.g.
@@ -141,7 +133,6 @@ const refundWord = /\b(?:refund\w*|back|zurück|erstattung\w*|rembours\w*)\b/iu
 // A provider may give a figure instead of the payment lookup marker.
 // Check for a new monetary amount, never an unrelated time, date or count.
 export function possibleTotal(question: string, draft: string, facts: Context['facts'], at: string) {
-  if (!moneyQuestion(question) || askingPrice(question) || !/\d/.test(draft) || !currencies(draft).length) return false
   // Don't mistake an estimate or a writing task for a payment question.
   // Look for a period, a named party or receipts cited in the answer.
   const range = period(question, at, true)
@@ -161,14 +152,13 @@ export function possibleTotal(question: string, draft: string, facts: Context['f
 // A near match is not proof of a price. Check unsupported monetary
 // claims against their source, even if the provider skipped its marker.
 export function verifyAmount(message: string, draft: string, versions: Fact[], at: string, pages: Context['pages']) {
-  if (!moneyQuestion(message) || /\b(?:should|could) I (?:charge|price)\b/i.test(message)) return
+  if (/\b(?:should|could) I (?:charge|price)\b/i.test(message)) return
   const active = selectVersions(versions, at)
   const lines = mapPrices(pages, versions)
   const unit = duration(message)
-  const modifier = qualifier(message)
   const differentBasis = (text: string) => {
     const saved = duration(text)
-    return !!saved && (unit ? saved !== unit : !!modifier && modifier !== saved + 'ly')
+    return !!unit && !!saved && saved !== unit
   }
   const keywords = new Set(itemWords(message))
   const related = (f: Fact) => itemWords(f.text).some(w => keywords.has(w))
@@ -185,7 +175,8 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
     if (cited.some(f => !isRefund(f))) continue
     if (versions.some(f => f.kind === 'rate' && f.amount === amount && f.currency === currency &&
         related(f) && differentBasis(f.text))) return unknownPrice
-    const old = versions.find(f => f.kind === 'payment' && f.replacedBy && f.amount === amount && f.currency === currency && related(f))
+    const old = versions.find(f => f.kind === 'payment' && f.replacedBy && f.amount === amount && f.currency === currency &&
+      related(f) && (!f.person || message.toLowerCase().includes(f.person.toLowerCase())))
     if (old) {
       const current = active.find(f => f.kind === 'payment' && f.person === old.person && f.flow === old.flow)
       return current ? answerFromMemory({ operation: old.flow === 'income' ? 'income' : 'expense',
@@ -199,18 +190,22 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
     const refunds = active.filter(f => isRefund(f) &&
       f.amount?.replace(/^-/, '') === amount && f.currency === currency)
     if (refunds.some(f => f.person && draft.toLowerCase().includes(f.person.toLowerCase()))) continue
-    if (inferred || refunds.length) return unknownPrice
+    // Older providers omit [DRAFT]. A direct price assertion is different
+    // from a caption with an opening exclamation or a letter's salutation.
+    const addressed = /^[^\n!]+!\s|^\p{Lu}\p{L}* \p{Lu}[\p{L}’-]*,/u.test(draft)
+    if (inferred || refunds.length && !addressed) return unknownPrice
   }
 }
 
 // Approved facts already have typed, versioned evidence. Only use
 // independent price lines from the Map, never a receipt as a rate.
-function mapPrices(pages: Context['pages'], versions: Fact[]) {
+function mapPrices(pages: Context['pages'], versions: Fact[], overview = false) {
   const recorded = new Set(versions.map(f => f.text.trim()))
-  return pages.filter(page => /(?:^|[:/])(?:prices?|rates?|offers?|products?|preise|angebote|tarifs|offres)(?:\/|$)/i.test(page.address))
+  const ratePages = new Set(versions.filter(f => f.kind === 'rate').map(f => f.about))
+  return pages.filter(page => !overview || ratePages.has(page.address) ||
+    /(?:^|[:/])(?:prices|products|offers)$/.test(page.address))
     .flatMap(page => page.text.split(/\r?\n/)).map(line => line.trim()).filter(line =>
-    !recorded.has(line) && /[:=]|\b(?:per|costs?|prices?|rates?|charge)\b/i.test(line) &&
-    !figures(line).next().done)
+    !recorded.has(line) && !figures(line).next().done)
 }
 
 function prices(query: Query, facts: Fact[], lines: string[], message: string, currency: string) {
@@ -220,7 +215,7 @@ function prices(query: Query, facts: Fact[], lines: string[], message: string, c
     ...lines.map(text => ({ text, id: '', person: '' }))
   ]
   const party = query.scope === 'party' && query.subject
-  const unit = query.unit || duration(message)
+  const unit = query.unit ?? duration(message)
   // Validate a single pick against the active typed records first.
   // The model can translate or paraphrase the name of the service.
   const matched = entries.filter(e => e.id && query.matches?.includes(e.id))
@@ -229,16 +224,13 @@ function prices(query: Query, facts: Fact[], lines: string[], message: string, c
     const text = [...new Set(selected.map(e => e.text))].join('\n')
     return { answer: (query.from ? query.from + ' — ' : '') + text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
   }
-  if (matched.length === 1) {
-    const saved = duration(matched[0]!.text)
-    return result(query.unit && saved && saved !== query.unit ? [] : matched)
-  }
+  const compatible = (entry: typeof entries[number]) => !unit || (duration(entry.text) ?? unit) === unit
+  if (query.scope !== 'all' && matched.length === 1) return result(matched.filter(compatible))
   if (/\b(?:should|could) I (?:charge|price)\b/i.test(message)) {
     return { answer: 'What’s included, how long will it take and what would you like to earn per hour?', ids: [] }
   }
-  const modifier = query.unit === undefined ? qualifier(message) : undefined
   const candidates = entries.filter(e => (!party || (e.person || e.text).toLowerCase().includes(party.toLowerCase())) &&
-    (!unit || duration(e.text) === unit) && (!modifier || !duration(e.text) || modifier === duration(e.text) + 'ly'))
+    compatible(e))
   const topic = query.scope === 'topic' && query.subject
   const words = itemWords(topic || message, [party || '', query.period].join(' ')).filter(w => !qualifier(w))
   const all = query.scope === 'all' || !words.length && (party || unit || /\b(?:prices|rates)\b/i.test(message))
@@ -252,7 +244,7 @@ function prices(query: Query, facts: Fact[], lines: string[], message: string, c
 export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string,
   pages: Context['pages'] = []) {
   const facts = selectVersions(versions, at, query.until || query.from)
-  if (query.operation === 'rate') return prices(query, facts, mapPrices(pages, versions), message, currency)
+  if (query.operation === 'rate') return prices(query, facts, mapPrices(pages, versions, query.scope === 'all'), message, currency)
   if (query.operation === 'percent') {
     const percentages = facts.filter(f => f.kind === 'percent' && f.amount)
     const percent = percentages[0]
