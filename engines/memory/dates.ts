@@ -35,8 +35,23 @@ function exact(year: number, month: number, day: number) {
 // Ranges are inclusive local calendar days. An empty bound means the
 // requested dates are unclear. No period at all is a different case.
 export function period(text: string, at: string, payment = false): Period | undefined {
+  const range = interval(text, at, payment)
+  if (range?.from && /\b(?:so far|to date|bisher)\b/i.test(text) && range.until > localDay(at)) {
+    return range.from <= localDay(at) ? { from: range.from, until: localDay(at) } : one('')
+  }
+  return range
+}
+
+function interval(text: string, at: string, payment: boolean): Period | undefined {
   // Don't accept the embedded month or year as the whole period.
-  if (/\b(?:up to|bis zu[mr]?|spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu.test(text)) return one('')
+  if (/\b(?:spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu.test(text)) return one('')
+  // "Up to March" is an open range. "Added up to in Q1" and a
+  // price going up to a number are not date boundaries.
+  const limit = text.match(/\b(?:up to|bis zu[mr]?)\s+(?!in\b)(.+)/iu)?.[1]
+  if (limit && !/^[£€$]/.test(limit)) {
+    const unit = limit.match(/^\d+(?:[.,]\d+)?\s*([£€$]|[a-z]{3}\b)/i)?.[1]
+    if (!unit || unit.length > 1 && !Intl.supportedValuesOf('currency').includes(unit.toUpperCase())) return one('')
+  }
   const since = text.match(/\b(?:since|seit)\s+(.+)/i)
   if (since) {
     const start = single(since[1]!, at, payment)?.from
@@ -68,7 +83,9 @@ export function period(text: string, at: string, payment = false): Period | unde
     if (pair && !between && localDay(left.until + 'T12:00:00', 1) !== right.from) return one('')
     return { from: left.from, until: right.until }
   }
-  if (/\b(?:before|after|between|until|half of|week of|quarter of|zwischen)\b/i.test(text)) return one('')
+  if (/\b(?:between|until|half of|week of|quarter of|zwischen)\b/i.test(text)) return one('')
+  const bound = text.match(/\b(?:before|after)\s+(.+)/i)
+  if (bound && single(bound[1]!, at, payment)) return one('')
   return result
 }
 
@@ -99,6 +116,7 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
     const target = year ? Number(year) : y
     return { from: calendar(target, 3 * (n - 1), 1), until: calendar(target, 3 * n, 0) }
   }
+  let wholeMonth: Period | undefined
   for (const match of text.matchAll(/\p{L}+/gu)) {
     const name = match[0]
     const long = months.get(name.toLowerCase())
@@ -112,8 +130,9 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
     if (name.toLowerCase() === 'may' && !day && !year && !/^May[.?!\s]*$|\b(?:in|from|for|during|until|since|of)\s+May\b/.test(text)) continue
     const target = year ? Number(year) : y - Number(payment && month > m)
     if (day) return exact(target, month, day)
-    return { from: calendar(target, month, 1), until: calendar(target, month + 1, 0) }
+    wholeMonth ??= { from: calendar(target, month, 1), until: calendar(target, month + 1, 0) }
   }
+  if (wholeMonth) return wholeMonth
   const ordinal = lower.match(/\b(?:on|from)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/) ??
     lower.match(/^(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\s*[.?!,]?\s*$/)
   if (ordinal) {
@@ -155,6 +174,21 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
 export function paymentDay(when: string, quote: string, at: string, fallback: string) {
   const phrase = when || quote
   const range = period(phrase, at, true)
+  // A receipt can also name the period or work it pays for. An
+  // explicit relative day in that clause anchors the transfer.
+  if (!when || !range || range.from !== range.until) {
+    const words: string[] = quote.toLowerCase().match(/\p{L}+/gu) ?? []
+    for (const locale of new Set(['en', 'de', clockStyle().locale])) {
+      const relative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+      for (const delta of [0, -1]) {
+        if (words.includes(relative.format(delta, 'day').toLowerCase())) {
+          const date = localDay(at, delta)
+          if (words.some(w => weekdays.has(w) && weekdays.get(w) !== new Date(date + 'T12:00:00').getDay())) return ''
+          return date
+        }
+      }
+    }
+  }
   // A transfer reported as happening now can mention a different
   // billing month. A specific transfer day, if given, takes priority.
   const month = range && range.from.endsWith('-01') && range.from.slice(0, 7) === range.until.slice(0, 7)
@@ -166,6 +200,23 @@ export function paymentDay(when: string, quote: string, at: string, fallback: st
     if (weekdays.has(word) && weekdays.get(word) !== day) return ''
   }
   return range.from
+}
+
+// A reply made up solely of calendar words can resolve a pending day.
+// Never treat it as a new independent detail about the member.
+export function dayReply(text: string, at: string) {
+  const words = text.toLowerCase().match(/\p{L}+/gu) ?? []
+  const relative = new Set<string>()
+  for (const locale of new Set(['en', 'de', clockStyle().locale])) {
+    const format = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+    for (const n of [-1, 0, 1]) relative.add(format.format(n, 'day').toLowerCase())
+  }
+  if (!words.every(w => relative.has(w) || weekdays.has(w) || months.has(w) || shortMonths.has(w) ||
+    /^(?:on|the|of|st|nd|rd|th|am|der)$/.test(w))) return
+  const day = paymentDay('', text, at, '')
+  if (!day) return
+  const ordinal = text.match(/\b(\d{1,2})(?:st|nd|rd|th)\b/i)
+  if (!ordinal || Number(ordinal[1]) === Number(day.slice(8))) return day
 }
 
 export function supportedDay(day: string, text: string, at: string) {
