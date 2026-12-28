@@ -2,14 +2,15 @@ import { runPlanner, help as plannerHelp } from '@alrai/planner/cli'
 import { runBrief, help as briefHelp } from '@alrai/brief/cli'
 import { runNotes, help as notesHelp } from '@alrai/notes/cli'
 import { runContent, help as contentHelp } from '@alrai/content/cli'
-import { runDeals } from '@alrai/deals/cli'
-import { runMoney, help as moneyHelp } from '@alrai/money/cli'
 import { account } from './login.ts'
-import { bundled } from './bundled.ts'
+import { bundled, installed } from './bundled.ts'
 import { modelStatus, type Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
 import { clearTrace, Memory } from '@alrai/memory'
 import { dataHome, label, localDay, mapPath, now, readPage, setClock, writePage } from '@alrai/kit'
+
+const money = installed.includes('money') ? await import('@alrai/money/cli') : undefined
+const deals = installed.includes('deals') ? await import('@alrai/deals/cli') : undefined
 
 const help = `alrai chat "message" [--session name]
 alrai login chatgpt | openrouter
@@ -17,8 +18,8 @@ alrai logout chatgpt | openrouter
 alrai memory suggestions | show | profile | episodes | reflect
 “Waiting for your OK” means Map changes are ready to review.
 Run alrai memory suggestions to see the cards and their IDs.
-A pending payment appears in memory show only after you accept it.
-Rejecting it removes that payment from answers.
+${money ? 'For payments from chat, use alrai money pending, then alrai money approve ID or alrai money cancel ID.' :
+  'A pending payment appears in memory show only after you accept it. Rejecting it removes that payment from answers.'}
 alrai memory accept CARD_ID ["edited line"] | reject CARD_ID | forget FACT_ID
 Accept prints the fact ID. You can also find it in alrai memory show.
 alrai map list | show address | set address "page body" [links...]
@@ -32,8 +33,8 @@ ${plannerHelp}
 ${briefHelp}
 ${notesHelp}
 ${contentHelp}
-alrai deals help  (clients, deals, follow-ups and exports)
-${moneyHelp}
+${deals ? 'alrai deals help  (clients, deals, follow-ups and exports)\nalrai deals pending | approve ID | cancel ID' : ''}
+${money?.help ?? ''}
 Use --json for structured results. Simulations require a separate ALRAI_HOME.`
 
 function link(value: string) {
@@ -64,8 +65,8 @@ export async function run(args: string[], provider?: Provider, onReply?: (reply:
   if (command === 'brief') return runBrief(home, args.slice(1).filter(v => v !== '--json'), json)
   if (command === 'notes') return runNotes(home, args.filter(v => v !== '--json').slice(1), json)
   if (command === 'content') return runContent(home, args.slice(1).filter(v => v !== '--json'), json)
-  if (command === 'deals') return runDeals(home, args.slice(1).filter(v => v !== '--json'), json)
-  if (command === 'money') return runMoney(home, args.slice(1).filter(v => v !== '--json'), json)
+  if (command === 'deals' && deals) return deals.runDeals(home, args.slice(1).filter(v => v !== '--json'), json)
+  if (command === 'money' && money) return money.runMoney(home, args.slice(1).filter(v => v !== '--json'), json)
   if (command === 'clock' && sub === 'set') setClock(home, required(arg, 'an ISO date or time'))
   if (command === 'clock' && sub === 'reset') {
     setClock(home, 'reset')
