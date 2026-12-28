@@ -105,6 +105,11 @@ export function amount(money: Money) {
   return decimal(money) + ' ' + money.currency
 }
 
+export function followUps(rows: DealRow[], today: string) {
+  return rows.filter(d => d.followUp && d.followUp <= today)
+    .sort((a, b) => a.followUp.localeCompare(b.followUp))
+}
+
 export function pipeline(rows: DealRow[]): Group[] {
   return stages.map(stage => {
     const deals = rows.filter(deal => deal.stage === stage)

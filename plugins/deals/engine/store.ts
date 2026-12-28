@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import {
-  amount, clientFields, date, DealsError, decimal, matchName, pipeline, price, stage, text,
+  amount, clientFields, date, DealsError, decimal, followUps, matchName, pipeline, price, stage, text,
   type Change, type Client, type ClientRow, type Deal, type DealRow, type Entry, type Interaction, type Request,
 } from './fields.ts'
 
@@ -146,8 +146,7 @@ class Store {
   }
 
   due(rows = this.deals()) {
-    return rows.filter(d => d.followUp && d.followUp <= this.today)
-      .sort((a, b) => a.followUp.localeCompare(b.followUp))
+    return followUps(rows, this.today)
   }
 
   // Names and titles identify deals in chat. Keep contact fields, notes and
