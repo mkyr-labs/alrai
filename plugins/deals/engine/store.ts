@@ -107,6 +107,7 @@ class Store {
   private home
   private source
   private at
+  private activeNames?: Set<string>
   readonly today
 
   constructor(home: string, db: DatabaseSync | undefined, at: string) {
@@ -532,8 +533,10 @@ class Store {
     if (change.command === 'export') return summary === exportSummary ? undefined : 'Exports now include contact details.'
     if (change.command === 'client-add') return
     if (change.command === 'add' && newClient) {
-      const name = fullName(change.client)
-      if (this.clients().some(c => fullName(c.name) === name)) return 'A client with this name now exists.'
+      // The hub polls pending requests. Read just the names once per transaction.
+      this.activeNames ??= new Set(this.rows<{ name: string }>('SELECT name FROM clients WHERE deletedAt IS NULL')
+        .map(row => fullName(row.name)))
+      if (this.activeNames.has(fullName(change.client))) return 'A client with this name now exists.'
       return
     }
     if (change.version === undefined) return 'This request has no saved version.'
