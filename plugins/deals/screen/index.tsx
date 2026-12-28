@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import {
   amount, dueRows, totalsByCurrency, type Change, type ClientDetail, type ClientRow,
@@ -12,6 +12,7 @@ export type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>;
   reveal(path: string): Promise<void>;
   at: string;
+  refreshCount: number;
   busy: boolean;
   refresh(): Promise<void>;
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
@@ -67,8 +68,10 @@ function Details({ client, actions, open }: { client: ClientDetail; actions: Act
   </>;
 }
 
-export default function Deals({ run, reveal, at, busy, refresh, change, setNotice, Editor }: ScreenProps) {
+export default function Deals({ run, reveal, at, refreshCount, busy, refresh, change, setNotice, Editor, setView }:
+  ScreenProps & { setView(label: string): void }) {
   const [tab, setTab] = useState<Tab>("Pipeline");
+  useLayoutEffect(() => setView(tab), [tab, setView]);
   const [stage, setStage] = useState<Stage | "">("");
   const [form, open] = useState<Form>();
   const [selected, select] = useState("");
@@ -94,7 +97,7 @@ export default function Deals({ run, reveal, at, busy, refresh, change, setNotic
         setError("");
       }).catch(() => { if (live) setError("Couldn’t load Deals & clients."); });
     return () => { live = false; };
-  }, [run, at, busy, revision, inTrash]);
+  }, [run, refreshCount, busy, revision, inTrash]);
 
   const lists = useMemo(() => {
     const clients = data?.clients ?? [];

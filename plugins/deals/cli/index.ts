@@ -91,7 +91,8 @@ export function runDeals(home: string, args: string[], json: boolean) {
   if (Array.isArray(result)) {
     if (command === 'clients') return (result as ClientRow[]).map(clientLine).join('\n') || 'No clients found.'
     if (command === 'pipeline') return groupLines(result as Group[])
-    if (command === 'pending') return (result as Request[]).map(r => r.id + '  ' + r.summary).join('\n') || 'No changes waiting.'
+    if (command === 'pending') return (result as Request[]).map(r =>
+      r.id + '  ' + r.summary + (r.stale ? '  Out of date: ' + r.stale : '')).join('\n') || 'No changes waiting.'
     return (result as Entry[]).map(line).join('\n') || 'The trash is empty.'
   }
   if (command === 'client') return detail(result as ClientDetail)

@@ -302,6 +302,14 @@ class Store {
     return row
   }
 
+  private hasDeals(client: string) {
+    return this.rows('SELECT 1 FROM deals WHERE client=? AND deletedAt IS NULL LIMIT 1', client).length > 0
+  }
+
+  private activeClient(client: string) {
+    return this.rows('SELECT 1 FROM clients WHERE id=? AND deletedAt IS NULL', client).length > 0
+  }
+
   // Column names come only from the fixed field sets below. Bind every value.
   private insert(prefix: keyof typeof tables, fields: Record<string, string>) {
     const key = id(prefix)
@@ -400,7 +408,7 @@ class Store {
         return { change, summary: 'Edit timeline note', apply: () => this.update(before, { note }) }
       }
       case 'client-delete':
-        if (this.rows(`SELECT 1 FROM deals WHERE client=? AND deletedAt IS NULL LIMIT 1`, before.id).length)
+        if (this.hasDeals(before.id))
           throw new DealsError('This client has deals. Move those deals to the trash first.')
         return { change, summary: 'Move client ' + name + ' to the trash with their timeline',
           apply: () => this.update(before, { deletedAt: this.at }) }
@@ -409,7 +417,7 @@ class Store {
         if ('note' in before) this.client(before.client)
         return { change, summary: 'Move ' + name + ' to the trash', apply: () => this.update(before, { deletedAt: this.at }) }
       case 'restore':
-        if ('client' in before && !this.rows('SELECT 1 FROM clients WHERE id=? AND deletedAt IS NULL', before.client).length)
+        if ('client' in before && !this.activeClient(before.client))
           throw new DealsError('Restore the client first.')
         return { change, summary: 'Restore ' + name, apply: () => this.update(before, { deletedAt: null }) }
     }
@@ -473,9 +481,31 @@ class Store {
       apply: () => { this.rememberCurrency(fields.currency); return this.update(before, fields) } }
   }
 
+  // Check the saved ID, including items in the trash. A restore expects the
+  // item to still be there. Never resolve a name again while reviewing.
+  private staleReason({ change, summary }: Request) {
+    if (change.command === 'export') return summary === exportSummary ? undefined : 'Exports now include contact details.'
+    if (change.command === 'client-add') return
+    if (change.version === undefined) return 'This request has no saved version.'
+    const target = 'id' in change ? change.id : change.client
+    const source = table(target)
+    const subject = source === 'clients' ? 'This client' : source === 'deals' ? 'This deal' : 'This interaction'
+    const columns = source === 'clients' ? 'version,deletedAt' : 'version,deletedAt,client'
+    const row = this.db.prepare(`SELECT ${columns} FROM ${source} WHERE id=?`).get(target)
+    if (!row) return subject + ' no longer exists.'
+    if (row.deletedAt && change.command !== 'restore') return subject + ' is in the trash.'
+    if (change.command === 'restore' && !row.deletedAt) return subject + ' was already restored.'
+    if (row.version !== change.version) return subject + ' changed after the request.'
+    if (change.command === 'client-delete' && this.hasDeals(target)) return 'This client now has deals.'
+    if (typeof row.client === 'string' && !this.activeClient(row.client)) return 'The client is in the trash.'
+  }
+
   pending() {
-    return this.rows<{ proposal: string }>('SELECT proposal FROM requests ORDER BY rowid')
-      .map(row => JSON.parse(row.proposal) as Request)
+    return this.rows<{ proposal: string }>('SELECT proposal FROM requests ORDER BY rowid').map(row => {
+      const request = JSON.parse(row.proposal) as Request
+      const stale = this.staleReason(request)
+      return stale ? { ...request, stale } : request
+    })
   }
 
   propose(input: Change, session = '', turn = '') {
@@ -491,18 +521,13 @@ class Store {
   }
 
   approve(key: string) {
-    const { change, summary } = this.take(key)
-    // A previous request for a deals-only CSV did not authorize exporting contacts.
-    if (change.command === 'export' && summary !== exportSummary)
-      throw new DealsError('The export now includes contact details. Cancel this request and review a new one.')
-    // Check the saved target before filtering out records moved to or from the trash.
-    if ('version' in change) {
-      const target = 'id' in change ? change.id : change.client
-      const row = this.db.prepare('SELECT version FROM ' + table(target) + ' WHERE id=?').get(target)
-      if (!row || row.version !== change.version)
-        throw new DealsError('This record changed after the request. Cancel it and ask again.')
+    const request = this.take(key)
+    if (this.staleReason(request)) {
+      if (request.change.command === 'export')
+        throw new DealsError('The export now includes contact details. Cancel this request and review a new one.')
+      throw new DealsError('This record changed after the request. Cancel it and ask again.')
     }
-    return this.prepare(change).apply()
+    return this.prepare(request.change).apply()
   }
 
   take(key: string) {
