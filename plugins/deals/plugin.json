@@ -129,7 +129,7 @@
       }, "required": ["client", "note"]
     },
     "client-delete": {
-      "description": "Move a client with no active deals or interactions to the trash.",
+      "description": "Move a client and their timeline to the trash. Move active deals to the trash first.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": {"type": "string"},

@@ -195,7 +195,8 @@ class Store {
     const clients = this.rows<Client>('SELECT * FROM clients WHERE deletedAt IS NULL ORDER BY rowid')
     const deals = this.rows<Deal>('SELECT * FROM deals WHERE deletedAt IS NULL ORDER BY rowid')
       .map(deal => ({ ...deal, value: decimal(deal) }))
-    const interactions = this.rows<Interaction>('SELECT * FROM interactions WHERE deletedAt IS NULL ORDER BY createdAt,rowid')
+    const interactions = this.rows<Interaction>(`SELECT i.* FROM interactions i JOIN clients c ON c.id=i.client
+      WHERE i.deletedAt IS NULL AND c.deletedAt IS NULL ORDER BY i.createdAt,i.rowid`)
     const folder = 'deals/export-' + this.today + '-' + id('')
     const temp = pathIn(this.home, folder + '.tmp')
     // Publish the three files together. Never replace an earlier export.
@@ -256,11 +257,11 @@ class Store {
       case 'client-delete':
         if (this.rows(`SELECT 1 FROM deals WHERE client=? AND deletedAt IS NULL LIMIT 1`, before.id).length)
           throw new DealsError('This client has deals. Move those deals to the trash first.')
-        if (this.rows('SELECT 1 FROM interactions WHERE client=? AND deletedAt IS NULL LIMIT 1', before.id).length)
-          throw new DealsError('This client has a timeline. Move those entries to the trash first.')
-        return { change, summary: 'Move client ' + name + ' to the trash', apply: () => this.update(before, { deletedAt: this.at }) }
+        return { change, summary: 'Move client ' + name + ' to the trash with their timeline',
+          apply: () => this.update(before, { deletedAt: this.at }) }
       case 'delete':
         if ('name' in before) throw new DealsError('To remove a client, use client-delete.')
+        if ('note' in before) this.client(before.client)
         return { change, summary: 'Move ' + name + ' to the trash', apply: () => this.update(before, { deletedAt: this.at }) }
       case 'restore':
         if ('client' in before && !this.rows('SELECT 1 FROM clients WHERE id=? AND deletedAt IS NULL', before.client).length)
