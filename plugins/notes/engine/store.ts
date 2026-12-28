@@ -23,22 +23,53 @@ export function withNotes<T>(home: string, run: (db: DB) => T) {
   } finally { db.close() }
 }
 
-export type Request = { id: string, summary: string, reused?: boolean, session?: string, turn?: string }
+type Comparison = { title: string, before: string, after: string }
+export type Request = {
+  id: string, summary: string, reused?: boolean, session?: string, turn?: string,
+  preview?: Comparison & { shortened: boolean }
+}
 
 export function pending(home: string): Request[] {
   if (!existsSync(pathIn(home, file))) return []
   const db = database(home, file)
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='requests'").get()) return []
-    return db.prepare(`SELECT id, summary, json_extract(proposal, '$.session') AS session,
-      json_extract(proposal, '$.turn') AS turn FROM requests ORDER BY rowid`).all()
-      .map(row => ({ id: String(row.id), summary: String(row.summary),
-        ...(row.session && row.turn ? { session: String(row.session), turn: String(row.turn) } : {}) }))
+    return db.prepare('SELECT id, summary, proposal FROM requests ORDER BY rowid').all().map(row => {
+      const { session, turn, preview } = JSON.parse(String(row.proposal))
+      return { id: String(row.id), summary: String(row.summary),
+        ...(session && turn && { session, turn }), ...(preview && { preview }) }
+    })
   } finally { db.close() }
 }
 
-export function propose(db: DB, change: Change, description: string, session?: string, turn?: string): Request {
-  const proposal = JSON.stringify({ ...change, session, turn })
+// Center the short card on the first change. Keep the complete comparison in
+// the summary so every client can show the full edit before approval.
+function previewEdit({ title, before, after }: Comparison) {
+  let first = 0
+  while (first < before.length && before[first] === after[first]) first++
+  let suffix = 0
+  const limit = Math.min(before.length, after.length) - first
+  while (suffix < limit && before.at(-suffix - 1) === after.at(-suffix - 1)) suffix++
+  function excerpt(text: string) {
+    const line = first ? text.lastIndexOf('\n', first - 1) + 1 : 0
+    const end = text.indexOf('\n', text.length - suffix)
+    let from = Math.max(line, first - 40)
+    if (/[\uDC00-\uDFFF]/.test(text.charAt(from))) from--
+    let to = Math.min(end < 0 ? text.length : end, from + 120)
+    if (/[\uDC00-\uDFFF]/.test(text.charAt(to))) to++
+    const detail = text.slice(from, to).replace(/\s+/g, ' ').trim().replace(/^\|(.+)\|$/, '$1').replace(/\s*\|\s*/g, ' · ')
+    if (!detail) return '(empty)'
+    return (from > line ? '…' : '') + detail + (to < text.length && text[to] !== '\n' ? '…' : '')
+  }
+  const oldText = excerpt(before), newText = excerpt(after)
+  return { title, before: oldText, after: newText, shortened: oldText !== before || newText !== after }
+}
+
+export function propose(db: DB, change: Change, detail: string | Comparison, session?: string, turn?: string): Request {
+  const description = typeof detail === 'string' ? detail
+    : [detail.title, 'Before\n' + detail.before, 'After\n' + detail.after].join('\n\n')
+  const preview = typeof detail === 'string' ? undefined : previewEdit(detail)
+  const proposal = JSON.stringify({ ...change, session, turn, preview })
   const normalized = JSON.parse(proposal)
   const rows = db.prepare('SELECT id,proposal FROM requests WHERE summary=?').all(description)
   const existing = rows.find(row => isDeepStrictEqual(JSON.parse(String(row.proposal)), normalized))
@@ -51,7 +82,7 @@ export function propose(db: DB, change: Change, description: string, session?: s
 export function take(db: DB, key: string): Change {
   const row = db.prepare('DELETE FROM requests WHERE id=? RETURNING proposal').get(key)
   if (!row) throw new Error('That request is no longer waiting for approval.')
-  const { session, turn, ...change } = JSON.parse(String(row.proposal))
+  const { session, turn, preview, ...change } = JSON.parse(String(row.proposal))
   return change
 }
 

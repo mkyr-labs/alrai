@@ -33,9 +33,14 @@ function describe(change: Change, note: Note, before?: Note) {
   const name = '“' + (before ?? note).title + '”'
   switch (change.command) {
     case 'add': return ['Add ' + name, change.tags?.length && 'Tags: ' + change.tags.join(', '), change.text].filter(Boolean).join('\n')
-    case 'edit': return ['Edit ' + name, change.title && before!.title + ' → ' + note.title,
-      change.tags && 'Tags: ' + (before!.tags.join(', ') || 'none') + ' → ' + (note.tags.join(', ') || 'none'),
-      change.text !== undefined && (before!.text || '(empty)') + ' → ' + (note.text || '(empty)')].filter(Boolean).join('\n')
+    case 'edit': {
+      const fields = (item: Note) => [
+        change.title !== undefined && 'Title · ' + item.title,
+        change.tags && 'Tags · ' + (item.tags.join(', ') || 'none'),
+        change.text !== undefined && (item.text || '(empty)'),
+      ].filter(Boolean).join('\n')
+      return { title: 'Edit ' + name, before: fields(before!), after: fields(note) }
+    }
     case 'append': return 'Append to ' + name + '\n' + change.text
     case 'pin': return (change.pinned === false ? 'Unpin ' : 'Pin ') + name
     case 'archive': return (change.archived === false ? 'Unarchive ' : 'Archive ') + name
