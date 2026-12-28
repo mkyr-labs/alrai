@@ -1,0 +1,43 @@
+# Content Studio
+
+Save ideas, develop scripts and plan what to publish. Content Studio works locally without the hub, a model or a platform account. It never uploads or posts anything.
+
+## From idea to post
+
+Run `npm ci` at the repository root with Node 24 or later. Use the workspace `alrai` command or `npm run alrai -- content help`. Replace ID below with the ID from the idea. It stays the same as the idea becomes a piece. Add `--json` for structured output.
+
+```sh
+alrai content idea "3 mistakes new traders make" --tag trading
+alrai content ideas --tag trading
+alrai content develop ID --format short-video --platform tiktok
+alrai content script-write ID --file draft.md
+alrai content script ID
+alrai content stage ID ready
+alrai content schedule ID 2027-01-05 --platform youtube
+alrai content calendar --week --day 2027-01-05
+alrai content posted ID --link https://example.org/my-video
+alrai content calendar --month --platform youtube
+```
+
+Choose `post`, `short-video`, `long-video` or `thread`. Developing an idea starts a blank script at the **scripting** stage. Use `alrai content pieces` to find work in progress or published pieces. Filter with `--stage` or `--platform`. You can add `--version NUMBER` to an idea or piece change to check the version shown in the list.
+
+Use `stage ID scripting` to return to drafting or `stage ID ready` when you finish. Either removes a planned date. Use `schedule` to set or change the day. The current platform stays unless you specify another. Run `posted` after publishing to record today's local date and the link. Run it again to correct the link while keeping the original posting date.
+
+The calendar starts on Monday for a week and on the first day for a month. Use `--day YYYY-MM-DD` to see the period containing that date. A posted piece appears once on its actual posting day. Its original planned day stays in the record.
+
+## Files and recovery
+
+The default folder is `Documents/Alrai/content/`. Set `ALRAI_HOME` to change the parent folder. Back up the entire content folder together.
+
+- `content.sqlite` holds titles, tags, formats, platforms, stages, planned days, posted days and links, versions, trash and pending proposals.
+- `scripts/<title>-<id>.md` holds each script in UTF-8. You can edit it in any text editor. Keep the filename and location. The ID lets two pieces share a title.
+
+For a first draft, give `script-write` a non-empty UTF-8 Markdown file. To **replace** a script, read it first with `alrai content script ID --json`. Pass the exact `version` from that response to `alrai content script-write ID --file draft.md --version SCRIPT_VERSION`. This checks the piece and the file contents, including edits from another editor. If either changed, reread the script and reconcile your draft before saving.
+
+Use `alrai content delete ID --confirm` to move a piece or idea to the trash. The script stays on disk. List deleted items with `alrai content trash` and bring one back with `alrai content restore ID`.
+
+## Claude Code or Codex
+
+Register a local stdio MCP server named `content` with command `node` and one argument, the absolute path to `plugins/content/connector/index.ts`. Install [the skill](connector/SKILL.md) as `alrai-content/SKILL.md` in your client's skills directory. Use the same `ALRAI_HOME` for each client.
+
+The connector reads immediately and proposes changes for approval. It accepts script text and cannot import a local draft file. When the client supports forms, review and accept or decline there. Otherwise use `alrai content pending`, then `alrai content approve ID` or `alrai content cancel ID` with the request ID. Only the member can make this decision. Repeated proposals share a pending request. A stale request cannot replace a newer edit.
