@@ -2,6 +2,16 @@
 
 Money records income, spending, refunds and transfers for one business. It works offline without the hub, a bank connection or an AI provider. It does not convert currencies or give tax advice.
 
+## In the hub
+
+Open **Money** in the side bar. **Ledger** shows the newest entries first. Search for a party, category, note, amount or currency. **Filters** narrows the list by type, status and currency. Choose **New entry** to add a payment, or select an entry to edit it. Use **Undo** after saving, or **Trash** to restore a deleted entry.
+
+**Totals** shares the ledger’s date range. Choose **Overview**, **Category** or **Party**. Each currency stays separate. Search and list filters do not affect totals or exports.
+
+In **Import CSV**, choose a file and answer any format questions. Tick **Keep** beside a possible match to include it. Check the counts before importing. If saved entries changed the matches, review the file again. **Undo** moves the whole import to the trash. If any imported entry has since changed, Money leaves the entire batch alone.
+
+Chat shows proposed changes under **Needs your OK**. Check the amount, direction, currency and date before approving. Cancel leaves the ledger unchanged.
+
 ## Record and check entries
 
 Use Node 24 or later and run `npm ci` at the repository root. Run the workspace `alrai` command or use `npm run alrai -- money help`. Add `--json` for structured results.

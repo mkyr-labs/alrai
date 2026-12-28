@@ -1,0 +1,133 @@
+import { useMemo, useState, type ReactNode } from "react"
+import type { Entry, Group, Period, Total } from "../index"
+import { Amount, dayLabel, kindName, Mark, number, Rows } from "./shared"
+
+export function Dates({ period, today, select }: { period: Period, today: string, select(value: Period): void }) {
+  const mode = period.month !== undefined ? "month" : period.year !== undefined ? "year" :
+    period.soFar ? "soFar" : period.from !== undefined ? "range" : "all"
+  const first = today.slice(0, 7)
+  return <>
+    <select aria-label="Period" value={mode} onChange={e => {
+      const mode = e.target.value
+      select(mode === "month" ? { month: first } : mode === "year" ? { year: today.slice(0, 4) } :
+        mode === "soFar" ? { soFar: true } : mode === "range" ? { from: first + "-01", to: today } : {})
+    }}>
+      <option value="all">All dates</option><option value="soFar">Month to date</option>
+      <option value="month">Month</option><option value="year">Year</option><option value="range">Date range</option>
+    </select>
+    {mode === "month" && <input type="month" aria-label="Month" min="1000-01" max="9999-12" value={period.month}
+      onChange={e => e.target.value && select({ month: e.target.value })} />}
+    {mode === "year" && <input type="number" aria-label="Year" min="1000" max="9999" value={period.year}
+      onChange={e => select({ year: e.target.value })} />}
+    {mode === "range" && <>
+      <input type="date" aria-label="From" value={period.from} onChange={e => select({ ...period, from: e.target.value })} />
+      <span>to</span>
+      <input type="date" aria-label="Through" value={period.to} onChange={e => select({ ...period, to: e.target.value })} />
+    </>}
+  </>
+}
+
+export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, reset, period }: {
+  rows: Entry[], dates: ReactNode, trash: boolean, toggleTrash(): void, busy: boolean,
+  open(item: Entry): void, restore(item: Entry): void, reset(): void, period: Period
+}) {
+  const [query, search] = useState("")
+  const [filters, expand] = useState(false)
+  const [kind, pickKind] = useState("")
+  const [status, pickStatus] = useState("")
+  const [currency, pickCurrency] = useState("")
+  const currencies = useMemo(() => [...new Set(rows.map(r => r.currency))].sort(), [rows])
+  const text = query.trim().toLowerCase()
+  const active = [kind, status, currency].filter(Boolean).length
+  const items = useMemo(() => rows.filter(row => (!kind || row.kind === kind) && (!status || row.status === status) &&
+    (!currency || currency === row.currency) && (!text ||
+      [row.party, row.category, row.note, row.amount, row.currency].join(" ").toLowerCase().includes(text))), [rows, kind, status, currency, text])
+  function clear() { search(""); pickKind(""); pickStatus(""); pickCurrency("") }
+  const limited = text || active || Object.keys(period).length > 0
+  return <>
+    <div className="money-toolbar">
+      {dates}
+      <label className="money-search"><Mark name="search" /><input type="search" aria-label="Search entries"
+        placeholder="Search entries" value={query} onChange={e => search(e.target.value)} /></label>
+      <button className="btn" aria-expanded={filters} onClick={() => expand(!filters)}>
+        <Mark name="filters" />Filters{active ? " · " + active : ""}</button>
+      <button className="btn" aria-pressed={trash} onClick={toggleTrash}>
+        <Mark name="trash" />{trash ? "Exit trash" : "Trash"}</button>
+    </div>
+    {filters && <div className="money-toolbar money-filters">
+      <select aria-label="Type" value={kind} onChange={e => pickKind(e.target.value)}>
+        <option value="">All types</option><option value="income">Income</option><option value="spending">Spending</option>
+        <option value="refund">Refunds</option><option value="transfer">Transfers</option>
+      </select>
+      <select aria-label="Status" value={status} onChange={e => pickStatus(e.target.value)}>
+        <option value="">Any status</option><option value="done">Done</option><option value="planned">Planned</option>
+      </select>
+      <select aria-label="Currency" value={currency} onChange={e => pickCurrency(e.target.value)}>
+        <option value="">All currencies</option>
+        {[...new Set([...currencies, currency])].filter(Boolean).map(c => <option key={c}>{c}</option>)}
+      </select>
+      <button className="btn" onClick={clear} disabled={!text && !active}>Clear filters</button>
+    </div>}
+    {trash && <p className="money-info">Trash · These entries are excluded from totals and exports.</p>}
+    {!items.length ? <div className="empty">
+      <Mark name={trash ? "trash" : "ledger"} />
+      <strong>{limited ? "No matching entries" : trash ? "Trash is empty" : "Your ledger is empty"}</strong>
+      {limited ? <button className="btn" onClick={() => { clear(); reset() }}>Show all dates and entries</button>
+        : trash ? "Deleted entries will appear here." : "Add a new entry or import a bank CSV to get started."}
+    </div> : <>
+      <div className="money-grid money-head"><span>Date</span><span>Details</span><span>Category</span>
+        <span>Amount</span><span /></div>
+      <Rows key={[query, kind, currency, status, JSON.stringify(period)].join("/")} items={items} height={64} label="Ledger entries"
+        render={item => <button className="money-grid money-row" disabled={busy} onClick={() => trash ? restore(item) : open(item)}
+          title={[item.party, item.category, item.note, trash ? "Restore entry" : "Edit entry"].filter(Boolean).join(" · ")}>
+          <time dateTime={item.day}>{dayLabel(item.day)}</time>
+          <span className="money-detail">
+            <i className={"money-symbol " + item.kind}><Mark name={item.kind === "refund" || item.kind === "transfer" ? item.kind : item.direction} /></i>
+            <span className="money-name">
+              <small className="money-mobile-date">{dayLabel(item.day)}</small>
+              <b>{item.party || item.note || item.category || kindName(item)}</b>
+              <small>{item.status === "planned" && <em>Planned · </em>}{kindName(item)}
+                {item.category && <span className="money-compact"> · {item.category}</span>}{item.note && item.party && " · " + item.note}</small>
+            </span>
+          </span>
+          <span className="money-category">{item.category || "—"}</span>
+          <Amount item={item} />
+          <span className="money-open">{trash ? "Restore" : "›"}</span>
+        </button>} />
+      <div className="money-count">{items.length}{items.length !== rows.length && " of " + rows.length} {rows.length === 1 ? "entry" : "entries"}
+        <span>{trash ? "Select an entry to restore it." : "Newest first"}</span></div>
+    </>}
+  </>
+}
+
+export function Totals({ rows, group, select, dates }: {
+  rows: Total[], group?: Group, select(group?: Group): void, dates: ReactNode
+}) {
+  return <>
+    <div className="money-toolbar">{dates}
+      <div className="tabs" aria-label="Group totals">
+        {([undefined, "category", "party"] as const).map(by =>
+          <button key={by ?? "all"} aria-pressed={group === by} onClick={() => select(by)}>
+            {by === "category" ? "Category" : by === "party" ? "Party" : "Overview"}
+          </button>)}
+      </div>
+    </div>
+    {!rows.length ? <div className="empty"><Mark name="totals" /><strong>No completed payments for this period</strong>
+      Planned entries and transfers stay out of totals.
+    </div> : <>
+      <div className="money-total-grid money-head">
+        <span>{group === "category" ? "Category" : group === "party" ? "Party" : "Currency"}</span>
+        <span>Income</span><span>Spending</span><span>Net</span>
+      </div>
+      <Rows key={group ?? "all"} label="Totals by currency" items={rows} height={group ? 60 : 78} render={row =>
+        <div className={"money-total-grid money-row" + (group ? "" : " money-summary")}>
+          <span className="money-name"><b title={group && row[group]}>{group ? row[group] ||
+            (group === "party" ? "No party" : "No category") : row.currency}</b>{group && <small>{row.currency}</small>}</span>
+          <span title={row.income + " " + row.currency}>{number(row.income)}</span>
+          <span title={row.spending + " " + row.currency}>{number(row.spending)}</span>
+          <b title={row.net + " " + row.currency}>{number(row.net)}</b>
+        </div>} />
+      <div className="money-count">Completed entries only. Refunds reduce income or spending. Transfers are excluded.</div>
+    </>}
+  </>
+}
