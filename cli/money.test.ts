@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { setClock } from '@alrai/kit'
+import { money } from '@alrai/money'
+import { run } from './run.ts'
+
+function fixture(t: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), 'alrai-money-'))
+  const original = { ALRAI_HOME: process.env.ALRAI_HOME, ALRAI_NOW: process.env.ALRAI_NOW, TZ: process.env.TZ }
+  process.env.ALRAI_HOME = home
+  delete process.env.ALRAI_NOW
+  process.env.TZ = 'America/Los_Angeles'
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    rmSync(home, { recursive: true, force: true })
+  })
+  setClock(home, '2027-03-01T00:15:00Z') // Still February 28 locally.
+  return home
+}
+
+test('repeated imports count once, with exact totals by currency through today in local time', async t => {
+  const home = fixture(t)
+  const file = join(home, 'bank.csv')
+  writeFileSync(file, `Date,Amount,Currency,Party
+2027-01-31,500,USD,Outside
+2027-02-01,"90,071,992,547,409.91",USD,Northwind
+2027-02-27,0.10,USD,Northwind
+2027-02-28,0.20,USD,Northwind
+2027-02-28,0.20,USD,Northwind
+2027-02-28,-49.99,EUR,Tools
+2027-02-28,101,JPY,Northwind
+2027-03-01,500,USD,Outside`)
+  const confirm = async () => JSON.parse(await run(['money', 'import', file, '--confirm', '--json']))
+  assert.deepEqual(await confirm(), { imported: 7, duplicates: 1 })
+  assert.deepEqual(await confirm(), { imported: 0, duplicates: 8 })
+  const rows = money(home, { command: 'totals', soFar: true })
+  assert.deepEqual(rows.map(row => [row.currency, row.netMinor, row.net]), [
+    ['EUR', '-4999', '-49.99'], ['JPY', '101', '101'], ['USD', '9007199254741021', '90071992547410.21'],
+  ])
+  assert.deepEqual(money(home, { command: 'totals', month: '2027-02' }), rows)
+  const day = money(home, { command: 'totals', from: '2027-02-28', to: '2027-02-28', by: 'party' })
+  assert.deepEqual(day.filter(r => r.party === 'Northwind').map(r => [r.currency, r.income]), [['JPY', '101'], ['USD', '0.20']])
+})
+
+test('refunds reverse the correct side, transfers and plans do not affect completed totals', t => {
+  const home = fixture(t)
+  const add = { command: 'add', currency: 'EUR', category: 'work' } as const
+  money(home, { ...add, direction: 'in', amount: '100' })
+  money(home, { ...add, direction: 'out', amount: '40' })
+  money(home, { ...add, direction: 'in', kind: 'refund', amount: '4.99' })
+  money(home, { ...add, direction: 'out', kind: 'refund', amount: '15' })
+  money(home, { ...add, direction: 'in', kind: 'transfer', amount: '90' })
+  money(home, { ...add, direction: 'out', kind: 'transfer', amount: '20' })
+  money(home, { ...add, direction: 'in', status: 'planned', amount: '300' })
+  const rows = money(home, { command: 'totals', by: 'category' })
+  assert.deepEqual(rows.map(r => [r.category, r.incomeMinor, r.spendingMinor, r.netMinor]), [['work', '8500', '3501', '4999']])
+})
+
+test('even confirm cannot bypass unclear dates or amounts, and choosing both still only previews', async t => {
+  const home = fixture(t)
+  const file = join(home, 'bank.csv')
+  writeFileSync(file, 'Date;Amount;Currency\n03/04/2027;1.234;EUR\n')
+  const args = ['money', 'import', file, '--json']
+  await assert.rejects(run([...args, '--confirm']), /--date-order/)
+  args.push('--date-order', 'dmy')
+  await assert.rejects(run([...args, '--confirm']), /--decimal/)
+  args.push('--decimal', 'comma')
+  const preview = JSON.parse(await run(args))
+  assert.equal(preview.rows[0].day, '2027-04-03')
+  assert.equal(preview.rows[0].amountMinor, '123400')
+  assert.deepEqual(money(home, { command: 'list' }), [])
+  assert.equal(existsSync(join(home, 'money')), false)
+  assert.equal(JSON.parse(await run([...args, '--confirm'])).imported, 1)
+  assert.equal(money(home, { command: 'list' })[0]?.amountMinor, '123400')
+})
