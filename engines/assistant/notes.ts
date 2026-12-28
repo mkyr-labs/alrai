@@ -37,7 +37,7 @@ export function sensitive(text: string) {
 
 interface Input {
   trace?: { labels?: Record<string, unknown> }
-  confirmation?: { payment: import('@alrai/memory').Fact, message: string }
+  confirmations?: Pick<import('@alrai/memory').Suggestion, 'id' | 'status' | 'afterText'>[]
   social?: boolean
   recent: { user: string, answer: string }[]
   pending: Context['facts']
@@ -315,7 +315,10 @@ export function parseNotes(data: Partial<Query> & {
     const checked = ground(item, { ...input, message: source, language: query.language, singlePayment, oneParty, singleFact: data.facts.length === 1,
       correction: correction && !breakdown,
       quantity: line(f.quantity), returned: kind === 'return', price })
-    if (checked?.kind === 'payment' && f.action === 'repeat') checked.reportedRepeat = true
+    // A correction explicitly confirming the fields on an existing ID
+    // is not a second transaction. The store still checks those fields.
+    if (checked?.kind === 'payment' && (f.action === 'repeat' ||
+        correction && f.action === 'change' && checked.replaces)) checked.reportedRepeat = true
     if (!checked && flow && (correction || item.action === 'remove')) notes.paymentIssue = 'target'
     if (checked?.kind === 'event' && flow && !f.quantity && f.action !== 'keep') notes.paymentIssue ??= 'amount'
     if (checked && (disputed && !checked.person && checked.kind !== 'payment' && checked.kind !== 'rate' ||
@@ -356,22 +359,27 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
     ({ id: String(i + 1), about, key: flow ? '' : key, kind, flow, person, text,
       day: flow && kind !== 'undated' ? localDay(validFrom) : undefined,
       ...(flow === 'income' && amount?.startsWith('-') && { returned: true }) }))
-  const data = { today, currency, pages: context.pages, known, recent: recent.slice(-3), message }
-  const pending = input.confirmation
-  const prompt = pending ? instruction + 'The previous turn asked whether a payment was new. Set confirmation only for an explicit answer: same, new, or unclear.\n' : instruction
-  const shape = pending ? object({ ...schema.properties, confirmation: choice('same', 'new', 'unclear') }) : schema
+  const pending = input.confirmations ?? []
+  const payments = pending.map((s, i) => ({ id: String(i + 1), payment: s.afterText, countedOnce: s.status === 'repeat' }))
+  const data = { today, currency, pages: context.pages, known, recent: recent.slice(-3), message,
+    ...(payments.length && { payments }) }
+  const decision = choice('same', 'new', 'unclear')
+  const prompt = pending.length ? instruction + 'For each possible duplicate in payments use same or new only for an explicit answer about that payment, otherwise unclear. Keep separate facts and corrections in facts.\n' : instruction
+  const shape = !pending.length ? schema : object({ ...schema.properties, ...(pending.length === 1
+    ? { confirmation: decision }
+    : { confirmations: { type: 'array', items: object({ id: string, decision }) } }) })
   const labels = JSON.parse(await ai.complete('memory', prompt + JSON.stringify(data), shape, signal))
   if (input.trace) input.trace.labels = structuredClone(labels)
-  if (pending && labels.type !== 'secret' && ['same', 'new'].includes(labels.confirmation)) {
-    const prior = pending.payment
-    const notes = parseNotes({ ...labels, facts: labels.facts.filter((f: { kind: string }) =>
-      !['income', 'expense', 'refund', 'return'].includes(f.kind)) }, input)
-    if (labels.confirmation === 'new') {
-      const day = localDay(prior.validFrom)
-      notes.facts.push({ ...prior, text: pending.message, validFrom: day, validUntil: '', confirmedNew: true,
-        action: 'add', replaces: '', oldLine: '', quote: input.message, reason: 'You confirmed a separate payment.' })
-    }
-    return notes
+  const notes = parseNotes(labels, input)
+  if (pending.length && !notes.secret) {
+    // Bind decisions to the exact candidates shown, even if a different
+    // window accepts a card while the provider is working.
+    notes.confirmations = pending.map((s, i) => {
+      const picked = Array.isArray(labels.confirmations)
+        ? labels.confirmations.filter((v: { id?: string }) => v?.id === String(i + 1)) : undefined
+      const value = picked ? picked.length === 1 && picked[0].decision : labels.confirmation
+      return { id: s.id, decision: value === 'new' || value === 'same' ? value : 'unclear' }
+    })
   }
-  return parseNotes(labels, input)
+  return notes
 }

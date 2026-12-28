@@ -731,6 +731,9 @@ test('rebuilding from source restores the same results, hand edits and backlinks
   assert.ok(before.some(r => r.address === pit && r.text.includes('Handwritten')))
   const links = f.memory.index.links('map:business')
   assert.ok(links.some(l => l.address === pit))
+  const pages = [pit, 'map:business']
+  assert.deepEqual(f.memory.index.linkedAddresses(pages),
+    new Set(pages.flatMap(p => f.memory.index.links(p).map(l => l.address))))
   f.remove('.index')
   f.memory.refresh(true)
   assert.deepEqual(f.memory.index.search('Pit handwritten'), before)

@@ -84,7 +84,7 @@ export async function run(args: string[], provider?: Provider, onReply?: (reply:
           case 'suggestions': {
             const rows = memory.suggestions()
             return output(rows, rows.map(s => {
-              const what = s.action === 'add' ? 'add to' : s.action === 'change' ? 'change in' : 'remove from'
+              const what = s.status === 'unclear' ? 'possible second payment in' : s.action === 'add' ? 'add to' : s.action === 'change' ? 'change in' : 'remove from'
               const line = [s.beforeText, s.afterText].filter(Boolean).join(' → ')
               return `${s.id}  ${what} ${label(s.about)}: ${line}\n  ${s.reason} (${s.source}, ${s.turn})`
             }).join('\n'))

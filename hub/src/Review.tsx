@@ -104,6 +104,7 @@ export function Review({ item, hub, detail = false, editPage }: {
 }) {
   const [editing, setEditing] = useState(false);
   const [line, setLine] = useState(item.afterText);
+  const uncertain = item.status === "unclear";
   const manual = item.action !== "add" && !item.beforeText;
   const exists = hub.data.pages.some(p => p.address === item.about);
   const verb = { add: "Add to", change: "Change in", remove: "Remove from" }[item.action];
@@ -117,19 +118,19 @@ export function Review({ item, hub, detail = false, editPage }: {
       {item.action === "change" && item.beforeText && " → "}
       {item.afterText}
     </p>
-    {(detail || manual) && <p className="note">{item.reason}</p>}
+    {(detail || manual || uncertain) && <p className="note">{item.reason}</p>}
     <div>
       {manual ? exists && <button className="btn primary" onClick={editPage ?? (() => hub.open(item.about))}>
         {editPage ? "Edit page" : "Review page"}</button>
         : <>
           <button className="btn primary" disabled={hub.busy}
             onClick={() => hub.change(() => window.alrai.accept(item.id), "Saved to " + title)}>
-            {item.action === "remove" ? "Remove" : item.action === "add" ? "Add" : "Accept"}
+            {uncertain ? "Add as new" : item.action === "remove" ? "Remove" : item.action === "add" ? "Add" : "Accept"}
           </button>
           {item.action !== "remove" && <button className="btn" disabled={hub.busy} onClick={() => setEditing(true)}>Edit</button>}
         </>}
       <button className="btn quiet" disabled={hub.busy}
-        onClick={() => hub.change(() => window.alrai.dismiss(item.id), "Suggestion dismissed")}>Dismiss</button>
+        onClick={() => hub.change(() => window.alrai.dismiss(item.id), "Suggestion dismissed")}>{uncertain ? "Same payment" : "Dismiss"}</button>
     </div>
     {editing && <Editor title={verb + " " + title} submit="Save to Map" close={() => setEditing(false)}
       dirty={line !== item.afterText} disabled={!line.trim()} save={async () => {
@@ -144,7 +145,7 @@ export function Review({ item, hub, detail = false, editPage }: {
 }
 
 export function AddAll({ hub }: { hub: Hub }) {
-  const additions = hub.data.suggestions.filter(s => s.action === "add");
+  const additions = hub.data.suggestions.filter(s => s.action === "add" && s.status !== "unclear");
   const [ids, setIds] = useState<string[]>([]);
   if (additions.length < 2 && !ids.length) return null;
   return <>

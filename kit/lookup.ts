@@ -89,6 +89,15 @@ export class Lookup {
     return rows.map(row => ({ ...row, links: JSON.parse(String(row.links)) }) as Item)
   }
 
+  // Recall needs only addresses. Reading titles from the full-text
+  // index for every neighbor is expensive on a page with many links.
+  linkedAddresses(addresses: string[]) {
+    const rows = this.db.prepare(`WITH targets AS (SELECT value FROM json_each(?))
+      SELECT dst AS address FROM edges WHERE src IN targets
+      UNION SELECT src FROM edges WHERE dst IN targets`).all(JSON.stringify(addresses))
+    return new Set(rows.map(row => String(row.address)))
+  }
+
   links(addr: string) {
     return this.db.prepare(`
       WITH neighbors(id) AS (SELECT dst FROM edges WHERE src=? UNION SELECT src FROM edges WHERE dst=?)

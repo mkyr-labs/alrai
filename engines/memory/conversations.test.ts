@@ -1,6 +1,8 @@
 // Scripted provider turns, through both chat calls and the actual memory store.
 // Each scenario has an isolated home. The dates are local, independent of the test machine.
 import assert from 'node:assert/strict'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { chat } from '@alrai/assistant'
 import { localDay, readPage, writePage } from '@alrai/kit'
@@ -1019,7 +1021,8 @@ replay('repeat, rejection and edited receipts', 34, async (t, check) => {
       await send(when === 'today' ? 20 : 21, second, known => [pay(second, when, {
         action: action.split(' ')[0], replaces: action.endsWith('ID') ? known[0]?.id : ''
       })])
-      check(action + ' ' + second, memory.facts().length === 1 && !memory.suggestions().length, memory.facts())
+      check(action + ' ' + second, memory.facts().length === 1 &&
+        memory.suggestions().every(s => action === 'add' && s.status === 'unclear'), memory.facts())
     }
   }
   for (const confirmation of ['same', 'new']) {
@@ -1524,4 +1527,187 @@ replay('review across pages and prior versions', 29, async (t, check) => {
   await task.send(20, request, [fact('Ben owes 500 EUR', '500', 'Ben', 'unpaid', '', { quote: 'he owes me 500 EUR' })],
     { type: 'request', request })
   check('debt in request', task.memory.facts().some(f => f.kind === 'unpaid'))
+})
+
+replay('same or new payment decisions', 40, async (t, check) => {
+  const anna = 'Anna paid me 200 EUR today'
+  const again = 'Anna paid me another 200 EUR today'
+  const ben = 'Ben paid me 300 EUR today'
+  const pay = (quote: string, extra = {}) => fact(quote.replace(' me ', ' '), quote.includes('Anna') ? '200' : '300',
+    quote.includes('Anna') ? 'Anna' : 'Ben', 'income', 'today', { quote, currency: 'EUR', ...extra })
+  const setup = async (original = anna) => {
+    const x = trial(t)
+    await x.send(20, original, [pay(original)])
+    x.accept()
+    return x
+  }
+  for (const [first, second, distinct] of [
+    [anna + ' for the logo', again + ' for the logo'],
+    [anna + ' for the session', anna + ' for a second session'],
+    [anna + ' for the first session', anna + ' for the second session', true],
+    [anna + ' for coaching', anna.replace('today', 'again today') + ' for coaching'],
+    [anna + ' for coaching', anna + ' for the coaching of her sister'],
+    [anna, again]
+  ] as const) {
+    const { memory, send } = await setup(first)
+    const result = await send(20, second, [pay(second)])
+    check(second, distinct ? memory.facts().length === 2 :
+      result.answer.includes('same €200 from Anna') && memory.facts().length === 1 &&
+      memory.suggestions()[0]?.status === 'unclear', result)
+  }
+  const short = await setup(anna + ' for the logo')
+  const clause = again + ' for the logo'
+  const result = await short.send(20, clause, [pay(clause, { text: 'Anna paid 200 EUR for the logo' })])
+  check('qualifier only in quote', result.answer.includes('same €200'), result)
+  for (const variant of ['same text', 'repeat', 'repeat with ID']) {
+    const { memory, send } = await setup()
+    const quote = variant === 'same text' ? anna : again
+    const reply = await send(20, quote, k => [pay(quote, {
+      action: variant === 'same text' ? 'add' : 'repeat', replaces: variant.endsWith('ID') ? k[0]!.id : ''
+    })])
+    check('visible ' + variant, includes('Anna', '€200', '2027-05-20', 'counted once')(reply.answer) &&
+      !memory.suggestions().length && memory.facts().length === 1, reply)
+    const answer = await send(20, "No, it's another one", [], { type: 'statement', confirmation: 'new' })
+    check('reverse ' + variant, memory.facts().length === 2 && memory.suggestions().length === 1 &&
+      answer.answer.includes('Waiting for your OK'), answer)
+  }
+  const ask = async () => {
+    const x = await setup()
+    await x.send(20, again, [pay(again)])
+    return x
+  }
+  for (const confirmation of ['new', 'same']) {
+    const { send, memory, accept } = await ask()
+    const text = confirmation === 'new' ? 'A new one' : 'The same'
+    await send(20, text, [], { type: 'statement', confirmation })
+    accept()
+    const list = await send(20, 'What did I receive?', [], { operation: 'recall' }, marker('INCOME', '', 'all'))
+    check(text, list.answer.match(/€200/g)?.length === (confirmation === 'new' ? 2 : 1), list)
+    const joint = await ask()
+    await joint.send(20, text + '. And ' + ben, [pay(ben)], { type: 'statement', confirmation })
+    const rows = joint.memory.facts()
+    check(text + ' plus Ben', rows.length === (confirmation === 'new' ? 3 : 2) &&
+      rows.some(f => f.person === 'Ben' && f.amount === '30000'), rows)
+  }
+  for (const response of ['Yes', 'What is the weather?']) {
+    const { send, memory, home } = await ask()
+    const reply = await send(20, response, [], { confirmation: 'unclear' })
+    const second = await send(20, 'Hello')
+    check(response, reply.answer.includes("I haven't added it yet.") && !second.answer.includes('added it') &&
+      memory.facts().length === 1, reply)
+    const reopened = new Memory(home)
+    try {
+      check('still open ' + response, reopened.suggestions().length === 1 &&
+        reopened.suggestions()[0]?.status === 'unclear' && reopened.facts().length === 1)
+    } finally { reopened.close() }
+    await send(21, 'It was a new one', [], { type: 'statement', confirmation: 'new' })
+    check('late ' + response, memory.facts().length === 2 && memory.facts().every(f => localDay(f.validFrom) === '2027-05-20'))
+  }
+  const reversal = await ask()
+  await reversal.send(20, 'The same', [], { type: 'statement', confirmation: 'same' })
+  await reversal.send(20, 'Actually, a different one', [], { type: 'statement', confirmation: 'new' })
+  check('reverse a same decision', reversal.memory.facts().length === 2)
+  const distinct = await setup(anna + ' for the logo')
+  const banner = anna + ' for the banner'
+  await distinct.send(20, banner, k => [pay(banner, { action: 'repeat', replaces: k[0]!.id })])
+  check('different item labelled repeat', distinct.memory.facts().length === 2, distinct.memory.facts())
+  const unrelated = await setup()
+  await unrelated.send(20, again + ' and ' + ben, [pay(again), pay(ben)])
+  check('only the confirmed clause in summary', unrelated.memory.episodes().some(e => e.summary.includes('Ben') &&
+    !e.summary.includes('another')))
+  await unrelated.send(20, 'A new one', [], { type: 'statement', confirmation: 'new' })
+  const cards = unrelated.memory.suggestions()
+  check('two independent clauses', unrelated.memory.facts().length === 3 && cards.length === 2 &&
+    cards.every(s => s.afterText.includes('Anna') !== s.afterText.includes('Ben')), cards)
+  for (const split of [false, true]) {
+    const { memory, send, accept } = await setup()
+    await send(20, ben, [pay(ben)])
+    accept()
+    const other = ben.replace('300', 'another 300')
+    const question = await send(20, again + ' and ' + other, [pay(again), pay(other)])
+    check('two questions ' + split, includes('€200 from Anna', '€300 from Ben')(question.answer) &&
+      memory.suggestions().filter(s => s.status === 'unclear').length === 2, question)
+    const decision = split ? { confirmations: [{ id: '2', decision: 'new' }, { id: '1', decision: 'same' }] } :
+      { confirmation: 'new' }
+    await send(20, split ? 'Ben is new. Anna is the same.' : 'Both are new', [], { type: 'statement', ...decision })
+    const rows = memory.facts()
+    check('both settled ' + split, rows.length === (split ? 3 : 4) && rows.filter(f => f.person === 'Ben').length === 2 &&
+      memory.suggestions().every(c => c.status === 'pending'), rows)
+  }
+  const correction = await ask()
+  await correction.send(20, 'The same one, but it was 250 EUR', k =>
+    [fact('it was 250 EUR', '250', 'Anna', 'income', '', { action: 'change', replaces: k.find(x => x.person === 'Anna')!.id })],
+    { type: 'correction', confirmation: 'same' })
+  check('same with correction', correction.memory.facts().length === 1 && correction.memory.facts()[0]?.amount === '25000' &&
+    correction.memory.suggestions()[0]?.action === 'change', correction.memory.facts())
+  const rule = await setup()
+  const calls = 'Team calls are at 9:00'
+  await rule.send(20, again + '. ' + calls, [pay(again), fact(calls, '', '', 'detail', '', { about: 'map:work/calls' })])
+  await rule.send(20, 'New', [], { type: 'statement', confirmation: 'new' })
+  check('rule separate', rule.memory.suggestions().length === 2 &&
+    !rule.memory.suggestions().find(c => c.afterText.includes('Anna'))?.afterText.includes('calls'))
+  for (const decision of ['edit', 'reject', 'tomorrow', 'accept question', 'dismiss question', 'forget', 'echo']) {
+    const { memory, send } = await ask()
+    if (decision === 'forget') {
+      memory.forget(memory.facts()[0]!.id)
+      check('forget clears question', !memory.suggestions().length && !memory.confirmations('work').length)
+      continue
+    }
+    if (decision.endsWith('question')) {
+      const add = decision.startsWith('accept')
+      memory.decide(memory.suggestions()[0]!.id, add ? 'accept' : 'reject')
+      check(decision, memory.facts().length === (add ? 2 : 1) && memory.facts().some(f => !f.text.includes('another')) &&
+        !memory.suggestions().length)
+      continue
+    }
+    const echo = decision === 'echo'
+    await send(decision === 'tomorrow' ? 21 : 20, echo ? 'New. ' + again : 'New', echo ? [pay(again)] : [],
+      { type: 'statement', confirmation: 'new' })
+    const card = memory.suggestions()[0]!
+    if (decision === 'edit') memory.decide(card.id, 'accept', '2027-05-20: Anna paid 200 EUR for the banner')
+    if (decision === 'reject') memory.decide(card.id, 'reject')
+    check(decision, memory.facts().length === (decision === 'reject' ? 1 : 2) &&
+      (decision !== 'edit' || memory.facts().some(f => f.text.includes('banner'))) &&
+      memory.facts().every(f => localDay(f.validFrom) === '2027-05-20') && !memory.confirmations('work').length)
+  }
+})
+
+replay('review trace boundaries', 10, async (t, check) => {
+  const prior = process.env.ALRAI_TRACE
+  t.after(() => {
+    if (prior === undefined) delete process.env.ALRAI_TRACE
+    else process.env.ALRAI_TRACE = prior
+  })
+  const { home, memory, send, page } = trial(t)
+  const trace = join(home, 'memory', 'trace.jsonl')
+  for (const value of [undefined, '0', 'true', '']) {
+    if (value === undefined) delete process.env.ALRAI_TRACE
+    else process.env.ALRAI_TRACE = value
+    await send(20, 'hello')
+    check('off ' + String(value), !existsSync(trace))
+  }
+  process.env.ALRAI_TRACE = '1'
+  page('people/zorblax', 'Zorblax lives in Quuxville.')
+  const text = 'Zorblax paid me 737 EUR today for the Wibblecake'
+  const value = fact(text, '737', 'Zorblax', 'income', 'today', { about: 'map:people/zorblax' })
+  await send(20, text, [value])
+  memory.decide(memory.suggestions()[0]!.id, 'accept', '2027-05-20: Zorblax paid 747 EUR for the Wibblecake')
+  const log = () => readFileSync(trace, 'utf8')
+  check('edited receipt', log().includes('"edited":true') && !log().includes('747 EUR'))
+  const noise = 'Zorblax'
+  await send(20, text, [{ ...value, action: noise, kind: noise, replaces: noise, price: noise, valid_from: noise,
+    currency: noise, amount: '4929123412341234' }], { operation: noise, subject: 'Quuxville', language: noise,
+    matches: [noise], period: noise, confirmation: noise, request: 'Wibblecake' },
+  'Zorblax says hi [PRICE]{"subject":"Zorblax","period":"Wibblecake","unit":"Zorblax","offers":["Zorblax"]}')
+  check('only structured labels', !/zorblax|quux|wibble|map:|people|4929|says|paid/i.test(log()))
+  const before = log()
+  await send(20, 'my password is synthetic-test-credential')
+  await send(20, 'the pin for Zorblax is 9182', [fact('pin 9182', '', '', 'detail')], { type: 'secret' })
+  check('private turns', log() === before)
+  await send(20, 'Zorblax broke the model', () => { throw new Error('Zorblax provider error') })
+  check('provider error', !/zorblax|provider error/i.test(log()))
+  memory.forget(memory.facts()[0]!.id)
+  check('forget', !existsSync(trace))
+  await send(20, 'hello')
+  check('fresh after forget', log().trim().split('\n').length === 1)
 })

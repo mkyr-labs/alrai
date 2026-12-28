@@ -33,12 +33,8 @@ export function recall(memory: Memory, question: string, budget: number, related
     }
   }
   for (const addr of related?.(question) ?? []) hits.add(addr)
-  const linked = new Set<string>()
-  for (const addr of hits) {
-    if (addr.startsWith('map:') || addr.startsWith('memory:f')) {
-      for (const link of memory.index.links(addr)) linked.add(link.address)
-    }
-  }
+  const linked = memory.index.linkedAddresses([...hits].filter(addr =>
+    addr.startsWith('map:') || addr.startsWith('memory:f')))
   const clock = Date.parse(now(memory.home))
   const at = new Date(clock).toISOString()
   day ??= period(question, at)?.until

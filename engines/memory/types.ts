@@ -26,7 +26,6 @@ export interface Query {
 }
 
 export interface Observation extends Measures {
-  confirmedNew?: boolean
   reportedRepeat?: boolean
   when?: string
   validFrom?: string
@@ -44,6 +43,7 @@ export interface Observation extends Measures {
 }
 
 export interface Notes {
+  confirmations?: { id: string, decision: 'same' | 'new' | 'unclear' }[]
   missingFact?: boolean
   paymentIssue?: 'target' | 'details' | 'amount'
   secret?: boolean
@@ -86,7 +86,7 @@ export interface Suggestion {
   turn: string
   correction: number
   mentioned: number
-  status: 'pending' | 'accepted' | 'rejected' | 'superseded'
+  status: 'pending' | 'accepted' | 'rejected' | 'superseded' | 'unclear' | 'repeat'
 }
 
 export interface Episode {

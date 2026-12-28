@@ -62,7 +62,7 @@ export function traceTurn(memory: Memory, turn: Turn, context: Context, notes: N
       minor: amount(f.amount), currency: currency(f.currency), quote: span(f.quote)
     }))
     const saved = memory.db.prepare('SELECT id FROM facts WHERE turn=?').all(turn.id).map(f => safeId(f.id))
-    const cards = memory.db.prepare('SELECT id,fact FROM suggestions WHERE turn=?').all(turn.id)
+    const cards = memory.db.prepare("SELECT id,fact FROM suggestions WHERE turn=? AND status<>'repeat'").all(turn.id)
       .map(s => ({ id: safeId(s.id), fact: safeId(s.fact) }))
     append(memory.home, {
       turn: safeId(turn.id), candidates, chatCount, timingMs: timing.map(n => Math.round(n)),
