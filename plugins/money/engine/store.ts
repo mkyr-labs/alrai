@@ -9,7 +9,8 @@ export type Change = ({ command: 'add' } & Add)
 export type Import = { command: 'import' } & Csv
 export type Export = { command: 'export' } & Period
 export type Write = Change | Import | Export
-export type Request = { id: string, summary: string }
+export type Origin = { session?: string, turn?: string }
+export type Request = Origin & { id: string, summary: string }
 type Proposal = Request & { change: Write, snapshot?: string }
 
 const file = 'money/money.sqlite'
@@ -93,12 +94,14 @@ export class Store {
   }
 
   pending(): Request[] {
-    return this.db.prepare("SELECT id,json_extract(proposal,'$.summary') AS summary FROM requests ORDER BY rowid")
-      .all().map(row => ({ id: String(row.id), summary: String(row.summary) }))
+    return this.db.prepare(`SELECT id,json_extract(proposal,'$.summary') AS summary,
+      json_extract(proposal,'$.session') AS session,json_extract(proposal,'$.turn') AS turn FROM requests ORDER BY rowid`)
+      .all().map(row => ({ id: String(row.id), summary: String(row.summary),
+        ...(row.session && row.turn ? { session: String(row.session), turn: String(row.turn) } : {}) }))
   }
 
-  propose(change: Write, summary: string, snapshot?: string) {
-    const proposal = JSON.stringify({ change, summary, snapshot })
+  propose(change: Write, summary: string, snapshot?: string, origin?: Origin) {
+    const proposal = JSON.stringify({ change, summary, snapshot, session: origin?.session, turn: origin?.turn })
     // Two identical purchases still need two independent decisions.
     if (change.command !== 'add') {
       const existing = this.db.prepare('SELECT id FROM requests WHERE proposal=?').get(proposal)

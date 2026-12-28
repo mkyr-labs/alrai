@@ -3,7 +3,7 @@ import { id, localDay, now, pathIn, save } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
 import { asCsv, FormatQuestion, parseCsv, preview, type Batch, type Csv, type Question } from './engine/csv.ts'
 import { period, totals, type Entry, type Fields, type Group, type Period } from './engine/ledger.ts'
-import { readLedger, withLedger, type Change, type Export, type Import, type Request, type Store, type Write } from './engine/store.ts'
+import { readLedger, withLedger, type Change, type Export, type Import, type Origin, type Request, type Store, type Write } from './engine/store.ts'
 
 export { FormatQuestion, manifest }
 export type * from './engine/ledger.ts'
@@ -14,7 +14,7 @@ export type Exported = { path: string, exported: number }
 type List = { command: 'list', trash?: boolean } & Period
 type Totals = { command: 'totals', by?: Group } & Period
 export type Input = List | Totals | Write | ({ command: 'preview' } & Csv)
-  | { command: 'propose', change: Write } | { command: 'pending' }
+  | ({ command: 'propose', change: Write } & Origin) | { command: 'pending' }
   | { command: 'approve', id: string } | { command: 'cancel', id: string }
 
 // Validate the command boundary for CLI, desktop and untrusted connector calls alike.
@@ -101,7 +101,7 @@ export function money(home: string, input: Change): Entry
 export function money(home: string, input: { command: 'preview' } & Csv): Preview | Question
 export function money(home: string, input: Import): Imported
 export function money(home: string, input: Export): Exported
-export function money(home: string, input: { command: 'propose', change: Write }): Request & { reused?: boolean }
+export function money(home: string, input: { command: 'propose', change: Write } & Origin): Request & { reused?: boolean }
 export function money(home: string, input: { command: 'pending' }): Request[]
 export function money(home: string, input: { command: 'approve', id: string }): Entry | Imported | Exported
 export function money(home: string, input: { command: 'cancel', id: string }): { cancelled: string }
@@ -147,7 +147,7 @@ export function money(home: string, input: Input) {
       const change = input.change.command === 'add' ? { day: today, ...input.change }
         : input.change.command === 'export' ? { command: 'export' as const, ...period(input.change, today) } : input.change
       const plan = prepare(home, store, change, batch)
-      return store.propose(change, plan.summary, plan.snapshot)
+      return store.propose(change, plan.summary, plan.snapshot, input)
     }
     return prepare(home, store, input, batch).apply()
   })

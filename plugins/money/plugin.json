@@ -125,7 +125,9 @@
       "description": "Queue a change for review.",
       "tool": false, "requiresApproval": false,
       "arguments": {
-        "change": { "type": "object" }
+        "change": { "type": "object" },
+        "session": { "type": "string" },
+        "turn": { "type": "string" }
       },
       "required": ["change"]
     },
