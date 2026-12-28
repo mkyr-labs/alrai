@@ -38,6 +38,8 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 
 `deals/deals.sqlite` owns clients, contact details, deals, timeline entries, the trash and proposals waiting for approval. IDs distinguish clients with the same name. Deal values are integer strings in the currency’s minor units. Totals stay separate by stage and currency. Follow-ups use local calendar days. Paid is a stage only.
 
+Lists and searches exclude contact details. If you ask chat for one client's email address or phone number, the `contact` tool can send that field to your selected AI provider. Choose the client by ID if several names match.
+
 `alrai deals export` creates a new `deals/export-YYYY-MM-DD-<id>/` folder with `deals.csv`, `clients.csv` and `interactions.csv`. These local files include contact details and notes. The client ID links the files. Records in the trash are excluded. See [Deals & clients](../plugins/deals/README.md).
 
 ## Addresses and links

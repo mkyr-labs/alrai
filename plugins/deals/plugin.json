@@ -18,6 +18,14 @@
         "id": {"type": "string"}
       }, "required": ["id"]
     },
+    "contact": {
+      "description": "Only when the member explicitly asks for one client's email or phone, read that field by client ID or unambiguous name. Never use for lists, searches or bulk requests.",
+      "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": {
+        "id": {"type": "string", "description": "One client ID or unambiguous name"},
+        "field": {"type": "string", "enum": ["email", "phone"]}
+      }, "required": ["id", "field"]
+    },
     "pipeline": {
       "description": "List all deals by stage with separate totals for each currency.",
       "tool": false, "requiresApproval": false, "readOnly": true,

@@ -43,10 +43,14 @@ Each export creates a new `deals/export-YYYY-MM-DD-<id>/` folder under the same 
 
 The client ID links all three files. Commas, quotes and line breaks stay inside their fields. For spreadsheet safety, values starting with `=`, `+`, `-` or `@` get a leading apostrophe, including international phone numbers. The database keeps the original text.
 
-Use the local CLI for contact details. Keep its output private. Shell history may retain command arguments. Avoid putting contact details into chat, terminal logs or shared scripts.
+Use the local CLI for private contact lookups, for example `alrai deals contact CLIENT email` or `alrai deals contact CLIENT phone`. Keep its output private. Shell history may retain command arguments. Avoid putting contact details into terminal logs or shared scripts.
 
 ## Claude Code or Codex
 
 Register a local stdio MCP server named `deals` using `node` with the absolute path to `plugins/deals/connector/index.ts` as its sole argument. Install [the skill](connector/SKILL.md) as `alrai-deals/SKILL.md` in your client's skills directory. Use the same data home for the connector and the CLI.
 
-The connector can read `overview` immediately. It returns IDs, versions, client kinds, deal stages, amounts, dates and IDs of due deals. Filter by one client using an ID or an unambiguous name. All changes, including exports, wait for a member to review them locally with `alrai deals pending` and run `alrai deals approve ID` or `alrai deals cancel ID`. The connector cannot approve requests. A repeated pending request reuses the same ID. A stale request can be cancelled and submitted again after a fresh read.
+The connector can read `overview` immediately. It returns IDs, versions, client kinds, deal stages, amounts, dates and IDs of due deals. Filter by one client using an ID or an unambiguous name. Lists and searches omit contact details.
+
+If you explicitly ask chat for one client's email address or phone number, the `contact` tool can share just that field with your AI provider. It asks you to choose an ID if the name is ambiguous. Client notes and timeline entries stay private.
+
+All changes, including exports, wait for a member to review them locally with `alrai deals pending` and run `alrai deals approve ID` or `alrai deals cancel ID`. The connector cannot approve requests. A repeated pending request reuses the same ID. A stale request can be cancelled and submitted again after a fresh read.

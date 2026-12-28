@@ -129,6 +129,12 @@ class Store {
         ORDER BY createdAt DESC,rowid DESC`, client.id) }
   }
 
+  contact(ref: string, field: 'email' | 'phone') {
+    if (field !== 'email' && field !== 'phone') throw new DealsError('Choose email or phone.')
+    const client = this.client(ref)
+    return field === 'email' ? { email: client.email } : { phone: client.phone }
+  }
+
   deals(client?: string) {
     return this.rows<DealRow>(`SELECT d.*,c.name AS clientName FROM deals d JOIN clients c ON c.id=d.client
       WHERE d.deletedAt IS NULL AND c.deletedAt IS NULL AND (?='' OR d.client=?) ORDER BY d.rowid`, client ?? '', client ?? '')
@@ -139,8 +145,8 @@ class Store {
       .sort((a, b) => a.followUp.localeCompare(b.followUp))
   }
 
-  // This is the only read exposed to assistants. Allowlist structured fields,
-  // since even a title or a timeline entry can contain a phone number.
+  // Keep free text out of every overview, even when filtered to one client.
+  // Only an explicit contact lookup can return an email address or phone.
   overview(client?: string) {
     const key = client === undefined ? undefined : this.client(client).id
     const rows = this.deals(key)

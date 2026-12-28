@@ -6,6 +6,7 @@ import {
 
 export const help = `alrai deals client-add "name" [--kind person|company] [--email address] [--phone number] [--notes "text"]
 alrai deals clients ["name"] | client ID | client-edit ID [--name "name"] [contact options]
+alrai deals contact CLIENT email|phone
 alrai deals add "title" --client ID --value 1500.00 --currency USD [--stage lead] [--deliver-by DATE] [--payment-due DATE] [--follow-up DATE]
 alrai deals pipeline | move ID lead|talking|agreed|delivering|delivered|paid|lost
 alrai deals edit ID [--title "title"] [--value amount --currency code] [date options]
@@ -17,6 +18,7 @@ Use YYYY-MM-DD or clear for dates. Add --version NUMBER to check an edit against
 type Command = Exclude<Input['command'], 'propose'>
 const positions: Record<Command, string[]> = {
   'client-add': ['name'], 'client-edit': ['id'], 'client-delete': ['id'], clients: ['query'], client: ['id'],
+  contact: ['id', 'field'],
   add: ['title'], edit: ['id'], move: ['id', 'stage'], 'follow-up': ['id', 'day'], log: ['client', 'note'],
   pipeline: [], due: [], overview: ['client'], delete: ['id'], trash: [], restore: ['id'], export: [],
   pending: [], approve: ['id'], cancel: ['id'],
@@ -102,5 +104,7 @@ export function runDeals(home: string, args: string[], json: boolean) {
   if ('file' in result) return result.message
   if ('cancelled' in result) return 'Cancelled.'
   if ('version' in result) return (result.deletedAt ? 'Moved to trash  ' : '') + line(result)
+  if ('email' in result) return result.email || 'No email address saved.'
+  if ('phone' in result) return result.phone || 'No phone number saved.'
   return JSON.stringify(result)
 }

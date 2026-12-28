@@ -2,14 +2,14 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import { dataHome } from '@alrai/kit'
-import { deals, manifest, type Change } from '../index.ts'
+import { deals, manifest, type Change, type Input } from '../index.ts'
 import { DealsError } from '../engine/fields.ts'
 
 const home = dataHome()
 const server = new Server({ name: manifest.id, version: manifest.version }, { capabilities: { tools: {} } })
 
-// Only overview may return stored data. Keep contact fields, private reads,
-// pending requests and approval controls off the assistant's tool list.
+// Only overview and single-field contact lookups may return stored data.
+// Full records, pending requests and approval controls stay private.
 const tools: Tool[] = Object.entries(manifest.commands).filter(([, spec]) => spec.tool)
   .map(([name, spec]) => {
     const properties = name === 'client-add'
@@ -31,7 +31,7 @@ server.setRequestHandler(CallToolRequestSchema, ({ params }) => {
     const tool = tools.find(t => t.name === name)
     if (!tool || Object.keys(args).some(key => !Object.hasOwn(tool.inputSchema.properties!, key)))
       throw new DealsError('Check the Deals & clients command and its fields.')
-    if (name === 'overview') return text(deals(home, { ...args, command: name }))
+    if (name === 'overview' || name === 'contact') return text(deals(home, { ...args, command: name } as Input))
     const change = { ...args, command: name } as Change
     const { id } = deals(home, { command: 'propose', change })
     return text({ pending: id, message: 'No change made. Review it locally with alrai deals pending, then approve or cancel.' })

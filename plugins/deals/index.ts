@@ -8,6 +8,7 @@ export { amount, stages } from './engine/fields.ts'
 type Read =
   | { command: 'clients', query?: string }
   | { command: 'client', id: string }
+  | { command: 'contact', id: string, field: 'email' | 'phone' }
   | { command: 'pipeline' | 'due' | 'trash' | 'pending' }
   | { command: 'overview', client?: string }
 export type Input = Read | Change | { command: 'propose', change: Change } | { command: 'approve' | 'cancel', id: string }
@@ -43,6 +44,7 @@ function execute(home: string, input: Input, cli: boolean) {
     switch (input.command) {
       case 'clients': return store.clients(input.query)
       case 'client': return store.detail(input.id)
+      case 'contact': return store.contact(input.id, input.field)
       case 'pipeline': return pipeline(store.deals())
       case 'due': return { today: store.today, deals: store.due() }
       case 'overview': return store.overview(input.client)
