@@ -566,6 +566,17 @@ export function markUsualCurrency(item: Observation, currency: string) {
   const amount = item.amount.replace(/^-/, '')
   const total = numbers(item.text).reverse().find(n => !n.unit && n.amount === amount)
   if (!total) return
+  // A plural immediately after the total may name a unit outside Intl.
+  // Leave the currency open and preserve the member's original wording.
+  const written = numbers(item.quote).reverse().find(n => n.amount === amount)
+  if (written) {
+    const suffix = item.quote.slice(written.index + written.raw.length)
+    const unit = suffix.match(/^\s+(\p{L}+s)(?!\p{L})/iu)?.[1]
+    if (unit && itemWords(unit, [item.person, item.when].join(' ')).length) {
+      if (!quoted(item.text, unit)) item.text = item.quote
+      return
+    }
+  }
   item.currency = currency
   const end = total.index + total.raw.length
   item.text = item.text.slice(0, end) + ' ' + currency + usualCurrencyNote + item.text.slice(end)
