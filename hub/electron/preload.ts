@@ -10,6 +10,14 @@ function invoke<K extends keyof Calls>(key: K): Calls[K] {
   }) as Calls[K];
 }
 
+// In the isolated world, only allow shell actions during a real click.
+let click: MouseEvent | undefined;
+window.addEventListener("click", event => { click = event; }, true);
+function requireClick() {
+  if (!click?.isTrusted || !click.eventPhase) throw new Error("Click the link or button to open it.");
+  click = undefined;
+}
+
 let claimed = false;
 const bridge: Bridge = {
   overview: invoke("overview"),
@@ -18,7 +26,11 @@ const bridge: Bridge = {
   takePluginRunner() {
     if (claimed) throw new Error("The plugin bridge is already in use.");
     claimed = true;
-    return invoke("run");
+    return {
+      run: invoke("run"),
+      async openLink(url: string) { requireClick(); await invoke("openLink")(url); },
+      async reveal(id: string, path: string) { requireClick(); await invoke("reveal")(id, path); },
+    };
   },
   chat: invoke("chat"),
   stop: invoke("stop"),

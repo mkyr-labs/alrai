@@ -161,5 +161,24 @@ export function discover(home: string, manifests: Record<string, Manifest>,
     }));
     return queues.flat();
   }
-  return { list, bind, pending, schedules, tools: { catalog, call: tool } };
+  async function search(query: string) {
+    const groups = await Promise.all(installed.map(async ({ id, name, commands, screen, calendar }) => {
+      const spec = commands.search;
+      if (!screen || calendar || spec?.readOnly !== true || spec.requiresApproval !== false) return [];
+      try {
+        const rows = await bind(id)("search", { query });
+        if (!Array.isArray(rows)) return [];
+        return rows.slice(0, 12).flatMap(row => {
+          if (typeof row?.id !== "string" || !row.id || typeof row.title !== "string" || typeof row.detail !== "string") return [];
+          return [{ address: "plugin:" + id + ":" + row.id, plugin: id, target: row.id as string,
+            title: row.title as string, text: row.detail.slice(0, 120) as string }];
+        });
+      } catch {
+        console.warn("Could not search " + name + ".");
+        return [];
+      }
+    }));
+    return groups.flat();
+  }
+  return { list, bind, pending, search, schedules, tools: { catalog, call: tool } };
 }

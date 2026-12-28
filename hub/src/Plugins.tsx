@@ -5,20 +5,21 @@ import { Editor } from "./Review";
 
 type Plugin = Snapshot["plugins"][number];
 type Pending = Snapshot["pending"][number];
-type Props = ReturnType<typeof usePlugin>;
+type Props = ReturnType<typeof usePlugin> & { target?: string };
 
 // Acquire the runner before any plugin code is imported. A screen sees only
 // the function bound to its own ID, never the dispatcher or the hub model.
-const invoke = window.alrai?.takePluginRunner();
+const bridge = window.alrai?.takePluginRunner();
 function usePlugin(hub: Hub, id: string) {
-  const run = useMemo(() => invoke.bind(undefined, id), [id]);
+  const run = useMemo(() => bridge.run.bind(undefined, id), [id]);
+  const reveal = useMemo(() => bridge.reveal.bind(undefined, id), [id]);
   const { busy, change, refresh, setNotice, data } = hub;
   const calendar = data.calendar?.id === id ? {
     plan: data.plan, selected: hub.planDay, select: hub.setPlanDay,
     mode: hub.planView, switchMode: hub.setPlanView, focus: hub.planFocus,
     open: hub.setPlanFocus, close: () => hub.setPlanFocus(undefined),
   } : undefined;
-  return { run, open: hub.open, at: data.at, busy, change, refresh, setNotice, Editor, calendar };
+  return { run, open: hub.open, openLink: bridge.openLink, reveal, at: data.at, busy, change, refresh, setNotice, Editor, calendar };
 }
 
 type Module<T> = { default: ComponentType<T> };
@@ -50,7 +51,9 @@ export function PluginScreen({ hub, plugin }: { hub: Hub; plugin: Plugin }) {
   if (props.calendar && hub.data.planError) return <section className="card placeholder">
     <p>{hub.data.planError}</p><button className="btn" onClick={hub.refresh}>Try again</button>
   </section>;
-  return <PluginBoundary name={plugin.name}><Screen {...props} /></PluginBoundary>;
+  return <PluginBoundary name={plugin.name}>
+    <Screen key={hub.pluginTarget?.key} {...props} target={hub.pluginTarget?.id} />
+  </PluginBoundary>;
 }
 
 export function PluginReview({ hub, request }: { hub: Hub; request: Pending }) {
