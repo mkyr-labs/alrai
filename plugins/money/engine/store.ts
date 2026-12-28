@@ -24,7 +24,7 @@ export function readLedger<T>(home: string, today: string, run: (store?: Store) 
   } finally { db.close() }
 }
 
-export function withLedger<T>(home: string, today: string, run: (store: Store) => T) {
+export function withLedger<T>(home: string, today: string, run: (store: Store) => T, purge = false) {
   const db = database(home, file)
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS entries(
@@ -34,7 +34,7 @@ export function withLedger<T>(home: string, today: string, run: (store: Store) =
       category TEXT NOT NULL, party TEXT NOT NULL, note TEXT NOT NULL, source TEXT) STRICT;
       CREATE INDEX IF NOT EXISTS entries_day ON entries(trashed, day);
       CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, proposal TEXT NOT NULL);`)
-    return transaction(db, () => run(new Store(db, today)))
+    return transaction(db, () => run(new Store(db, today)), purge)
   } finally { db.close() }
 }
 

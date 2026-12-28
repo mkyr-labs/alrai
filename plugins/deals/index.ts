@@ -65,7 +65,7 @@ function execute(home: string, input: Input, cli: boolean) {
       case 'approve': return store.approve(input.id)
       default: return store.prepare(input).apply()
     }
-  })
+  }, input.command === 'purge')
 }
 
 export function deals(home: string, input: Proposal): { id: string, reused?: boolean }

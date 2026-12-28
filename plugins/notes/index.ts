@@ -89,5 +89,5 @@ export function notes(home: string, input: Input) {
       }
       default: return apply(home, db, prepare(home, input))
     }
-  })
+  }, input.command === 'purge')
 }

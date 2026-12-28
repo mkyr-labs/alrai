@@ -21,7 +21,7 @@ export function readContent<T>(home: string, run: (store?: Store) => T) {
   } finally { db.close() }
 }
 
-export function withContent<T>(home: string, run: (store: Store) => T) {
+export function withContent<T>(home: string, run: (store: Store) => T, purge = false) {
   const db = database(home, file)
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS pieces(
@@ -29,7 +29,7 @@ export function withContent<T>(home: string, run: (store: Store) => T) {
       format TEXT, platform TEXT, stage TEXT NOT NULL, plannedDay TEXT, postedDay TEXT,
       link TEXT, scriptPath TEXT, deletedAt TEXT);
       CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, proposal TEXT NOT NULL);`)
-    return transaction(db, () => run(new Store(db, home)))
+    return transaction(db, () => run(new Store(db, home)), purge)
   } finally { db.close() }
 }
 

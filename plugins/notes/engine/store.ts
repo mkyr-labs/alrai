@@ -11,7 +11,7 @@ const file = 'notes/notes.sqlite'
 
 // Serialize the version check and file change across local clients. Nothing
 // in the index supplies a file path for a read or write.
-export function withNotes<T>(home: string, run: (db: DB) => T) {
+export function withNotes<T>(home: string, run: (db: DB) => T, purge = false) {
   const db = database(home, file)
   try {
     // On first use, build and fill the index in one commit.
@@ -22,7 +22,7 @@ export function withNotes<T>(home: string, run: (db: DB) => T) {
         CREATE INDEX IF NOT EXISTS newest ON notes(trash, sortKey DESC);
         CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, summary TEXT, proposal TEXT);`)
       return run(db)
-    })
+    }, purge)
   } finally { db.close() }
 }
 

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
+import { database, DatabaseLogError, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import { displayDate } from '@alrai/kit/day'
 import {
   amount, clientFields, closed, date, DealsError, decimal, dueRows, duplicateGroups, matchName, pipeline, price, stage, text,
@@ -13,7 +13,7 @@ type Choice = ClientRow & { clue?: string }
 const choiceName = (c: Choice) => c.clue ? c.name + ' · ' + c.clue : c.name
 const startsWithName = (c: ClientRow, name: string) => (matchName(c.name) + ' ').startsWith(name + ' ')
 
-export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store) => T) {
+export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store) => T, purge = false) {
   let db: DatabaseSync | undefined
   try {
     const at = now(home)
@@ -49,9 +49,9 @@ export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store
         CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, proposal TEXT NOT NULL);`)
       return run(new Store(home, writer, at))
-    })
+    }, purge)
   } catch (error) {
-    if (error instanceof DealsError) throw error
+    if (error instanceof DealsError || error instanceof DatabaseLogError) throw error
     throw new DealsError('Deals & clients could not finish. Check your data folder and clock, then try again.')
   } finally { db?.close() }
 }

@@ -206,5 +206,5 @@ export function money(home: string, input: Input) {
       return store.propose(change, plan.summary, plan.snapshot, input)
     }
     return prepare(home, store, input, batch).apply()
-  })
+  }, input.command === 'purge')
 }

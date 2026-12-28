@@ -42,6 +42,25 @@ test('only confirmed Trash purges remove the note, search index and queued resto
   assert.throws(() => notes(home, { command: 'approve', id: request.id }))
 })
 
+test('purge clears deleted text from SQLite and its log even with a second connection open', t => {
+  const home = fixture(t)
+  const title = 'private-4fe186c9-8aac-4213-a92a-32aab1b520ad'
+  const { id } = notes(home, { command: 'add', title })
+  const file = join(home, 'notes/notes.sqlite')
+  const containsTitle = (suffix = '') => existsSync(file + suffix) && readFileSync(file + suffix).includes(title)
+  const db = new DatabaseSync(file)
+  try {
+    notes(home, { command: 'list' })
+    assert(containsTitle())
+    db.exec('PRAGMA journal_mode=WAL; SELECT count(*) FROM notes')
+    notes(home, { command: 'delete', id })
+    notes(home, { command: 'list', trash: true })
+    assert(containsTitle('-wal'))
+    notes(home, { command: 'purge', id })
+    for (const suffix of ['', '-wal', '-journal']) assert.equal(containsTitle(suffix), false, file + suffix)
+  } finally { db.close() }
+})
+
 test('list and search pick up a hand edit and rebuild the same notes from Markdown', async t => {
   const home = fixture(t)
   const cli = async (...args: string[]) => JSON.parse(await run(['notes', ...args, '--json']))

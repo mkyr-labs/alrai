@@ -36,7 +36,7 @@ export function content(home: string, input: Input) {
       return input.command === 'script-history' ? store.history(piece, input.version) : store.script(piece)
     })
     case 'pending': return readContent(home, store => store?.pending() ?? [])
-    case 'purge': return withContent(home, store => store.purge(input.id, input.version))
+    case 'purge': return withContent(home, store => store.purge(input.id, input.version), true)
     case 'propose': {
       const spec = manifest.commands[input.change.command]
       if (!spec?.tool || !spec.requiresApproval) throw new Error('Choose a Content Studio change for approval.')

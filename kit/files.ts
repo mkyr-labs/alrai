@@ -72,16 +72,25 @@ export function database(home: string, file: string) {
   }
 }
 
-export function transaction<T>(db: DatabaseSync, run: () => T): T {
+export class DatabaseLogError extends Error {}
+
+export function transaction<T>(db: DatabaseSync, run: () => T, purge = false): T {
+  // A reader can pin earlier pages even with secure_delete. Check before
+  // removing files, then flush the committed deletion and truncate the WAL.
+  const checkpoint = purge ? db.prepare('PRAGMA wal_checkpoint(TRUNCATE)') : undefined
+  if (checkpoint?.get()?.busy) throw new DatabaseLogError('Close other programs reading this database, then try again.')
+  let result: T
   db.exec('BEGIN IMMEDIATE')
   try {
-    const result = run()
+    result = run()
     db.exec('COMMIT')
-    return result
   } catch (error) {
     db.exec('ROLLBACK')
     throw error
   }
+  // The change is already committed. Never try to roll it back if a new reader opened.
+  if (checkpoint?.get()?.busy) throw new DatabaseLogError('Item deleted. Close other programs using this database to clear the log.')
+  return result
 }
 
 export function id(prefix: string) {
