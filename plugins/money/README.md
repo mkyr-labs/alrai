@@ -4,7 +4,7 @@ Money records income, spending, refunds and transfers for one business. It works
 
 ## In the hub
 
-Open **Money** in the side bar. **Entries** starts on this month, newest first. The hub remembers your chosen period. Search for a name, category, note, amount or currency. **Filters** narrows the list by type, status and currency. Choose **New entry** to reuse the last currency and type. A familiar name suggests a category you can change. Select an entry to edit it. Use **Undo** after saving, or **Trash** to restore a deleted entry.
+Open **Money** in the side bar. **Entries** starts on this month, newest first. The hub remembers your chosen period and switches dates to show payments saved outside it. Search for a name, category, note, amount or currency. **Filters** narrows the list by type, status and currency. **New entry** reuses the last currency and the most recent Income or Spending choice. A familiar name suggests a category you can change. Select an entry to edit it. Use **Undo** after saving, or **Trash** to restore a deleted entry from any date.
 
 **Totals** shares the period from **Entries**. Choose **Overview**, **Category** or **Paid to / from**. **Left over** is income minus spending. Each currency stays separate. Categories with the most activity come first within each currency. Search and list filters do not affect totals or exports.
 
@@ -68,7 +68,7 @@ alrai money export --year 2027
 
 ## Files and approvals
 
-`Documents/Alrai/money/money.sqlite` holds entries, versions, duplicate checks, trash and pending requests. `ALRAI_HOME` overrides `Documents/Alrai`. Files called `columns-*.json` in the same folder remember the selected bank column names. Each export writes a new file such as `money-2027-02.csv` with active entries and their notes. A second export adds a number to the filename. Money protects spreadsheet text that starts like a formula. Keep the database for a full backup, including trash. Use a separate home and `ALRAI_NOW` or `alrai clock` for simulations.
+`Documents/Alrai/money/money.sqlite` holds entries, versions, duplicate checks, trash and pending requests. `ALRAI_HOME` overrides `Documents/Alrai`. Files called `columns-*.json` in the same folder remember the selected bank column names and the currency you supplied for missing values. If another account uses the same headings, choose **Change** beside the currency before importing. Each export writes a new file such as `money-2027-02.csv` with active entries and their notes. A second export adds a number to the filename. Money protects spreadsheet text that starts like a formula. Keep the database for a full backup, including trash. Use a separate home and `ALRAI_NOW` or `alrai clock` for simulations.
 
 Register a local stdio MCP server named `money` using `node` and the absolute path to `plugins/money/connector/index.ts`. Install [the skill](connector/SKILL.md) as `alrai-money/SKILL.md` in Claude Code or Codex. Use the same home in all clients. Use the CLI to keep a bank file local. The connector takes CSV text supplied by the member and cannot open a path.
 
