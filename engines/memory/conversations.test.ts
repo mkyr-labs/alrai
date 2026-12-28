@@ -4479,3 +4479,31 @@ replay('r4- income with a count and a unit price', 9, async (t, check) => {
     }
   }
 })
+
+replay('r4- payment corrections before and after approval', 8, async (t, check) => {
+  for (const approved of [false, true]) for (const [q, person, kind, action] of [
+    ['It was Adidas, not Nike', 'Adidas', 'income', 'correction'],
+    ['Wait, Nike has not paid yet', 'Nike', 'income', 'remove'],
+    ['No, I paid Nike, it was an expense', '', 'expense', 'correction'],
+    ['The Nike one, same payment', 'Nike', 'income', 'correction']
+  ] as const) {
+    const { memory, home, page, send, accept } = trial(t)
+    page('profile', 'Main currency: EUR')
+    const paid = 'Nike paid me 500 today'
+    await send(20, paid, [fact(paid, '500', 'Nike', 'income', 'today', { action: 'new' })])
+    if (approved) accept()
+    const { answer } = await send(20, q, known => [fact(q, '500', person, kind, '', {
+      action, replaces: known.find(f => f.person === 'Nike')!.id
+    })], { type: 'correction' })
+    const cards = memory.suggestions()
+    accept()
+    const payments = memory.facts().filter(f => f.kind === 'payment')
+    const line = readPage(home, 'map:finance/income')?.text ?? ''
+    const one = payments.length === 1 && payments[0]?.amount === '50000' && payments[0].currency === 'EUR'
+    const ok = action === 'remove' ? !payments.length && !line.includes('500') && (!approved || cards[0]?.action === 'remove') :
+      person === 'Adidas' ? one && payments[0]?.person === person && line.includes(person) && !line.includes('Nike') :
+      kind === 'expense' ? one && answer.includes('Which payment') :
+      one && answer.includes('counted once') && cards.length === Number(!approved)
+    check((approved ? 'approved ' : 'waiting ') + q, ok, [answer, line])
+  }
+})

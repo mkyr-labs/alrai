@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { addedDay, continuesReceipt, currencies, dayReply, display, ground, hasSchedule, itemWords, markUsualCurrency, measureText, minor, needsDirection, numbers, period, quoted, quotedCurrency, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { addedDay, continuesReceipt, currencies, currencyReply, dayReply, display, ground, hasSchedule, itemWords, markUsualCurrency, measureText, minor, needsDirection, numbers, period, quoted, quotedCurrency, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -267,22 +267,30 @@ export function parseNotes(data: Partial<Query> & {
   const dayPhrase = when && quoted(message, when) && dayReply(when, input.at)
   const ready = input.pending.length === 1 && input.pending[0]
   const payer = line(picked?.person)
+  const flow = picked?.kind === 'sale' ? 'income' : picked?.kind
   // A currency-only follow-up cannot change a different receipt merely
   // because the classifier copied its amount and ID from context.
-  if (ready && ready.kind === 'payment' && picked && correction && picked.currency &&
+  if (ready && ready.kind === 'payment' && picked && correction && picked.currency && picked.action !== 'remove' && flow === ready.flow &&
       data.facts.length === 1 && !/\d/.test(message) && !dayPhrase &&
+      /^that (?:was|is)\b/i.test(message) && !quoted(message, payer) &&
       !input.context.facts.some(f => f.person && quoted(message, f.person)) &&
-      /^that (?:was|is)\b/i.test(message)) {
+      message.split(/[\s,;.!]+/).some(w => w && currencyReply(w, input.knownCurrencies) === line(picked.currency).toUpperCase())) {
     picked.replaces = ready.id
     picked.amount = picked.person = picked.when = ''
     picked.kind = ready.flow
   }
-  // An echoed correction with no new evidence cannot move a receipt.
-  if (ready && picked && correction && chosen === ready.id && ready.kind === 'payment' && ready.amount &&
-      ready.amount === minor(line(picked.amount)) && ready.person && quoted(message, ready.person) &&
+  // An echoed amount alone does not confirm a repeat. Without a repeat
+  // label, require an explicit confirmation before bypassing a correction.
+  if (ready && ready.kind === 'payment' && ready.person && ready.amount && picked && correction &&
+      chosen === ready.id && picked.action !== 'remove' && flow === ready.flow &&
+      (!payer || quoted(ready.person, payer)) && quoted(message, ready.person) &&
+      ready.amount === minor(line(picked.amount)) && (picked.action === 'repeat' || quoted(message, 'same payment')) &&
       data.facts.length === 1 && (!picked.currency || picked.currency === ready.currency) &&
       !/\d/.test(message) && !currencies(message).length && !period(message, input.at, true) &&
-      input.recent.at(-1)?.user && statedAmount(input.recent.at(-1)!.user, line(picked.amount))) return notes
+      input.recent.at(-1)?.user && statedAmount(input.recent.at(-1)!.user, line(picked.amount))) {
+    notes.facts.push(repeatedPayment(ready, message))
+    return notes
+  }
   // The answer supplies direction only. Never copy a different amount,
   // person or date over the original event, or classify a lookup as an answer.
   const event = chosen ? input.context.facts.find(f => f.id === chosen) : ready
