@@ -32,6 +32,7 @@ export function useModel() {
   const [planView, setPlanView] = useState<"Day" | "Week" | "Month" | "To-dos">("Day");
   const [planFocus, setPlanFocus] = useState<CalendarItem>();
   const [page, setPage] = useState(initialPage);
+  const [pluginTarget, setPluginTarget] = useState<{ id: string; key: string }>();
   const [display, setDisplay] = useState<"closed" | "panel" | "full">(initialChat);
   const [tab, setTab] = useState<Tab>("map");
   const [selected, setSelected] = useState("");
@@ -145,8 +146,15 @@ export function useModel() {
     setNotice("");
     if (display === "full" || isSection(id) || window.innerWidth < 940) setDisplay("closed");
     setPage(id);
+    setPluginTarget(undefined);
     setFocus("");
     setPlanLink("");
+  }
+
+  function openPlugin(plugin: string, id: string) {
+    navigate(`plugin/${plugin}`);
+    // Choosing the same item again should focus it again.
+    setPluginTarget({ id, key: crypto.randomUUID() });
   }
 
   function memory(view: Tab, address = "") {
@@ -290,7 +298,7 @@ export function useModel() {
       } catch { setError("Couldn’t save the dismissal. Please try again."); }
     },
     planDay, setPlanDay, planView, setPlanView, planFocus, setPlanFocus, openPlan,
-    data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
+    data, page, navigate, open, openPlugin, pluginTarget, memory, selected, tab, focus, display, setDisplay,
     busy, change, error, setError, notice: notice?.text, setNotice, status, title, date, path, refresh, draft, write,
     ask, session, showChat, input, send, stop, readiness, ready, recheck, checking, setupNeeded };
 }

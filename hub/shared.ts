@@ -45,7 +45,7 @@ export type CalendarItem = {
   id: string; title: string; detail: string; day: string; time: string;
   minutes: number; reminder: number | null; kind: "event" | "todo"; done: boolean;
 };
-export type Result = { address: string; title: string; text: string; item?: CalendarItem };
+export type Result = { address: string; title: string; text: string; item?: CalendarItem; plugin?: string; target?: string };
 
 export type Reminder = { token: string; body: string };
 
@@ -55,7 +55,8 @@ export type Calls = {
   ) => Promise<Awaited<ReturnType<Actions[K]>>>;
 } & { dismissReminder(token: string): Promise<void>; openInstall(provider: "claude" | "codex" | ApiId): Promise<void> };
 
-export type Bridge = Omit<Calls, "run"> & { takePluginRunner(): Calls["run"] };
+type ScreenCalls = "run" | "openLink" | "reveal";
+export type Bridge = Omit<Calls, ScreenCalls> & { takePluginRunner(): Pick<Calls, ScreenCalls> };
 
 declare global {
   interface Window { alrai: Bridge }

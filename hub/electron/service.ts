@@ -1,5 +1,6 @@
 import { existsSync, readFileSync } from "node:fs";
 import { clipboard, shell } from "electron";
+import { pluginPath, webLink } from "./links.ts";
 import { chatGPT, exchange, type Interaction, type SignIn, apiProvider, checkKey, installed, KeyRejected, localProvider, selectedProvider } from "@alrai/ai";
 import { apiProviders, isApi, usageURL, type ApiId } from "@alrai/ai/catalog";
 import { protection, requireEncryption, readKey, removeKey, storeKey } from "./keys.ts";
@@ -201,6 +202,16 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
     run(plugin: string, command: string, args?: Record<string, unknown>) {
       return plugins.bind(plugin)(command, args);
     },
+    async openLink(url: string) {
+      await shell.openExternal(webLink(url));
+    },
+    async reveal(plugin: string, file: string) {
+      if (!plugins.list.some(p => p.screen && p.id === plugin)) throw new Error("Plugin not installed.");
+      const { path, directory } = pluginPath(home, plugin, file);
+      // Show other file types in the file manager, never launch an executable.
+      if (!directory && !/\.md$/i.test(path)) return shell.showItemInFolder(path);
+      if (await shell.openPath(path)) shell.showItemInFolder(path);
+    },
     chat(session: string, message: string) {
       if (configuring) throw new Error("Wait for the provider check to finish.");
       if (needsChoice) throw new Error("Check your AI provider in Settings before sending.");
@@ -254,9 +265,10 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
       removeLeaf(home, address);
     },
     async search(query: string) {
-      const results = memory.index.search(string(query)).map(({ address, title, text }) => ({
+      const files = memory.index.search(string(query)).map(({ address, title, text }) => ({
         address, title, text: text.slice(0, 120),
       }));
+      const results = [...await plugins.search(query), ...files];
       if (!calendar) return results;
       try {
         const today = localDay(now(home));
