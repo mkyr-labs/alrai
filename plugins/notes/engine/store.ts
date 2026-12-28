@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readdirSync, renameSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
+import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, pathIn, save, transaction } from '@alrai/kit'
 import { folder, label, NoteChanged, open, summary, type Change, type Summary, type prepare } from './markdown.ts'
@@ -63,7 +64,10 @@ function refresh(home: string, db: DB, trash: boolean) {
     if (!entry.isFile() || !entry.name.endsWith('.md')) continue
     const file = dir + '/' + entry.name
     try {
-      const stat = statSync(pathIn(home, file), { bigint: true })
+      // Check the directory once and never follow a linked file. open() checks
+      // the full path again before reading the contents of a changed note.
+      const stat = lstatSync(join(path, entry.name), { bigint: true })
+      if (!stat.isFile()) continue
       const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
       if (old.get(file) !== stamp) {
         const { note, header } = open(home, entry.name.slice(0, -3), trash)
