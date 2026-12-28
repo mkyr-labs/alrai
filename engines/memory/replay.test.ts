@@ -360,6 +360,19 @@ test('a short currency clarification fills the single open receipt', async t => 
 })
 
 // The same questions and provider picks run against each comparison build.
+test('a conflicting payment ID cannot move an explicitly named receipt to a new day', async t => {
+  const { memory, send } = trial(t)
+  for (const [day, client] of [[4, 'Aspen'], [5, 'Oak']] as const) {
+    const text = client + ' paid me today for the logo project'
+    await send(day, text, [fact(text, '', client)])
+  }
+  const detail = 'The Oak logo payment was 900 EUR'
+  const wrong = memory.facts().find(f => f.person === 'Aspen')!
+  await send(10, detail, [{ ...fact(detail, '900', 'Oak', 'income', ''), action: 'change', replaces: wrong.id }])
+  assert.deepEqual(memory.facts().map(f => [f.person, f.amount, localDay(f.validFrom)]),
+    [['Oak', '90000', '2027-03-05'], ['Aspen', null, '2027-03-04']])
+})
+
 test('changing a package keeps its new quantity and does not inherit the per-call price', async t => {
   const { memory, send, ask } = trial(t)
   const first = 'Alex Vidal pays 180 USD per call'

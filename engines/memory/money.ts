@@ -214,7 +214,9 @@ function prices(query: Query, facts: Fact[], lines: string[], message: string, c
     const description = itemWords(e.text)
     return words.length && words.every(w => description.includes(w))
   })
-  const selected = all ? candidates : exact.length ? exact : topic && !unit ? [] : matched
+  // IDs let the provider group multiple services under a category. A
+  // single item still needs the entire name, even if its cadence matches.
+  const selected = all ? candidates : exact.length ? exact : topic && matched.length < 2 ? [] : matched
   if (!selected.length) return { answer: unknownPrice, ids: [] }
   const text = [...new Set(selected.map(e => e.text))].join('\n')
   return { answer: (query.from ? query.from + ' — ' : '') + text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
@@ -297,11 +299,13 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     // Keep the purchase description when the payee is unknown.
     const text = f.text.replace(/^\d{4}-\d\d-\d\d — /, '')
     const line = !label || refunds ? text.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g, raw =>
+      (!/[A-Z]/.test(raw) || currencies(raw)[0] === code) &&
       numbers(raw)[0]?.amount === f.amount!.replace(/^-/, '') ? amount : raw) : ''
     const detail = line.includes(amount) ? line : amount + ' — ' + (refunds ? text : label || text)
     lines.push('• ' + day + ' — ' + detail)
   }
-  if (query.total || /\b(?:totals?|sum)\b/i.test(message) ||
-      !refunds && !subject && !topic && query.from && /\bhow much\b/i.test(message)) lines.push(financeNotice)
+  const total = query.total ?? (/\b(?:totals?|sum)\b/i.test(message) ||
+    !refunds && !subject && !topic && query.from && /\bhow much\b/i.test(message))
+  if (total) lines.push(financeNotice)
   return { answer: lines.join('\n'), ids: [...items, ...other].map(f => f.id) }
 }

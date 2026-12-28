@@ -13,12 +13,12 @@ const passive = /^(?:yes,? +)?(?:it|this|that|[^.!?\n]*\bpayment[^.!?\n]*) (?:is
 
 const sentences = new Intl.Segmenter('en', { granularity: 'sentence' })
 
-export function safeReply(text: string, status?: string) {
+export function safeReply(text: string, status?: string, partial = false) {
   let cleaned = ''
   for (const { segment } of sentences.segment(text)) {
     const sentence = segment.trim()
     const claim = self.test(sentence) || /^(?:already )?recorded (?:as|in|to) /i.test(sentence)
-    if (receipt.test(sentence) || (claim && storage.test(sentence))) continue
+    if (receipt.test(sentence) || (claim && (partial || storage.test(sentence)))) continue
     if (passive.test(sentence) && (!/recorded/i.test(sentence) || storage.test(sentence))) continue
     cleaned += segment
   }

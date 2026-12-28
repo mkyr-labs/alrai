@@ -58,8 +58,8 @@ function lookupCommand(draft: string, request: string, context: Context): Query 
     if (['all', 'topic', 'party'].includes(data.scope)) query.scope = data.scope
     if (typeof data.subject === 'string' && quoted(request, data.subject)) query.subject = data.subject
     if (typeof data.period === 'string' && quoted(request, data.period)) query.period = data.period
-    if (data.refund === true) query.refund = true
-    if (data.total === true) query.total = true
+    if (typeof data.refund === 'boolean') query.refund = data.refund
+    if (typeof data.total === 'boolean') query.total = data.total
     if (['hour', 'day', 'week', 'month', 'year'].includes(data.unit)) query.unit = data.unit
     if (Array.isArray(data.matches)) query.matches = context.facts.filter((_, i) =>
       data.matches.map(String).includes(String(i + 1))).map(f => f.id)
@@ -100,7 +100,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     // Numbered steps are ordinary text. Hold other digits until a
     // potential price, card number or payment has been checked.
     const body = text.replace(/^\s*\d{1,2}[.)]\s+/gm, '')
-    if (signal?.aborted || /[\[{\d£€$]/.test(body) || sensitive(text) || safeReply(text) !== text) return
+    if (signal?.aborted || /[\[{\d£€$]/.test(body) || sensitive(text) || safeReply(text, undefined, true) !== text) return
     options.onPartial?.(text)
   } : undefined
   const { draft, ran } = await reply(ai, prompt, name, turnId, signal, privateInput ? undefined : options?.tools, partial)
@@ -111,7 +111,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const command = !privateTurn ? lookupCommand(marker, message, context) : undefined
   // Don't preview yesterday's receipts when a provider sends a lookup
   // for a new amount. The second call can still classify a mixed request.
-  const statement = command && /\d/.test(message) && !moneyQuestion(message)
+  const statement = command && /\d/.test(message.replace(command.period || '', '')) && !moneyQuestion(message)
   const lookup = statement ? undefined : command
   const checkFigure = !ran && !privateTurn && /\d/.test(draft) && currencies(draft).length
   const map = lookup || checkFigure ? memory.mapPages() : []

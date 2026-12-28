@@ -41,24 +41,33 @@ function quantityIn(quote: string, label: string) {
 // with its own time or a new payment statement must keep its own date.
 function openReceipt(item: Observation, input: Source) {
   const { quote, person, flow, replaces } = item
-  const clause = quote.split(/[,;:!?]\s+/).find(s => numbers(s).some(n => n.amount === minor(item.amount ?? ''))) ?? quote
-  const dated = item.when && quoted(clause, item.when) && period(item.when, input.at, true)?.from
+  const amount = minor(item.amount ?? '')
+  const clause = quote.split(/[,;:!?]\s+/).find(s => numbers(s).some(n => n.amount === amount)) ?? quote
+  const dated = item.when && quoted(quote, item.when) && period(item.when, input.at, true)?.from
   // A date on checking the receipt is not a new transfer. Only use
   // the payment's own date phrase or immediacy next to the payment verb.
   if (/\b(?:just|now|gerade)\s+(?:paid|bezahlt)\b/i.test(clause)) return
   const followup = input.correction || dated || /\b(?:was|were|war|waren)\b/i.test(quote)
+  const picked = input.context.facts.find(f => f.id === replaces)
+  const compatible = (name?: string | null) => !person || !name || quoted(name, person) || quoted(person, name)
+  // A conflicting client invalidates the pick. Only the expressly named
+  // client can supply a fallback, and their item must still be unique.
+  const conflict = !compatible(picked?.person)
+  if (conflict && !quoted(quote, person ?? '')) return
   const candidates = input.context.facts.flatMap(f => {
     const linked = f.id === replaces
-    if (f.kind !== 'event' || f.amount || dated && localDay(f.validFrom) !== dated ||
+    const separateCheck = linked && dated === localDay(input.at) && !quoted(clause, item.when ?? '') &&
+      quote.indexOf(item.when!) < quote.indexOf(clause)
+    if (f.kind !== 'event' || f.amount || dated && !separateCheck && localDay(f.validFrom) !== dated ||
         f.flow !== flow && !(linked && input.correction && !f.flow)) return []
-    if (f.person && person && !quoted(f.person, person) && !quoted(person, f.person)) return []
+    if (!compatible(f.person) || conflict && !f.person) return []
     const omit = [f.person, person, ...currencies(quote)].join(' ')
     const words = itemWords(quote, omit)
     const source = itemWords(f.text, omit)
     // An amount-only answer can rely on the explicit open receipt ID.
     if (!words.length && linked && f.flow) return [{ f, score: 1 }]
     const score = words.filter(w => source.includes(w)).length
-    if (replaces) return linked && score ? [{ f, score }] : []
+    if (replaces && !conflict) return linked && score ? [{ f, score }] : []
     if (!followup || f.person && !quoted(quote, f.person) && !(person && quoted(quote, person))) return []
     return score && (score >= 2 || score === words.length || score === source.length) ? [{ f, score }] : []
   }).sort((a, b) => b.score - a.score)

@@ -53,17 +53,18 @@ function line(value: unknown, limit = 600) {
   return typeof value === 'string' && value.length <= limit && !/[\r\n\0]/.test(value) ? value.trim() : ''
 }
 
-// Some older classifiers turn acknowledgements into preferences. Check
-// the whole quote, never discard another clause because of the reply.
+// Some older classifiers turn acknowledgements into preferences. Keep
+// a distinct clause or a structured fact even under a social reply.
+const greeting = /^(?:thanks|thank you|ty|cheers|danke)\b[!,\s]*/iu
 function acknowledgement(quote: string, social?: boolean) {
   const text = quote.toLowerCase().replace(/[\p{P}\p{S}\s]+$/u, '').trim()
   // With conflicting labels, protect a substantive clause, name or
   // number. A short isolated greeting needn't be in our vocabulary.
-  const thanks = text.match(/^(?:thanks|thank you|ty|cheers|danke)\b[!,\s]*(.*)$/u)
-  if (social && !/\d/.test(text) && !/\p{Lu}/u.test(quote.trim().slice(1)) &&
-      (thanks?.[1] ?? text).split(/\s+/).length <= 3) return true
-  if (!thanks) return /^(?:haha )?love it$/.test(text)
-  const rest = thanks[1]!
+  const rest = text.replace(greeting, '')
+  if (social && !/[\d,;.!?]/.test(text) && !/\p{Lu}/u.test(quote.trim().slice(1)) &&
+      text.split(/\s+/).length <= 3) return true
+  if (rest === text) return /^(?:haha )?love it$/.test(text)
+  if (social && /^(?:you['’]re|you are|du bist)\b/.test(rest)) return true
   return !rest || /^for \w+ing [\p{L} ]*(?:this|that|it)$/u.test(rest) ||
     /^(?:that (?:helps|worked)|(?:that was|you['’]re|you are|du bist) (?:the )?(?:best|great|perfect|super|helpful))$/.test(rest)
 }
@@ -80,7 +81,7 @@ export function parseNotes(data: Partial<Query> & {
     const quote = line(f?.quote)
     if (f?.amount || f?.person || f?.replaces) return true
     if (acknowledgement(quote, input.social)) return false
-    const tail = quote.replace(/^(?:thanks|thank you|ty|cheers|danke)\b[!,\s]+/iu, '')
+    const tail = quote.replace(greeting, '')
     if (tail !== quote && tail) {
       if (line(f.text) === quote) f.text = tail
       f.quote = tail
