@@ -49,6 +49,17 @@ export function text(value: unknown, label: string, limit = 200, optional = fals
 
 export const matchName = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/gu, ' ')
 
+export function duplicateGroups<T>(rows: T[], label: (row: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const key = label(row)
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  return [...groups.values()].filter(group => group.length > 1)
+}
+
 export function clientFields(input: Partial<ClientFields>): ClientFields {
   const { kind = '', phone = '', email = '', notes = '' } = input
   if (kind !== '' && kind !== 'person' && kind !== 'company') throw new DealsError('Choose person or company.')

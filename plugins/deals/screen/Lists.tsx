@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { displayDate } from "@alrai/kit/day";
-import { amount, closed, deadlines, matchName, stages, type ClientRow, type DealRow, type Group, type Stage } from "../engine/fields";
+import { amount, closed, deadlines, duplicateGroups, matchName, stages, type ClientRow, type DealRow, type Group, type Stage } from "../engine/fields";
 
 export function Icon({ name }: { name: "trash" | "search" | "export" | "person" | "company" | "calendar" | "edit" }) {
   const paths = {
@@ -64,16 +64,9 @@ export function Stages({ groups, stage, select }: {
 
 // Keep same-name clients distinct everywhere without changing their saved names.
 export function clientLabels(clients: ClientRow[]) {
-  const grouped = new Map<string, ClientRow[]>();
-  for (const client of clients) {
-    const key = matchName(client.name);
-    const group = grouped.get(key);
-    if (group) group.push(client);
-    else grouped.set(key, [client]);
-  }
   const labels = new Map<string, string>();
-  for (const group of grouped.values()) {
-    if (group.length > 1) group.forEach((c, i) => labels.set(c.id, c.name + " (" + (i + 1) + ")"));
+  for (const group of duplicateGroups(clients, c => matchName(c.name))) {
+    group.forEach((c, i) => labels.set(c.id, c.name + " (" + (i + 1) + ")"));
   }
   return labels;
 }

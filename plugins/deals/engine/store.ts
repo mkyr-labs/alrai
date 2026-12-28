@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import { displayDate } from '@alrai/kit/day'
 import {
-  amount, clientFields, closed, date, DealsError, decimal, dueRows, matchName, pipeline, price, stage, text,
+  amount, clientFields, closed, date, DealsError, decimal, dueRows, duplicateGroups, matchName, pipeline, price, stage, text,
   type Change, type Client, type ClientRow, type Deal, type DealRow, type Entry, type Interaction, type Request,
 } from './fields.ts'
 
@@ -154,13 +154,11 @@ class Store {
 
   directory() {
     const clients = this.clients()
-    const names = new Map<string, number>()
-    for (const { name } of clients) names.set(matchName(name), (names.get(matchName(name)) ?? 0) + 1)
     // Only the local picker needs to tell otherwise identical names apart.
     const hint = this.source?.prepare(`SELECT COALESCE(NULLIF(email,''), (SELECT title FROM deals
       WHERE client=clients.id AND deletedAt IS NULL ORDER BY rowid DESC LIMIT 1),'') AS hint FROM clients WHERE id=?`)
-    for (const c of clients) {
-      if (names.get(matchName(c.name))! > 1) c.hint = String(hint!.get(c.id)!.hint)
+    for (const group of duplicateGroups(clients, c => matchName(c.name))) {
+      for (const c of group) c.hint = String(hint!.get(c.id)!.hint)
     }
     const saved = this.hasTable('preferences')
       ? this.rows<{ value: string }>("SELECT value FROM preferences WHERE key='currency'")[0]?.value : ''
@@ -175,15 +173,14 @@ class Store {
     const clients: Choice[] = this.clients()
     const latest = this.source?.prepare(`SELECT title FROM deals
       WHERE client=? AND deletedAt IS NULL ORDER BY rowid DESC LIMIT 1`)
-    for (const group of Map.groupBy(clients, c => matchName(c.name).split(' ')[0]).values()) {
-      if (group.length < 2) continue
+    for (const group of duplicateGroups(clients, c => matchName(c.name).split(' ')[0]!)) {
       for (const c of group) {
         const title = latest?.get(c.id)?.title
         c.clue = typeof title === 'string' ? title : c.followUp ? 'follow up ' + displayDate(c.followUp, this.today)
           : c.kind || 'no deals yet'
       }
-      for (const same of Map.groupBy(group, c => matchName(choiceName(c))).values()) {
-        if (same.length > 1) same.forEach((c, i) => { c.clue += ' (' + (i + 1) + ')' })
+      for (const same of duplicateGroups(group, c => matchName(choiceName(c)))) {
+        same.forEach((c, i) => { c.clue += ' (' + (i + 1) + ')' })
       }
     }
     return clients
