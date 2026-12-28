@@ -58,7 +58,7 @@ function units(amount: string, currency: string) {
   if (/^\d+,\d{1,2}$/.test(amount)) amount = amount.replace(',', '.')
   if (/^\d{1,3}(?:,\d{3})+\.\d+$/.test(amount)) amount = amount.replaceAll(',', '')
   if (typeof amount !== 'string' || !/^\d{1,19}(?:\.\d+)?$/.test(amount))
-    throw new Error('Type the amount without thousands separators, like 1234.50.')
+    throw new Error('Type just the number, like 1234.50.')
   const [whole, fraction = ''] = amount.split('.')
   if (fraction.length > places) throw new Error(`Use at most ${places} decimal places for ${currency}. Type the whole amount without thousands separators.`)
   const minor = BigInt(whole + fraction.padEnd(places, '0'))

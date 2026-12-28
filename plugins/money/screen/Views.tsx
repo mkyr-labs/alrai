@@ -54,7 +54,8 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
   const active = [kind, status, currency].filter(Boolean).length
   const items = useMemo(() => rows.filter(row => (!kind || row.kind === kind) && (!status || row.status === status) &&
     (!currency || currency === row.currency) && (!text ||
-      [row.party, row.category, row.note, row.amount, number(row.amount), row.currency].join(" ").toLowerCase().includes(text))), [rows, kind, status, currency, text])
+      [row.party, kindName(row), row.category, row.note, row.amount, number(row.amount), row.currency]
+        .join(" ").toLowerCase().includes(text))), [rows, kind, status, currency, text])
   function clear() { search(""); pickKind(""); pickStatus(""); pickCurrency("") }
   const limited = text || active || (!trash && !first && Object.keys(period).length > 0)
   return <>
