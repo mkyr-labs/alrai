@@ -23,7 +23,7 @@ export function pathIn(home: string, file: string) {
   return path
 }
 
-export function save(path: string, text: string) {
+export function save(path: string, text: string | Uint8Array) {
   mkdirSync(dirname(path), { recursive: true })
   const tmp = path + '.' + randomUUID() + '.tmp'
   try {

@@ -2,6 +2,16 @@
 
 Keep quick notes, meeting minutes, ideas and longer documents as Markdown. Notes never puts anything in memory or the Map. The command line and connector use the same local files and work without the hub.
 
+## In Alrai
+
+Open **Notes**, press Ctrl+N, write your note and press Ctrl+S. Leave the title blank to use the first line. Add tags below the text. Start typing to see tags you have used before.
+
+The reading view shows headings, lists, tables, links, emphasis and code. Tick a checkbox to save that change. **Edit** opens the original text with the cursor at the end. If someone saved a newer version while you were writing, you can save your draft as a separate note.
+
+Use **Active**, **Pinned**, **Archived** or **Trash** to choose a list. Pinned notes stay at the top of **Active**. Press Ctrl+F to search that list by title, text or tag. Use Ctrl+K anywhere in the hub to find active and archived notes. Use **All tags** to narrow the results or click a tag under a note’s title. **Undo** reverses the last change while the confirmation is visible. You can also restore a deleted note from **Trash** later.
+
+Chat can read notes on request. Changes proposed by chat or the connector appear under **Needs your OK**. Review the change and choose **Approve** or **Cancel**.
+
 ## Command line
 
 With the workspace installed, run `alrai notes help` or `npm run alrai -- notes help` from the repository root. Add `--json` for structured results. Replace `ID` and `VERSION` with the values shown by the last command.
@@ -31,11 +41,12 @@ alrai notes restore ID
 
 The folder is `Documents/Alrai/notes/` or `notes/` under `ALRAI_HOME`. Back up the folder while Alrai is closed.
 
-- Each UTF-8 `.md` file holds a complete note. The filename without `.md` is its ID. A short suffix distinguishes matching titles. Editing the title keeps the ID. Renaming the file by hand changes it.
+- Each `.md` file holds a complete note. The filename without `.md` is its ID. A short suffix distinguishes matching titles. Editing the title keeps the ID. Renaming the file by hand changes it.
+- New notes use UTF-8. Notes also reads UTF-16 with a byte order mark and Windows-1252 (ANSI). Reading never rewrites the file. Changes keep the original encoding unless it cannot represent the new text. Adding an emoji to an ANSI file, for example, saves it as UTF-8.
 - The header holds the title, tags, UTC creation time, pinned and archived flags. The Markdown body starts after the second `---`. Save in any text editor. For tags you can use `["deals", "ideas"]`, `[deals, ideas]`, `deals, ideas`, a single tag or an empty line after `tags:`.
-- List and search refresh on the next call. A file without a header uses its filename as its title and has no creation date. A broken header leaves the note readable under its filename with a warning (`problem` in JSON). Correct the header in your editor before changing the note through Notes.
+- List and search refresh on the next call. Files without a usable header use the filename and last modified date. A broken header or unreadable file shows a warning (`problem` in JSON). Use **Open file** to fix it in your editor. You can still move a damaged note to Trash and restore it without changing its contents.
 - Delete moves the file into `.trash/`. Restore moves the same file back, including any archive or pin settings. If another file occupies the destination, both stay in place.
-- `notes.sqlite` holds the search index and approval queue. If you delete it with Alrai closed, the next list or search rebuilds the index from the files. **Pending requests are lost.** Saved notes, including deleted notes in the trash, stay intact.
+- `notes.sqlite` holds the search index and approval queue. If you delete it with Alrai closed, search reads the files directly and the next list rebuilds the index. **Pending requests are lost.** Saved notes, including deleted notes in the trash, stay intact.
 
 ## Claude Code or Codex
 

@@ -1,15 +1,16 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { id, now, pathIn } from '@alrai/kit'
+import { decode, encode } from './encoding.ts'
 
 export type Note = {
   id: string, file: string, version: string, title: string, tags: string[],
-  created: string | null, pinned: boolean, archived: boolean, trash: boolean, text: string, problem?: string
+  created: string | null, pinned: boolean, archived: boolean, trash: boolean, text: string, problem?: string, unreadable?: boolean
 }
-export type Summary = Omit<Note, 'text'> & { preview: string }
+export type Summary = Omit<Note, 'text'> & { preview: string, detail: string }
 export type Change =
   | { command: 'add', title: string, text?: string, tags?: string[] }
-  | { command: 'edit', id: string, version: string, title?: string, text?: string }
+  | { command: 'edit', id: string, version: string, title?: string, text?: string, tags?: string[] }
   | { command: 'append', id: string, version: string, text: string }
   | ({ id: string, version?: string } & (
     | { command: 'tag', tag: string, remove?: boolean }
@@ -18,8 +19,27 @@ export type Change =
     | { command: 'delete' | 'restore' }
   ))
 
+// Strip formatting before shortening a preview so a cut inside a link
+// doesn't expose half of its address. Keep lines for edit comparisons.
+export function plainLines(text: string) {
+  return text.split(/\r?\n/).map(line => {
+    const value = line.trim()
+    if (/^[-=]{3,}$/.test(value) || (value.includes('|') && /^[ \t:|-]+$/.test(value))) return ''
+    return value.replace(/^(?:#{1,6}|[-*+>]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
+      .replace(/!?\[([^[\]]*)\]\([^)]*(?:\)|$)/g, '$1')
+      .replace(/(?<!\w)_([^_]+)_(?!\w)/g, '$1')
+      .replace(/[\x60*~]|_{2}/g, '').replace(/^\||\|$/g, '').replace(/\|/g, ' · ').replace(/\s+/g, ' ').trim()
+  }).join('\n')
+}
+
 export function summary({ text, ...note }: Note): Summary {
-  return { ...note, preview: text.slice(0, 120).replace(/\s+/g, ' ').trim() }
+  // Quick capture uses the first nonblank line as the title but keeps it in the file.
+  const body = text.trimStart()
+  const end = body.indexOf('\n')
+  const first = end === -1 ? body : body.slice(0, end)
+  const start = first.trimEnd().replaceAll('\t', ' ') === note.title ? first.length : 0
+  const preview = plainLines(body.slice(start, start + 600)).replace(/\s+/g, ' ').trim().slice(0, 120)
+  return { ...note, preview, detail: preview }
 }
 
 export function label(value: string) {
@@ -53,7 +73,7 @@ function filename(key: string, trash: boolean) {
   return folder(trash) + '/' + key + '.md'
 }
 
-function version(raw: string) {
+function version(raw: Buffer) {
   return createHash('sha256').update(raw).digest('hex').slice(0, 16)
 }
 
@@ -61,21 +81,36 @@ export class NoteChanged extends Error {
   constructor(message = 'This note changed. Read it again and use the new version.') { super(message) }
 }
 
-// Keep the original header (including any extra fields) for later edits.
+export function unreadable(key: string, trash: boolean, created: string | null, version = ''): Note {
+  return {
+    id: key, file: filename(key, trash), title: key + '.md', created, version, trash,
+    text: '', tags: [], pinned: false, archived: false, unreadable: true,
+    problem: 'Couldn’t read this file. Open it in a text editor and save it as UTF-8.',
+  }
+}
+
 export function open(home: string, key: string, trash = false) {
-  const file = filename(key, trash)
-  const path = pathIn(home, file)
+  const path = pathIn(home, filename(key, trash))
   if (!existsSync(path)) throw new NoteChanged(trash ? 'That note is not in the trash.' : 'Note missing. Check the list or trash.')
+  return readMarkdown(path, key, trash)
+}
+
+// Both callers check the path for links before reading. Keep the original
+// header (including any extra fields) for later edits.
+export function readMarkdown(path: string, key: string, trash: boolean, modified?: string) {
+  const file = filename(key, trash)
+  const fileDate = () => modified ?? statSync(path, { bigint: true }).mtime.toISOString()
   const bytes = readFileSync(path)
-  const raw = bytes.toString('utf8')
-  if (!bytes.equals(Buffer.from(raw)) || raw.includes('\0')) throw new Error('Save ' + file + ' as UTF-8.')
-  const bom = raw.startsWith('\uFEFF') ? '\uFEFF' : ''
-  const body = raw.slice(bom.length)
+  const stamp = version(bytes)
+  let decoded
+  try { decoded = decode(bytes) }
+  catch { return { note: unreadable(key, trash, fileDate(), stamp), header: '' } }
+  const { text: body, encoding } = decoded
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(body)
   const header = match?.[1] ?? ''
   const text = body.slice(match?.[0].length ?? 0)
-  const newline = raw.includes('\r\n') ? '\r\n' : '\n'
-  const base = { id: key, file, version: version(raw), trash, text }
+  const newline = body.includes('\r\n') ? '\r\n' : '\n'
+  const base = { id: key, file, version: stamp, trash, text }
   let note: Note
   try {
     if (!match && /^---(?:\r?\n|$)/.test(body)) throw new Error()
@@ -96,15 +131,15 @@ export function open(home: string, key: string, trash = false) {
       ...base, pinned, archived,
       title: label(title.startsWith('"') ? JSON.parse(title) : title),
       tags: headerTags(fields.get('tags')),
-      created: created ? new Date(created).toISOString() : null,
+      created: created ? new Date(created).toISOString() : fileDate(),
     }
   } catch {
     note = {
-      ...base, title: key + '.md', tags: [], created: null, pinned: false, archived: false,
+      ...base, title: key + '.md', tags: [], created: fileDate(), pinned: false, archived: false,
       problem: 'Check the header in ' + file + '. Use a title, tags like ["ideas"], an ISO creation time and true or false for pinned and archived.',
     }
   }
-  return { note, bom, newline, header }
+  return { note, encoding, newline, header }
 }
 
 export function prepare(home: string, change: Change) {
@@ -112,7 +147,7 @@ export function prepare(home: string, change: Change) {
   const before = source?.note
   if (change.command !== 'add' && (change.version !== undefined || change.command === 'edit' || change.command === 'append')
     && change.version !== before?.version) throw new NoteChanged()
-  if (before?.problem) throw new Error(before.problem)
+  if (before?.problem && change.command !== 'delete' && change.command !== 'restore') throw new Error(before.problem)
 
   const newline = source?.newline ?? '\n'
   const note: Note = before ? { ...before } : {
@@ -130,9 +165,11 @@ export function prepare(home: string, change: Change) {
       break
     }
     case 'edit':
-      if (change.title === undefined && change.text === undefined) throw new Error('Give a new title or text.')
+      if (change.title === undefined && change.text === undefined && change.tags === undefined)
+        throw new Error('Give a new title, text or tags.')
       if (change.title !== undefined) note.title = label(change.title)
       if (change.text !== undefined) note.text = change.text
+      if (change.tags !== undefined) note.tags = tags(change.tags)
       break
     case 'append':
       if (typeof change.text !== 'string' || !change.text.trim()) throw new Error('Give the text to append.')
@@ -165,7 +202,7 @@ export function prepare(home: string, change: Change) {
     if (i < 0) lines.push(line)
     else lines[i] = line
   }
-  const raw = (source?.bom ?? '') + ['---', ...lines, '---', note.text].join(newline)
+  const raw = encode(['---', ...lines, '---', note.text].join(newline), source?.encoding)
   note.version = version(raw)
   return { before, note, raw }
 }

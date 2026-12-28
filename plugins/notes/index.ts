@@ -1,12 +1,13 @@
 import manifest from './plugin.json' with { type: 'json' }
 import { NoteChanged, open, prepare, type Change, type Note, type Summary } from './engine/markdown.ts'
-import { apply, list, pending, propose, take, withNotes, type Filters, type Request } from './engine/store.ts'
+import { apply, list, pending, propose, search, take, withNotes, type Filters, type Request } from './engine/store.ts'
 
 export { manifest }
 export type { Change, Filters, Note, Request, Summary }
 type List = Filters & ({ command: 'list' } | { command: 'search', query: string })
 type Read = { command: 'read', id: string, trash?: boolean }
-type Input = Read | List | Change | { command: 'pending' } | { command: 'propose', change: Change }
+type Proposal = { command: 'propose', change: Change, session?: string, turn?: string }
+type Input = Read | List | Change | { command: 'pending' } | Proposal
   | { command: 'approve' | 'cancel', id: string }
 
 function validate(input: Input, changeOnly = false) {
@@ -28,12 +29,18 @@ function validate(input: Input, changeOnly = false) {
   }
 }
 
-function describe(change: Change, title: string) {
-  const name = '“' + title + '”' + (change.command === 'add' ? '' : ' (' + change.id + ')')
+function describe(change: Change, note: Note, before?: Note) {
+  const name = '“' + (before ?? note).title + '”'
   switch (change.command) {
     case 'add': return ['Add ' + name, change.tags?.length && 'Tags: ' + change.tags.join(', '), change.text].filter(Boolean).join('\n')
-    case 'edit': return ['Edit ' + name, change.title && 'New title: ' + change.title,
-      change.text === undefined ? '' : change.text ? 'Replace all text with:\n' + change.text : 'Clear all text.'].filter(Boolean).join('\n')
+    case 'edit': {
+      const fields = (item: Note) => [
+        change.title !== undefined && 'Title · ' + item.title,
+        change.tags && 'Tags · ' + (item.tags.join(', ') || 'none'),
+        change.text !== undefined && (item.text || '(empty)'),
+      ].filter(Boolean).join('\n')
+      return { title: 'Edit ' + name, before: fields(before!), after: fields(note) }
+    }
     case 'append': return 'Append to ' + name + '\n' + change.text
     case 'pin': return (change.pinned === false ? 'Unpin ' : 'Pin ') + name
     case 'archive': return (change.archived === false ? 'Unarchive ' : 'Archive ') + name
@@ -45,23 +52,23 @@ function describe(change: Change, title: string) {
 
 export function notes(home: string, input: List): Summary[]
 export function notes(home: string, input: Read | Change | { command: 'approve', id: string }): Note
-export function notes(home: string, input: { command: 'propose', change: Change }): Request
+export function notes(home: string, input: Proposal): Request
 export function notes(home: string, input: { command: 'pending' }): Request[]
 export function notes(home: string, input: { command: 'cancel', id: string }): { cancelled: string }
 export function notes(home: string, input: Input) {
   validate(input)
   if (input.command === 'read') return open(home, input.id, input.trash).note
   if (input.command === 'pending') return pending(home)
+  if (input.command === 'search') return search(home, input, input.query)
   return withNotes(home, db => {
     switch (input.command) {
       case 'list': return list(home, db, input)
-      case 'search': return list(home, db, input, input.query)
       case 'propose': {
         const { change } = input
         validate(change, true)
         const { before, note } = prepare(home, change)
         const target = before ? { ...change, version: before.version } : change
-        return propose(db, target, describe(change, before?.title ?? note.title))
+        return propose(db, target, describe(change, note, before), input.session, input.turn)
       }
       case 'cancel': take(db, input.id); return { cancelled: input.id }
       case 'approve': {

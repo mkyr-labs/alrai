@@ -20,7 +20,7 @@ function text(value: unknown) {
 
 async function propose(change: Change) {
   const { id, summary, reused } = notes(home, { command: 'propose', change })
-  const pending = () => text({ pending: id, summary, message: 'No change made. The member can approve or cancel in the Notes CLI.' })
+  const pending = () => text({ pending: id, summary, message: 'No change made. The member can approve or cancel in Alrai or the Notes CLI.' })
   const elicitation = server.getClientCapabilities()?.elicitation
   if (reused || !elicitation || ('url' in elicitation && !('form' in elicitation))) return pending()
   // Approval belongs to the member. Never expose an approve tool to the model.

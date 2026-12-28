@@ -7,7 +7,8 @@
   "exports": {
     ".": "./index.ts",
     "./manifest": "./plugin.json",
-    "./cli": "./cli/index.ts"
+    "./cli": "./cli/index.ts",
+    "./screen": "./screen/index.tsx"
   },
   "dependencies": {
     "@alrai/kit": "*",

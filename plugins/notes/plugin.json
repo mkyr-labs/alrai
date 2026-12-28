@@ -2,6 +2,9 @@
   "name": "Notes",
   "id": "notes",
   "version": "0.1.0",
+  "screen": "@alrai/notes/screen",
+  "review": "@alrai/notes/screen/Review",
+  "icon": "M4 3h16v13l-5 5H4z M15 21v-5h5 M8 8h8 M8 12h5",
   "reads": [],
   "commands": {
     "list": {
@@ -17,7 +20,7 @@
     },
     "search": {
       "description": "Find all words across titles, tags and text, newest first. Includes archived notes by default.",
-      "tool": true, "requiresApproval": false,
+      "tool": true, "requiresApproval": false, "readOnly": true,
       "arguments": {
         "query": { "type": "string" },
         "tag": { "type": "string" },
@@ -47,13 +50,14 @@
       "required": ["title"]
     },
     "edit": {
-      "description": "Propose a new title or replace the entire text. Omit fields to keep them.",
+      "description": "Propose a new title or replace the entire text or tag list. Omit fields to keep them.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": { "type": "string" },
         "version": { "type": "string", "description": "Current version from read, list or search." },
         "title": { "type": "string" },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } }
       },
       "required": ["id", "version"]
     },
@@ -120,7 +124,9 @@
       "description": "Queue a Notes change for member review.",
       "tool": false, "requiresApproval": false,
       "arguments": {
-        "change": { "type": "object" }
+        "change": { "type": "object" },
+        "session": { "type": "string" },
+        "turn": { "type": "string" }
       },
       "required": ["change"]
     },
