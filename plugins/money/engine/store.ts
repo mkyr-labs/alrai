@@ -99,8 +99,11 @@ export class Store {
 
   propose(change: Write, summary: string, snapshot?: string) {
     const proposal = JSON.stringify({ change, summary, snapshot })
-    const existing = this.db.prepare('SELECT id FROM requests WHERE proposal=?').get(proposal)
-    if (existing) return { id: String(existing.id), summary, reused: true }
+    // Two identical purchases still need two independent decisions.
+    if (change.command !== 'add') {
+      const existing = this.db.prepare('SELECT id FROM requests WHERE proposal=?').get(proposal)
+      if (existing) return { id: String(existing.id), summary, reused: true }
+    }
     const key = id('r')
     this.db.prepare('INSERT INTO requests VALUES (?,?)').run(key, proposal)
     return { id: key, summary }
