@@ -17,6 +17,7 @@ export function App() {
   const model = useModel();
   const { data, page, navigate, display, setDisplay, showChat, error, setError } = model;
   const [search, setSearch] = useState(initialSearch);
+  const [pluginView, setPluginView] = useState("");
   const settings = isSection(page);
   const full = display === "full";
   const closed = display === "closed";
@@ -39,6 +40,7 @@ export function App() {
   const hub = { ...model, data };
   const screens = data.plugins.filter(p => p.screen);
   const plugin = screens.find(p => page === "plugin/" + p.id);
+  const view = plugin?.id === data.calendar?.id ? hub.planView : pluginView;
   const sectionName = data.plugins.find(p => page === "settings/" + p.id)?.name;
   const count = data.suggestions.length + data.pending.length;
   const approvalLabel = count ? count + (count === 1 ? " change needs" : " changes need") + " your OK" : "No pending approvals";
@@ -76,7 +78,7 @@ export function App() {
       <header className="top">
         <div className="crumb">
           <b>{full ? "Chat" : settings ? "Settings" : plugin?.name ?? pages[page as Page]?.title ?? "Home"}</b>
-          {!full && plugin && plugin.id === data.calendar?.id && <><span>/</span><span>{hub.planView}</span></>}
+          {!full && plugin && view && <><span>/</span><span>{view}</span></>}
           {!full && (settings || page === "memory") &&
             <><span>/</span><span>{settings ? sectionName ?? sections[page as keyof typeof sections]?.title : tabs[hub.tab]}</span></>}
         </div>
@@ -96,7 +98,7 @@ export function App() {
           : page === "home" ? <Home hub={hub} />
           : page === "approvals" ? <Approvals hub={hub} />
           : page === "memory" ? <Memory hub={hub} />
-          : plugin ? <PluginScreen key={plugin.id} hub={hub} plugin={plugin} />
+          : plugin ? <PluginScreen key={plugin.id} hub={hub} plugin={plugin} setView={setPluginView} />
           : page === "plugins" ? <section className="card placeholder"><h1 className="page-title">{pages[page].title}</h1>
               <div className="empty"><Icon name={page} /><strong>{pages[page].heading}</strong>{pages[page].hint}</div>
             </section> : <Home hub={hub} />}

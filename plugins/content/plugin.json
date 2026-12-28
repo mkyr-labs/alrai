@@ -2,6 +2,8 @@
   "name": "Content Studio",
   "id": "content",
   "version": "0.1.0",
+  "screen": "@alrai/content/screen",
+  "icon": "M3 9h18v12H3z M3 9l-1-4 18-3 1 4L3 9 M7 4l4 4 M14 3l4 4 M10 12l5 3-5 3z",
   "reads": [],
   "commands": {
     "idea": {
@@ -18,6 +20,11 @@
       "tool": true, "requiresApproval": false, "readOnly": true,
       "arguments": { "tag": { "type": "string" } },
       "required": []
+    },
+    "platforms": {
+      "description": "Suggest common platforms and those used on other pieces.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
     },
     "pieces": {
       "description": "List developed pieces and their current versions. Filter by platform or stage.",
@@ -52,10 +59,29 @@
       },
       "required": ["id", "version", "format", "platform"]
     },
+    "copy": {
+      "description": "Copy a piece and its current script to another platform without any dates or link. Use the script version returned by script. A scripting copy stays in scripting. Other copies start ready.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "string", "description": "Script version from the latest script read" },
+        "platform": { "type": "string", "minLength": 1, "maxLength": 50 }
+      },
+      "required": ["id", "version", "platform"]
+    },
     "script": {
       "description": "Read the entire Markdown script and its current version for script-write.",
       "tool": true, "requiresApproval": false, "readOnly": true,
       "arguments": { "id": { "type": "string" } },
+      "required": ["id"]
+    },
+    "script-history": {
+      "description": "Read the current script and the available previous versions. Preview one saved draft by its version number.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 }
+      },
       "required": ["id"]
     },
     "script-write": {
@@ -79,7 +105,7 @@
       "required": ["id", "version", "stage"]
     },
     "schedule": {
-      "description": "Plan a local day for a piece and optionally change its platform. Nothing will be published.",
+      "description": "Plan a piece for today or a later local day and optionally change its platform. Nothing will be published.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": { "type": "string" },

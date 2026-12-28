@@ -8,6 +8,7 @@ import { content, type ChangeResult, type Format, type Piece, type Stage } from 
 export const help = `alrai content idea "title" [--tag topic] | ideas [--tag topic]
 alrai content edit ID [--title "new title"] [--tag topic] [--format format] [--platform name] [--version NUMBER]
 alrai content develop ID --format post|short-video|long-video|thread --platform name
+alrai content copy ID --platform name [--version SCRIPT_VERSION]
 alrai content pieces [--stage stage] [--platform name]
 alrai content script ID [--json]
 alrai content script-write ID --file draft.md [--version SCRIPT_VERSION]
@@ -84,6 +85,11 @@ export function runContent(home: string, args: string[], json: boolean) {
       if (!values.format || !platform) throw new Error('Choose a --format and --platform for this piece.')
       result = content(home, { command, id, version, format: values.format as Format, platform })
       break
+    case 'copy':
+      check(1, 'platform', 'version')
+      if (!platform) throw new Error('Choose a --platform for the copy.')
+      result = content(home, { command, id, platform, version: values.version ?? content(home, { command: 'script', id }).version })
+      break
     case 'script': {
       check(1)
       const script = content(home, { command, id })
@@ -128,7 +134,8 @@ export function runContent(home: string, args: string[], json: boolean) {
     case 'pending': {
       check(0)
       const rows = content(home, { command })
-      return json ? JSON.stringify(rows) : rows.map(r => r.id + '  ' + r.summary).join('\n') || 'No changes waiting.'
+      return json ? JSON.stringify(rows) : rows.map(r => r.id + '  ' + r.summary +
+        (r.stale ? '\nOut of date: ' + r.stale + ' Cancel this request.' : '')).join('\n') || 'No changes waiting.'
     }
     case 'approve':
       check(1)
