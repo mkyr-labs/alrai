@@ -34,14 +34,16 @@ test('identical rows both count, re-imports do not, and totals stay exact by cur
 2027-02-28,0.20,USD,Northwind
 2027-02-28,0.20,USD,Northwind
 2027-02-28,-49.99,EUR,Tools
+2027-02-28,12.345,IQD,Studio
 2027-02-28,101,JPY,Northwind
 2027-03-01,500,USD,Outside`)
   const confirm = async () => JSON.parse(await run(['money', 'import', file, '--confirm', '--json']))
-  assert.deepEqual(await confirm(), { imported: 8, duplicates: 0 })
-  assert.deepEqual(await confirm(), { imported: 0, duplicates: 8 })
+  assert.deepEqual(await confirm(), { imported: 9, duplicates: 0 })
+  assert.deepEqual(await confirm(), { imported: 0, duplicates: 9 })
   const rows = money(home, { command: 'totals', soFar: true })
   assert.deepEqual(rows.map(row => [row.currency, row.netMinor, row.net]), [
-    ['EUR', '-4999', '-49.99'], ['JPY', '101', '101'], ['USD', '9007199254741041', '90071992547410.41'],
+    ['EUR', '-4999', '-49.99'], ['IQD', '12345', '12.345'], ['JPY', '101', '101'],
+    ['USD', '9007199254741041', '90071992547410.41'],
   ])
   assert.deepEqual(money(home, { command: 'totals', month: '2027-02' }), rows)
   const day = money(home, { command: 'totals', from: '2027-02-28', to: '2027-02-28', by: 'party' })

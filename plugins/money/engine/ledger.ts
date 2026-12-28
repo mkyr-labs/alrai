@@ -1,4 +1,5 @@
 import { localDay } from '@alrai/kit'
+import { scale } from './currencies.ts'
 
 export type Fields = {
   day: string, amountMinor: string, currency: string, direction: 'in' | 'out',
@@ -41,16 +42,6 @@ export function period(input: Period, today: string) {
   if (to !== undefined) day(to)
   if (from && to && from > to) throw new Error('The first day must be on or before the last day.')
   return { from: from ?? '1000-01-01', to: to ?? '9999-12-31' }
-}
-
-// Intl supplies the currency scale only. Never pass a monetary value through Number.
-const currencies = new Set(Intl.supportedValuesOf('currency'))
-const scales = new Map<string, number>()
-function scale(currency: string) {
-  if (!currencies.has(currency)) throw new Error('Use a currency code such as USD, EUR or JPY.')
-  if (!scales.has(currency)) scales.set(currency,
-    new Intl.NumberFormat('en', { style: 'currency', currency }).resolvedOptions().minimumFractionDigits!)
-  return scales.get(currency)!
 }
 
 export function decimal(minor: string | bigint, currency: string) {
