@@ -126,7 +126,8 @@ minute while open. A background worker runs schedules in order, skips
 overlapping ticks and logs failures without interrupting the member.
 The plugin checks whether work is due and prevents duplicates across
 restarts. Return `{ notice: "Your Daily brief is ready." }` for a normal
-plain-text notice, or omit `notice` to stay quiet.
+plain-text notice and a hub refresh, or omit `notice` to stay quiet.
+An open screen can reload its own data when the refreshed `at` changes.
 
 ## Chat, connectors and approvals
 
