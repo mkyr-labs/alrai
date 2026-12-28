@@ -11,14 +11,11 @@ const server = new Server({ name: manifest.id, version: manifest.version }, { ca
 // Only overview and single-field contact lookups may return stored data.
 // Full records, pending requests and approval controls stay private.
 const tools: Tool[] = Object.entries(manifest.commands).filter(([, spec]) => spec.tool)
-  .map(([name, spec]) => {
-    const properties = name === 'client-add'
-      ? { name: manifest.commands['client-add'].arguments.name, kind: manifest.commands['client-add'].arguments.kind }
-      : spec.arguments
-    return { name, description: spec.description,
-      inputSchema: { type: 'object', properties, required: spec.required, additionalProperties: false },
-      annotations: { readOnlyHint: !spec.requiresApproval } }
-  })
+  .map(([name, spec]) => ({
+    name, description: spec.description,
+    inputSchema: { type: 'object', properties: spec.arguments, required: spec.required, additionalProperties: false },
+    annotations: { readOnlyHint: !spec.requiresApproval },
+  }))
 
 function text(value: unknown) {
   return { content: [{ type: 'text' as const, text: JSON.stringify(value) }] }

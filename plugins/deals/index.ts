@@ -53,8 +53,6 @@ function execute(home: string, input: Input, cli: boolean) {
         const change = input.change
         const action = validate(change)
         if (!action.requiresApproval || !action.tool) throw new DealsError('Choose a change for review.')
-        if (change.command === 'client-add' && ('email' in change || 'phone' in change || 'notes' in change))
-          throw new DealsError('Enter contact details and client notes locally in Deals & clients.')
         return store.propose(change)
       }
       case 'pending': return store.pending()

@@ -51,6 +51,8 @@ Register a local stdio MCP server named `deals` using `node` with the absolute p
 
 The connector can read `overview` immediately. It returns client names and types, deal titles and client names, IDs, versions, stages, amounts, dates and IDs of due deals. Filter by one client using an ID or an unambiguous name. Lists and searches omit email, phone, notes and timeline entries.
 
-If you explicitly ask chat for one client's email address or phone number, the `contact` tool can share just that field with your AI provider. It asks you to choose an ID if the name is ambiguous. Client notes and timeline entries stay private.
+If you explicitly ask chat for one client's email address or phone number, the `contact` tool can share just that field with your AI provider. It asks you to choose an ID if the name is ambiguous. The connector cannot read saved notes or timeline entries.
+
+When adding a client in chat, you can include an email address, phone number and notes in your request. Check these fields in the approval summary before saving. To keep them off your AI provider, enter them locally instead.
 
 All changes, including exports, wait for a member to review them locally with `alrai deals pending` and run `alrai deals approve ID` or `alrai deals cancel ID`. The connector cannot approve requests. A repeated pending request reuses the same ID. A stale request can be cancelled and submitted again after a fresh read.

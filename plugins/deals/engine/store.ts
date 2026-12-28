@@ -224,7 +224,10 @@ class Store {
       if (before && input.command === 'client-edit') checkVersion(before, input.version)
       const fields = clientFields({ ...before, ...input })
       const change = before ? { ...input, id: before.id, version: before.version } : input
-      const summary = before ? 'Edit client ' + label(before) : ['Add client ' + fields.name, fields.kind].filter(Boolean).join(' · ')
+      const summary = before ? 'Edit client ' + label(before) : [
+        'Add client ' + fields.name, fields.kind, fields.email && 'Email ' + fields.email,
+        fields.phone && 'Phone ' + fields.phone, fields.notes && 'Notes ' + fields.notes,
+      ].filter(Boolean).join(' · ')
       return { change, summary, apply: () => before ? this.update(before, fields) : this.insert('c', fields) }
     }
 
