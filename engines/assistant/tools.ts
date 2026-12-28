@@ -5,6 +5,8 @@ import { checkedReply, currencyQuestion, earlierPayment, isCount, missingClient,
 import { sensitive } from './notes.ts'
 import { instruction } from './replies.ts'
 
+export type ProposedAmount = { plugin: string, amount: string, party?: string, planned: boolean }
+
 export interface PluginTools {
   catalog: { plugin: string, command: string, description: string, arguments: object, required: string[], requiresApproval: boolean }[]
   call(plugin: string, command: string, args: Record<string, unknown>, session: string, turn: string):
@@ -16,7 +18,7 @@ const choose = `For plugin tasks reply with one line per command in this format:
 
 const payments = `When the member reports money received or paid, propose money.add once per payment even without an explicit request to save. Use positive decimal strings, direction in for receipts or out for expenses, party for the payer/payee. For refunds use kind refund and the actual direction. Record only the amount received on a part payment. Never also change a deal on payment. For corrections look up the entry and use money.edit. For a payment list use money.list, filter by the requested party and period and show only matching completed entries with dates. For sums use money.totals (by party if named). Report the requested field directly, separately per currency. Never use memory or invent figures. Never emit [INCOME] or [EXPENSE].`
 const debts = `For a stated amount still owed or an estimate use deals.overview by client, then deals.add with the client, job as title, value and currency (delivered for money owed, lead for an estimate), or deals.edit for a correction. Never use Money for an open amount. For a new client try deals.add by name, never create a separate client unless explicitly requested. For a question about the remaining balance show deals.overview value and stage and matching money.list payments with dates. Never calculate or claim a remainder.`
-const currencyRule = `Use only the currency stated by the member or the supplied usual currency. If neither is known, ask once which currency. A currency reply completes that earlier request.`
+const currencyRule = `Use only the currency stated by the member or the supplied usual currency. If neither is known, omit currency from the add command so Alrai asks once. A currency reply completes that earlier request.`
 
 const invalid = 'I couldn’t use that plugin command. Check the details and try again.'
 const marker = '[PLUGIN]'
@@ -31,16 +33,27 @@ function parseCommand(text: string) {
   } catch { /* Don't send parser excerpts back to the model. */ }
 }
 
+// A follow-up question may use lookups but cannot propose a second round of changes.
+export function lookups(tools: PluginTools): PluginTools {
+  const catalog = tools.catalog.filter(t => t.requiresApproval === false)
+  return { catalog, call(plugin, command, args, session, turn) {
+    if (!catalog.some(t => t.plugin === plugin && t.command === command)) throw new Error('Only lookups are available.')
+    return tools.call(plugin, command, args, session, turn)
+  } }
+}
+
 // The same protocol works with text-only providers. An ordinary reply costs
 // no extra calls. Only read results or errors can lead to another model step.
-export async function reply(ai: Provider, prompt: { message: string, currency: string }, session: string, turn: string, signal?: AbortSignal, tools?: PluginTools,
+export async function reply(ai: Provider, prompt: { message: string, currency: string, recent: { user: string, answer: string }[] }, session: string, turn: string, signal?: AbortSignal, tools?: PluginTools,
   onText?: (text: string) => void) {
   let ran = false
   let attempted = false
-  let unknownClient = false
-  const amounts = new Set<string>()
+  let unknownClient = ''
+  let edited = false
+  let sent = 0
+  const amounts: ProposedAmount[] = []
   const answer = (draft: string) => ({
-    draft: draft.includes(marker) && !sensitive(draft) ? invalid : draft, ran, attempted, unknownClient, amounts
+    draft: draft.includes(marker) && !sensitive(draft) ? invalid : draft, ran, attempted, unknownClient, amounts, edited, sent
   })
   if (!tools?.catalog.length) return answer(await ai.complete('chat', instruction() + JSON.stringify(prompt), undefined, signal, onText))
   const money = tools.catalog.some(t => t.plugin === 'money')
@@ -117,7 +130,9 @@ export async function reply(ai: Provider, prompt: { message: string, currency: s
         if ('pending' in output) {
           const value = plugin === 'money' ? args.amount : plugin === 'deals' ? args.value : undefined
           const amount = typeof value === 'string' && minor(value)
-          if (amount) amounts.add(amount)
+          if (amount) amounts.push({ plugin, amount, party: plugin === 'money' ? args.party : args.client,
+            planned: plugin === 'money' && args.status === 'planned' })
+          if (command !== 'add' && (plugin === 'money' || plugin === 'deals')) edited = true
           if (plugin === 'money' && command === 'add') same.push(await earlierPayment(tools, output.pending, session, turn, prompt.message))
           pending.add(plugin + ':' + output.pending)
           continue
@@ -151,7 +166,7 @@ export async function reply(ai: Provider, prompt: { message: string, currency: s
         // plain validation message, never a stack or a filesystem error.
         const message = error instanceof Error && !('code' in error) ? error.message : ''
         if (plugin === 'deals' && command === 'add' && message.startsWith('Client not found.')) {
-          unknownClient = true
+          unknownClient = args.client
           stop = missingClient
           break
         }
@@ -160,6 +175,7 @@ export async function reply(ai: Provider, prompt: { message: string, currency: s
       }
     }
     if (pending.size) {
+      sent = pending.size
       return answer([sentForReview(pending.size), ...same, stop || lastError].filter(Boolean).join('\n'))
     }
     if (stop) return answer(stop)

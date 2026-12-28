@@ -97,14 +97,14 @@ export async function correctPayment(tools: PluginTools, fix: { person: string, 
 // If the first call only acknowledged a statement, the independent classifier
 // may still have verified one new transfer. Never turn a correction or repeat
 // into an addition, or bypass a plugin's approval requirement.
-export async function proposeMissed(tools: PluginTools, fact: Observation, usual: string, session: string, turn: string) {
-  if (!fact.amount || fact.action !== 'add' || fact.replaces || fact.intent && !['new', 'partial'].includes(fact.intent)) return
+export async function proposeMissed(tools: PluginTools, fact: Observation, message: string, usual: string, session: string, turn: string) {
+  if (!fact.amount || fact.action !== 'add' || fact.replaces || fact.intent && !['new', 'partial', 'sale-then-payment'].includes(fact.intent)) return
   const debt = fact.kind === 'unpaid'
-  if (debt ? !fact.person || !quoted(fact.quote, fact.person) : fact.kind !== 'payment' || !fact.flow || !fact.validFrom) return
+  if (debt ? !fact.person || !quoted(message, fact.person) : fact.kind !== 'payment' || !fact.flow || !fact.validFrom) return
   const plugin = debt ? 'deals' : 'money'
   if (!tools.catalog.some(t => t.plugin === plugin && t.command === 'add' && t.requiresApproval)) return
   const currency = fact.currency || (debt ? usual : '')
-  if (!currency) return currencyQuestion
+  if (!currency) return { notice: currencyQuestion }
   const returned = fact.amount.startsWith('-')
   const amount = display(fact.amount.replace(/^-/, '')).replaceAll(',', '')
   const args = debt ? { client: fact.person, title: fact.text, value: amount, currency } : {
@@ -113,11 +113,12 @@ export async function proposeMissed(tools: PluginTools, fact: Observation, usual
   }
   try {
     const result = await tools.call(plugin, 'add', args, session, turn)
-    if ('pending' in result) return sentForReview(1)
+    if ('pending' in result) return { pending: result.pending,
+      notice: debt ? undefined : await earlierPayment(tools, result.pending, session, turn, message) }
   } catch (error) {
-    if (debt && error instanceof Error && error.message.startsWith('Client not found.')) return missingClient
+    if (debt && error instanceof Error && error.message.startsWith('Client not found.')) return { notice: missingClient }
   }
-  return 'I couldn’t send that change for review.'
+  return { notice: 'I couldn’t send that change for review.' }
 }
 
 export const unchecked = 'I couldn’t verify that in Money.'

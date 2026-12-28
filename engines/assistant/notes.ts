@@ -1,4 +1,5 @@
 import type { Provider } from '@alrai/ai'
+import type { ProposedAmount } from './tools.ts'
 import { localDay, mapPath } from '@alrai/kit'
 import { addedDay, continuesReceipt, currencies, currencyReply, dayReply, display, ground, hasSchedule, itemWords, markUsualCurrency, measureText, minor, needsDirection, numbers, period, quoted, quotedCurrency, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
@@ -37,7 +38,9 @@ export function sensitive(text: string) {
 }
 
 interface Input {
-  amounts?: ReadonlySet<string>
+  amounts?: ProposedAmount[]
+  missed?: boolean
+  resume?: string
   money?: boolean
   deal?: boolean
   trace?: { labels?: Record<string, unknown> }
@@ -649,16 +652,71 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
   if (input.trace) input.trace.labels = structuredClone(labels)
   // The plugins own these observations. Remove them before the memory
   // payment parser can turn them into cards, corrections or follow-ups.
-  const handled = (f: Record<string, unknown>) => {
-    if (input.money && ['income', 'expense', 'refund', 'return', 'sale'].includes(line(f?.kind))) return true
-    if (input.deal && f?.kind === 'unpaid') return true
-    // A provider can also repeat the same receipt as a plain event or detail.
-    // Keep distinct facts (including prices for the very same amount).
-    return input.amounts?.size && ['detail', 'event', 'person'].includes(line(f?.kind)) &&
-      numbers(line(f.text)).some(n => n.amount && input.amounts!.has(n.amount))
+  const owner = (f: Record<string, unknown>) => input.money && ['income', 'expense', 'refund', 'return', 'sale'].includes(line(f?.kind)) ? 'money'
+    : input.deal && f?.kind === 'unpaid' ? 'deals' : ''
+  // Match each proposal once. Equal amounts can belong to different people.
+  // If the calls disagree (e.g. gross vs net), don't add another amount for
+  // that plugin. An independent debt or payment can still be recovered.
+  const sent = input.amounts ?? []
+  const covered = new Set<Record<string, unknown>>()
+  const disputed = new Set<string>()
+  const facts: Record<string, unknown>[] = Array.isArray(labels?.facts) ? labels.facts : []
+  const seen = new Set<string>()
+  for (const f of facts) {
+    if (!owner(f)) continue
+    const key = JSON.stringify([f.kind, f.person, f.amount, f.quote, f.when])
+    if (seen.has(key)) covered.add(f)
+    seen.add(key)
   }
-  const separate = (input.money || input.deal) && Array.isArray(labels?.facts) && labels.facts.some(handled)
-  if (separate) labels.facts = labels.facts.filter((f: Record<string, unknown>) => !handled(f))
+  if (input.resume) {
+    for (const f of facts) {
+      // Some providers quote the one-word clarification instead of the
+      // receipt. Ground the label against the original message in either case.
+      if (line(f.quote) === input.resume && !quoted(input.message, input.resume)) {
+        f.text = f.quote = input.message
+      }
+    }
+  }
+  for (const { plugin, amount, party, planned } of sent) {
+    const matches = facts.filter(f => (owner(f) === plugin || planned && f?.kind === 'unpaid') && !covered.has(f) &&
+      minor(line(f.amount) || line(f.total)) === amount)
+    // The classifier may only return the other payer's clause.
+    const match = matches.find(f => party && line(f.person).toLowerCase() === party.toLowerCase()) ??
+      matches.find(f => !party || !line(f.person) || !quoted(input.message, party) || !quoted(input.message, line(f.person)))
+    if (match) covered.add(match)
+    else if (!numbers(input.message).some(n => n.amount === amount)) disputed.add(plugin)
+  }
+  const handled = (f: Record<string, unknown>) => {
+    const plugin = owner(f)
+    if (plugin) return !input.missed || disputed.has(plugin) || covered.has(f)
+    return sent.length && ['detail', 'event', 'person'].includes(line(f?.kind)) &&
+      numbers(line(f.text)).some(n => sent.some(s => s.amount === n.amount))
+  }
+  const separate = (input.money || input.deal) && facts.some(handled)
+  if (separate) labels.facts = facts.filter(f => !handled(f))
+  const fix = input.money && labels?.type === 'correction' && !sent.length && facts.length === 1 &&
+    facts[0]?.kind === 'income' && facts[0]?.action !== 'remove'
+    ? facts[0] : undefined
+  const correction = fix && { person: line(fix.person), amount: line(fix.amount) }
+  const request = labels?.type === 'mixed' && line(labels.request, 4000)
+  const task = request && request !== input.message && input.message.includes(request) ? request : undefined
+  // A plugin can accept a plain decimal even if the member wrote 1k
+  // or attached a currency code. Require the exact expanded amount in
+  // the label before normalizing the quoted clause for the usual checks.
+  if (input.missed && Array.isArray(labels?.facts)) {
+    for (const f of labels.facts) {
+      if (!owner(f) || !line(f.amount) || !input.message.includes(line(f.quote))) continue
+      const expand = (text: string) => text.replace(/(?<![\d.,])(\d+)(k|[a-z]{3})\b/gi, (part, n, unit) => {
+        if (unit.toLowerCase() === 'k') return minor(n + '000') === minor(f.amount) ? n + '000' : part
+        return minor(n) === minor(f.amount) && currencies(part).length ? n + ' ' + unit.toUpperCase() : part
+      })
+      const quote = expand(line(f.quote))
+      if (quote === f.quote) continue
+      input = { ...input, message: input.message.replace(f.quote, quote) }
+      f.quote = quote
+      f.text = expand(line(f.text))
+    }
+  }
   const notes = parseNotes(labels, input)
   // The default summary includes the whole statement, even clauses whose
   // receipt is waiting for review or may be declined later.
@@ -682,5 +740,5 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
       return { id: s.id, decision: value === 'new' || value === 'same' ? value : 'unclear' }
     })
   }
-  return notes
+  return { notes, task, correction }
 }
