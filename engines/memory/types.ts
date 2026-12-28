@@ -15,6 +15,7 @@ export interface Query {
   until?: string
   subject?: string
   scope?: 'all' | 'party' | 'topic'
+  matches?: string[]
   period?: string
   request?: string
 }
@@ -36,7 +37,8 @@ export interface Observation extends Measures {
 }
 
 export interface Notes {
-  paymentIssue?: 'target' | 'details'
+  missingFact?: boolean
+  paymentIssue?: 'target' | 'details' | 'amount'
   secret?: boolean
   query?: Query
   summary: string
