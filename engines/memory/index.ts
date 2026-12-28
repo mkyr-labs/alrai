@@ -1,5 +1,6 @@
-import type { DatabaseSync } from 'node:sqlite'
-import { Lookup, database, id, label, localDay, mapPath, now, pages, readPage, transaction, writePage, type Item, type Page, type Related } from '@alrai/kit'
+import { existsSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { Lookup, database, id, label, localDay, mapPath, now, pages, pathIn, readPage, transaction, writePage, type Item, type Page, type Related } from '@alrai/kit'
 import { append, sessions, turns, type Turn } from './sessions.ts'
 import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
@@ -17,6 +18,22 @@ export { calculation, currencies, currencyFor } from './money.ts'
 export { period } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
+
+// Read without opening Memory, which also migrates, reflects and refreshes the lookup.
+export function memoryDigest(home: string, at: string, includeFacts = true) {
+  const path = pathIn(home, file)
+  if (!existsSync(path)) return { pending: 0, learned: [] }
+  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
+  try {
+    db.exec('BEGIN')
+    const pending = db.prepare("SELECT count(*) AS n FROM suggestions WHERE status='pending'").get()!
+    const learned = includeFacts ? db.prepare(`SELECT text FROM facts WHERE created >= ? AND created < ?
+      AND (validUntil IS NULL OR validUntil > ?) ORDER BY created DESC, rowid DESC`)
+      .all(midnight(localDay(at, -1)), midnight(localDay(at)), at).map(row => String(row.text)) : []
+    return { pending: Number(pending.n), learned }
+  } finally { db.close() }
+}
+
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
 const lines = (text: string) => text.split(/\r?\n/)
 const waiting = 'Waiting for your OK: '
