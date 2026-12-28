@@ -83,10 +83,12 @@ type ScreenProps = {
   reveal(path: string): Promise<void>
   target?: string
   at: string
+  refreshCount: number
   busy: boolean
   refresh(): Promise<void>
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>
   setNotice(text: string, undo?: () => void): void
+  setView(label: string): void
   Editor: React.ComponentType<{
     title: string, submit: string, children: React.ReactNode, save(): Promise<void>,
     close(): void, disabled?: boolean, dirty?: boolean, danger?: boolean
@@ -94,17 +96,24 @@ type ScreenProps = {
 }
 ```
 
-`at` is the current ISO timestamp. Call `run("say", { word: "Hello" })`
+`at` is the current ISO timestamp. `refreshCount` increases after each successful
+hub refresh, including focus and approval changes. Use it to reload live data
+even when the pretend clock is frozen. Call `run("say", { word: "Hello" })`
 without a plugin ID. A member’s explicit save or action is approval for
 that command. Never run changes on mount or from model output. Use
 `change(() => run(...), "Saved.")` for a button that should lock during
 saving, refresh the hub and report success or failure. Use `busy` to disable
 buttons. `Editor` handles form errors and closing. After a successful
 `run` in its `save` callback, call `refresh()` and `setNotice(...)`.
+In the main screen, call `setView(label)` when the active tab changes to show a
+short name after the plugin name in the top bar. Pass an empty string to clear
+it. The hub clears it on exit. Review cards do not receive this prop.
+
 Reload your screen’s own data as needed. Never import hub code, use
 `window.alrai`, or reach into another plugin.
 
-Use `open(address)` for a navigation link. Use `planner:<id>` for an item,
+Use `open(address)` for a navigation link. Use `approvals` for Needs your OK,
+`planner:todos` for Planner’s to-dos, `memory:` for Alrai’s memory, `planner:<id>` for an item,
 `planner:YYYY-MM-DD` for a local calendar day, `memory:<id>` for a fact or
 summary, `map:<path>` for a page and `chat:<session>` for an existing chat.
 For example, `open("planner:2026-12-28")` opens that day. This prop only
@@ -158,9 +167,12 @@ must use the plugin’s same persistent queue and four `tool: false` commands.
 1. `propose({ change: { command, ...args } })` validates the proposed
    change and returns `{ id }` without applying it. If the manifest declares
    optional `session` and `turn` strings on `propose`, chat supplies them.
-2. `pending({})` returns an array of `{ id, summary, session?, turn? }`.
+2. `pending({})` returns an array of `{ id, summary, session?, turn?, stale? }`.
    Use a stable string ID and a plain-language summary showing exactly
-   what will change, including old → new values. The hub checks for new
+   what will change, including old → new values. For an outdated request,
+   set `stale` to a short reason such as “This piece changed after the request.”
+   The hub shows the reason and only Cancel, even for plugins with a custom
+   review card. Check again in `approve` before writing. The hub checks for new
    connector requests while open. It skips plugins with no data folder.
 3. `approve({ id })` checks the saved version and applies that request
    once, atomically. Reject stale or already resolved requests.

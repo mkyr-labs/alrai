@@ -1,16 +1,19 @@
 import { localDay, now } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
-import { calendar, type Calendar, type CalendarQuery, type Change, type ChangeResult, type List, type Piece, type Request, type Script } from './content.ts'
+import { calendar, commonPlatforms, type Calendar, type CalendarQuery, type Change, type ChangeResult, type List, type Piece, type Request, type Script, type ScriptHistory } from './content.ts'
 import { list, readContent, withContent } from './engine/store.ts'
 
 export type * from './content.ts'
 export { manifest }
 type Input = Change | List | CalendarQuery | { command: 'script' | 'approve' | 'cancel', id: string }
-  | { command: 'pending' } | { command: 'propose', change: Change }
+  | { command: 'script-history', id: string, version?: number }
+  | { command: 'pending' | 'platforms' } | { command: 'propose', change: Change }
 
 export function content(home: string, input: List): Piece[]
+export function content(home: string, input: { command: 'platforms' }): string[]
 export function content(home: string, input: CalendarQuery): Calendar
 export function content(home: string, input: { command: 'script', id: string }): Script
+export function content(home: string, input: { command: 'script-history', id: string, version?: number }): ScriptHistory
 export function content(home: string, input: Change | { command: 'approve', id: string }): ChangeResult
 export function content(home: string, input: { command: 'cancel', id: string }): { cancelled: string }
 export function content(home: string, input: { command: 'pending' }): Request[]
@@ -18,14 +21,17 @@ export function content(home: string, input: { command: 'propose', change: Chang
 export function content(home: string, input: Input) {
   if (!Object.hasOwn(manifest.commands, input.command)) throw new Error('Unknown Content Studio command.')
   switch (input.command) {
+    case 'platforms': return readContent(home, store => store ? [...store.platforms().values()] : commonPlatforms)
     case 'ideas':
     case 'pieces':
     case 'trash': return readContent(home, store => list(input, store))
     case 'calendar': return readContent(home, store =>
       calendar(input, localDay(now(home)), list({ command: 'pieces', platform: input.platform }, store)))
+    case 'script-history':
     case 'script': return readContent(home, store => {
       if (!store) throw new Error('No pieces yet. Develop an idea first.')
-      return store.script(store.get(input.id))
+      const piece = store.get(input.id)
+      return input.command === 'script-history' ? store.history(piece, input.version) : store.script(piece)
     })
     case 'pending': return readContent(home, store => store?.pending() ?? [])
     case 'propose': return withContent(home, store => store.propose(input.change))
@@ -35,7 +41,7 @@ export function content(home: string, input: Input) {
     })
     case 'approve': return withContent(home, store => {
       const request = store.take(input.id)
-      return store.apply(request.change, request.summary)
+      return store.apply(request.change, request)
     })
     default: return withContent(home, store => store.apply(input))
   }

@@ -29,7 +29,7 @@ type Plugin = {
   load: () => Promise<Record<string, unknown>>;
   entry?: Entry;
 };
-export type Request = { id: string; summary: string; session?: string; turn?: string };
+export type Request = { id: string; summary: string; session?: string; turn?: string; stale?: string };
 export type Run = (command: string, args?: Args) => Promise<unknown>;
 const decisions = new Set(["propose", "pending", "approve", "cancel"]);
 

@@ -73,9 +73,13 @@ test('old CLI and approval versions cannot overwrite a newer script or an extern
   const request = content(home, { command: 'propose', change: {
     command: 'script-write', id, version: read().version, text: 'Replace me',
   } })
+  const pending = () => content(home, { command: 'pending' }).find(item => item.id === request.id)
+  assert.equal(pending()?.stale, undefined)
   writeFileSync(join(home, scriptPath), 'Edited outside Alrai')
+  assert.ok(pending()?.stale)
   assert.throws(() => content(home, { command: 'approve', id: request.id }), /changed/)
   assert.equal(read().text, 'Edited outside Alrai')
+  assert.equal(content(home, { command: 'cancel', id: request.id }).cancelled, request.id)
 })
 
 test('trash and restore keep the exact script even with a second piece of the same name', t => {

@@ -1,5 +1,5 @@
 import { brief, type Page, type Settings } from '../index.ts'
-import { labels } from '../engine/page.ts'
+import { labels } from '../sections.ts'
 
 export const help = `alrai brief today | show YYYY-MM-DD | history
 alrai brief settings [--time 07:30] [--sections today,todos,approvals,learned] [--version N]

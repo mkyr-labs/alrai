@@ -1,14 +1,15 @@
 import { hash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, utimesSync } from 'node:fs'
 import { basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
-import { date, summary, type Change, type Format, type List, type Piece, type Request, type Script } from '../content.ts'
+import { commonPlatforms, date, summary, type Change, type Format, type List, type Piece, type Request, type Script } from '../content.ts'
 
 const file = 'content/content.sqlite'
 const missing = 'That idea or piece is missing. Check the ID and try again.'
 const stale = 'This piece has changed. Read the latest version and try again.'
+class PastDayError extends Error {}
 
 export function readContent<T>(home: string, run: (store?: Store) => T) {
   const path = pathIn(home, file)
@@ -38,6 +39,10 @@ function label(value: string, field: string, limit = 50) {
   return value.trim()
 }
 
+function cleanTag(value: string) {
+  return value.trim().replace(/^[#\s]+/, '')
+}
+
 function format(value: Format) {
   if (!['post', 'short-video', 'long-video', 'thread'].includes(value))
     throw new Error('Choose a format from post, short-video, long-video or thread.')
@@ -63,17 +68,22 @@ export function readDraft(path: string) {
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data)
   } catch {
-    throw new Error('Save the Markdown file as UTF-8 and try again.')
+    throw new Error('Save the script as UTF-8 text and try again.')
   }
 }
 
+const archive = 'content/scripts/previous'
+const prefix = (script: Script) => basename(script.scriptPath, '.md') + '-v'
+
 function keepDraft(home: string, previous: Script, version: number) {
-  const name = basename(previous.scriptPath, '.md')
-  const copy = `content/scripts/previous/${name}-v${version}.md`
+  const copy = `${archive}/${prefix(previous)}${version}.md`
   const path = pathIn(home, copy)
   // A retry after an interrupted save may already have this copy.
-  if (!existsSync(path)) save(path, previous.text)
-  else if (readDraft(path) !== previous.text)
+  if (!existsSync(path)) {
+    save(path, previous.text)
+    const saved = new Date(now(home))
+    utimesSync(path, saved, saved)
+  } else if (readDraft(path) !== previous.text)
     throw new Error('A different draft already exists at ' + copy + '. Move it before saving again.')
   return copy
 }
@@ -83,7 +93,7 @@ export function list(input: List, store?: Store) {
   if (input.command === 'trash') return rows
   if (input.command === 'ideas') {
     if (input.tag === undefined) return rows
-    const tag = label(input.tag, 'tag').toLowerCase()
+    const tag = cleanTag(label(input.tag, 'tag')).toLowerCase()
     return rows.filter(p => p.tag.toLowerCase() === tag)
   }
   const { stage, platform } = input
@@ -96,10 +106,30 @@ export function list(input: List, store?: Store) {
 class Store {
   private db
   private home
+  private names?: Map<string, string>
 
   constructor(db: DatabaseSync, home: string) {
     this.db = db
     this.home = home
+  }
+
+  // Use one spelling even for older pieces. Custom platforms keep their first spelling.
+  platforms() {
+    if (!this.names) {
+      const names = new Map(commonPlatforms.map(name => [name.toLowerCase(), name]))
+      const rows = this.db.prepare('SELECT platform FROM pieces WHERE platform IS NOT NULL GROUP BY platform ORDER BY min(rowid)').all()
+      for (const { platform } of rows) {
+        const name = String(platform)
+        if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name)
+      }
+      this.names = names
+    }
+    return this.names
+  }
+
+  private platform(value: string) {
+    const name = label(value, 'platform')
+    return this.platforms().get(name.toLowerCase()) ?? name
   }
 
   rows(command: List['command']) {
@@ -107,14 +137,18 @@ class Store {
       ? this.db.prepare('SELECT * FROM pieces WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC').all()
       : this.db.prepare("SELECT * FROM pieces WHERE deletedAt IS NULL AND (stage='idea')=? ORDER BY rowid DESC")
         .all(Number(command === 'ideas'))
-    return rows.map(row => ({ ...row }) as Piece)
+    return rows.map(row => this.normalize(row as Piece))
+  }
+
+  private normalize(piece: Piece): Piece {
+    return { ...piece, tag: cleanTag(piece.tag), platform: piece.platform ? this.platform(piece.platform) : null }
   }
 
   get(key: string, deleted = false) {
     if (typeof key !== 'string' || !key) throw new Error(missing)
     const item = this.db.prepare('SELECT * FROM pieces WHERE id=?').get(key) as Piece | undefined
     if (!item || !!item.deletedAt !== deleted) throw new Error(deleted ? 'That item is not in the trash.' : missing)
-    return item
+    return this.normalize(item)
   }
 
   script(piece: Piece): Script {
@@ -126,10 +160,31 @@ class Store {
     return { id: piece.id, title: piece.title, scriptPath: piece.scriptPath!, text, version }
   }
 
-  private preview(change: Change) {
+  history(piece: Piece, version?: number) {
+    const current = this.script(piece)
+    const directory = pathIn(this.home, archive)
+    const start = prefix(current)
+    const versions: { version: number, at: string }[] = []
+    if (existsSync(directory)) {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.startsWith(start)) continue
+        const number = Number(entry.name.slice(start.length, -3))
+        if (Number.isSafeInteger(number) && number > 0 && entry.name === start + number + '.md') {
+          const at = statSync(pathIn(this.home, archive + '/' + entry.name)).mtime.toISOString()
+          versions.push({ version: number, at })
+        }
+      }
+    }
+    versions.sort((a, b) => b.version - a.version)
+    if (version === undefined) return { current, versions }
+    if (!versions.some(v => v.version === version)) throw new Error('That draft is no longer available. Choose another version.')
+    return { current, versions, previous: readDraft(pathIn(this.home, archive + '/' + start + version + '.md')) }
+  }
+
+  private preview(change: Change, reviewDay?: string) {
     if (change.command === 'idea') {
       const title = label(change.title, 'title', 200)
-      const tag = change.tag === undefined ? '' : label(change.tag, 'tag')
+      const tag = change.tag === undefined ? '' : cleanTag(label(change.tag, 'tag'))
       const after: Piece = { id: id('c').slice(0, 13), version: 1, title, tag, stage: 'idea',
         format: null, platform: null, plannedDay: null, postedDay: null, link: null, scriptPath: null, deletedAt: null }
       return { change, after }
@@ -137,12 +192,21 @@ class Store {
 
     const before = this.get(change.id, change.command === 'restore')
     const after = { ...before, version: before.version + 1 }
-    if (change.command === 'script-write') {
+    if (change.command === 'script-write' || change.command === 'copy') {
       const previous = this.script(before)
       if (previous.version !== change.version)
         throw new Error('The script or piece changed. Read the latest script before saving again.')
+      if (change.command === 'copy') {
+        const platform = this.platform(change.platform)
+        if (platform === before.platform) throw new Error('Choose a different platform for the copy.')
+        const copy: Piece = { ...before, id: id('c').slice(0, 13), version: 1, platform,
+          stage: before.stage === 'scripting' ? 'scripting' : 'ready', plannedDay: null, postedDay: null, link: null }
+        copy.scriptPath = scriptName(copy)
+        if (existsSync(scriptFile(this.home, copy))) throw new Error('This script name is already in use. Try again.')
+        return { change, before, after: copy, previous }
+      }
       if (typeof change.text !== 'string' || !change.text.trim() || /[\p{Cs}\0]/u.test(change.text))
-        throw new Error('Provide a non-empty Markdown draft.')
+        throw new Error('Write some text for your script.')
       return { change, before, after, previous }
     }
 
@@ -158,9 +222,9 @@ class Store {
         if (before.stage === 'idea' && (change.format !== undefined || change.platform !== undefined))
           throw new Error('Develop this idea first to choose a format and platform.')
         if (change.title !== undefined) after.title = label(change.title, 'title', 200)
-        if (change.tag !== undefined) after.tag = change.tag === '' ? '' : label(change.tag, 'tag')
+        if (change.tag !== undefined) after.tag = change.tag === '' ? '' : cleanTag(label(change.tag, 'tag'))
         if (change.format !== undefined) after.format = format(change.format)
-        if (change.platform !== undefined) after.platform = label(change.platform, 'platform')
+        if (change.platform !== undefined) after.platform = this.platform(change.platform)
         if (after.title === before.title && after.tag === before.tag && after.format === before.format && after.platform === before.platform)
           throw new Error('Choose at least one detail to change.')
         break
@@ -168,7 +232,7 @@ class Store {
         if (before.stage !== 'idea') throw new Error('This idea is already a piece. Use pieces to find it.')
         after.stage = 'scripting'
         after.format = format(change.format)
-        after.platform = label(change.platform, 'platform')
+        after.platform = this.platform(change.platform)
         after.scriptPath = scriptName(after)
         if (existsSync(scriptFile(this.home, after)))
           throw new Error('A script with this name already exists. Move it before developing this idea.')
@@ -188,9 +252,11 @@ class Store {
           if (before.stage === 'posted')
             throw new Error('Move this posted piece back to ready or scripting before scheduling it again.')
           date(change.day)
+          if (reviewDay && change.day < reviewDay)
+            throw new PastDayError('That day has passed. Pick today or later.')
           after.stage = 'scheduled'
           after.plannedDay = change.day
-          if (change.platform !== undefined) after.platform = label(change.platform, 'platform')
+          if (change.platform !== undefined) after.platform = this.platform(change.platform)
         } else {
           const link = change.link === undefined ? before.link : label(change.link, 'link', 2048)
           if (!link) throw new Error('Provide the full link to the published piece.')
@@ -215,13 +281,19 @@ class Store {
     return { change: { ...change, version: before.version }, before, after }
   }
 
-  apply(change: Change, approvedSummary?: string) {
-    const { before, after, previous } = this.preview(change)
-    if (approvedSummary !== undefined && approvedSummary !== summary(change, before, after))
+  private check(request: Request) {
+    const preview = this.preview(request.change, localDay(now(this.home)))
+    if (request.summary !== summary(request.change, preview.before, preview.after, request.requestedDay))
       throw new Error('The details have changed. Review a new request before approving it.')
-    if (!before) {
-      this.db.prepare("INSERT INTO pieces (id, version, title, tag, stage) VALUES (?,1,?,?,'idea')")
-        .run(after.id, after.title, after.tag)
+    return preview
+  }
+
+  apply(change: Change, approved?: Request) {
+    const { before, after, previous } = approved ? this.check(approved) : this.preview(change)
+    if (!before || change.command === 'copy') {
+      this.db.prepare('INSERT INTO pieces (id, version, title, tag, stage, format, platform, scriptPath) VALUES (?,1,?,?,?,?,?,?)')
+        .run(after.id, after.title, after.tag, after.stage, after.format, after.platform, after.scriptPath)
+      if (change.command === 'copy') save(scriptFile(this.home, after), previous!.text)
     } else {
       this.db.prepare(`UPDATE pieces SET version=?, title=?, tag=?, format=?, platform=?, stage=?, plannedDay=?,
         postedDay=?, link=?, scriptPath=?, deletedAt=? WHERE id=?`).run(after.version, after.title, after.tag,
@@ -239,18 +311,31 @@ class Store {
   }
 
   propose(input: Change): Request & { reused?: boolean } {
-    const { change, before, after } = this.preview(input)
+    const requestedDay = localDay(now(this.home))
+    const { change, before, after } = this.preview(input, requestedDay)
     const normalized = JSON.parse(JSON.stringify(change))
-    const description = summary(change, before, after)
+    const description = summary(change, before, after, requestedDay)
     const existing = this.pending().find(r => r.summary === description && isDeepStrictEqual(r.change, normalized))
     if (existing) return { ...existing, reused: true }
-    const request = { id: id('r').slice(0, 13), change, summary: description }
+    const request = { id: id('r').slice(0, 13), change, summary: description, requestedDay }
     this.db.prepare('INSERT INTO requests VALUES (?,?)').run(request.id, JSON.stringify(request))
     return request
   }
 
   pending(): Request[] {
-    return this.db.prepare('SELECT proposal FROM requests ORDER BY rowid').all().map(row => JSON.parse(String(row.proposal)))
+    return this.db.prepare('SELECT proposal FROM requests ORDER BY rowid').all().map(row => {
+      const request = JSON.parse(String(row.proposal)) as Request
+      try {
+        this.check(request)
+      } catch (error) {
+        if (error instanceof PastDayError) return { ...request, stale: 'That day has passed.' }
+        const { command } = request.change
+        request.stale = command === 'script-write' || command === 'copy'
+          ? 'The script or piece changed or is no longer available.'
+          : 'The idea or piece changed after the request.'
+      }
+      return request
+    })
   }
 
   take(key: string) {
