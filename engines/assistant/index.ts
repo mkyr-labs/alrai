@@ -1,6 +1,6 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, lookupText, Memory, period, possibleTotal, quoted, unknownPrice, verifyAmount, withoutParty,
+import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, lookupText, Memory, period, possibleTotal, quoted, traceTurn, unknownPrice, verifyAmount, withoutParty,
   type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, safeReply } from './replies.ts'
@@ -83,6 +83,8 @@ function lookupCommand(draft: string, request: string, context: Context): Query 
 export async function chat(memory: Memory, message: string, session?: string, provider?: Provider,
   options?: { onPartial?: (text: string) => void, onReply?: (reply: string) => void, signal?: AbortSignal, tools?: PluginTools }) {
   if (!message.trim()) throw new Error('Enter a message.')
+  const trace: { labels?: Record<string, unknown> } | undefined = process.env.ALRAI_TRACE === '1' ? {} : undefined
+  const started = performance.now()
   memory.refresh()
   const at = now(memory.home)
   const today = localDay(at)
@@ -119,16 +121,20 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     if (signal?.aborted || /[\[{\d£€$]/.test(body) || sensitive(text) || safeReply(text, undefined, true) !== text) return
     options.onPartial?.(text)
   } : undefined
+  const beforeReply = performance.now()
+  const chatCount = context.facts.length
   const { draft, ran } = await reply(ai, prompt, name, turnId, signal, privateInput ? undefined : options?.tools, partial)
+  const replied = performance.now()
   const privateTurn = privateInput || sensitive(draft)
   const marker = draft.includes('[STATUS]') ? '[STATUS]' : draft.trim()
-  const input = { at, today, context, recent, message, currency, pending, knownCurrencies, currencyTarget, unit,
+  const input = { at, today, context, recent, message, currency, pending, knownCurrencies, currencyTarget, unit, trace,
     confirmation: memory.confirmation(history.at(-1)),
     social: draft.includes('[SOCIAL]') }
   const prose = input.social || marker.startsWith('[DRAFT]')
   const command = !privateTurn && !prose ? lookupCommand(marker, message, context) : undefined
   // Don't preview yesterday's receipts when a provider sends a lookup
   // for a new amount. The second call can still classify a mixed request.
+  const original = trace && command ? { ...command } : undefined
   const unclassified = command && withoutParty(message, command.scope === 'party' ? command.subject : '').replace(command.period || '', '')
   const statement = unclassified && /\d/.test(unclassified) && (!/[?？]/.test(message) ||
     currencies(unclassified).length > 0 && /[,.;!]\s+[^?？]+[?？]/.test(unclassified))
@@ -140,10 +146,12 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const pages = lookup?.operation === 'rate' || checkFigure ? memory.pricePages(map, period(withoutParty(message, lookup?.subject), at)?.until) : []
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
     marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[(?:SOCIAL|DRAFT)\]\s*/g, ''))
+  let lookupIds: string[] | undefined
   if (statement) answer = 'Understood.'
   else if (lookup) {
     const clarification = prepareQuery(lookup, facts, recent, at)
     const result = clarification ? undefined : answerFromMemory(lookup, versions, at, message, currency, pages)
+    lookupIds = result?.ids
     answer = clarification ?? result?.answer ?? financeNotice
     const known = new Set(context.facts.map(f => f.id))
     for (const f of versions) if (!known.has(f.id) && result?.ids.includes(f.id)) context.facts.push(f)
@@ -154,6 +162,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   signal?.throwIfAborted()
   options?.onReply?.(answer)
 
+  const beforeExtraction = performance.now()
   let notes: Notes
   let warning: string | undefined
   try {
@@ -162,6 +171,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     notes = { facts: [], summary: '' }
     if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }
+  const extracted = performance.now()
   // A number can be a name, filter or date. If there was no statement
   // to record, honor the first call's lookup even under a recall label.
   if (statement && !warning && !notes.facts.length && !notes.paymentIssue && !notes.missingFact) {
@@ -205,5 +215,11 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     notes = { facts: [], summary: '' }
   }
   memory.remember(turn, notes, context, snapshot)
+  if (trace && !privateTurn && !notes.secret) {
+    const kind = command ? 'lookup' : input.social ? 'social' : prose ? 'draft' : marker === '[STATUS]' ? 'status' : 'reply'
+    traceTurn(memory, turn, context, notes, trace.labels, original, kind, chatCount, lookupIds,
+      [beforeReply - started, replied - beforeReply, beforeExtraction - replied, extracted - beforeExtraction,
+        performance.now() - extracted], !!warning)
+  }
   return { ...turn, answer: turn.notice ? turn.answer + '\n' + turn.notice : turn.answer, warning }
 }

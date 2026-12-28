@@ -36,6 +36,7 @@ export function sensitive(text: string) {
 }
 
 interface Input {
+  trace?: { labels?: Record<string, unknown> }
   confirmation?: { payment: import('@alrai/memory').Fact, message: string }
   social?: boolean
   recent: { user: string, answer: string }[]
@@ -341,6 +342,7 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
   const prompt = pending ? instruction + 'The previous turn asked whether a payment was new. Set confirmation only for an explicit answer: same, new, or unclear.\n' : instruction
   const shape = pending ? object({ ...schema.properties, confirmation: choice('same', 'new', 'unclear') }) : schema
   const labels = JSON.parse(await ai.complete('memory', prompt + JSON.stringify(data), shape, signal))
+  if (input.trace) input.trace.labels = structuredClone(labels)
   if (pending && labels.type !== 'secret' && ['same', 'new'].includes(labels.confirmation)) {
     const prior = pending.payment
     const notes = parseNotes({ ...labels, facts: labels.facts.filter((f: { kind: string }) =>

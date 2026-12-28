@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -804,4 +804,38 @@ test('approving edited wording updates the same fact, lookup and page together',
   assert.deepEqual(memory.facts().map(f => [f.id, f.text]), [[proposal.fact, edited]])
   assert.equal(readPage(home, pit)?.text, edited + '\n')
   assert.ok(memory.index.search('15th').some(item => item.address === 'memory:' + proposal.fact))
+})
+
+test('test trace is opt-in, records only structured decisions and clears on Forget', async t => {
+  const { home, memory } = fixture(t)
+  const trace = join(home, 'memory', 'trace.jsonl')
+  const previous = process.env.ALRAI_TRACE
+  t.after(() => {
+    if (previous === undefined) delete process.env.ALRAI_TRACE
+    else process.env.ALRAI_TRACE = previous
+  })
+  delete process.env.ALRAI_TRACE
+  const original = 'Larch paid me €120 today'
+  await moneyChat(memory, original, [payment(original, '120', 'today')])
+  assert.equal(existsSync(trace), false)
+  process.env.ALRAI_TRACE = '1'
+  const text = 'Larch paid €110, not €120'
+  const result = await moneyChat(memory, text, [{ ...payment(text, '110'), person: 'Larch', action: 'change',
+    replaces: '1', arbitrary: 'never-record-this' }], { type: 'correction', headers: 'never-record-this' })
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  const logged = readFileSync(trace, 'utf8')
+  assert.doesNotMatch(logged, /Larch|never-record-this|headers|paid|prompt|finance|map:/)
+  const [turn, decision] = logged.trim().split('\n').map(row => JSON.parse(row))
+  assert.equal(turn.turn, result.id)
+  assert.equal(turn.memory.labels[0].replaces, 1)
+  assert.deepEqual(turn.memory.labels[0].quote, [0, text.length])
+  assert.equal(turn.checked[0].replaces, turn.candidates[0])
+  assert.ok(turn.checked[0].replaces)
+  assert.equal(turn.saved[0], memory.facts()[0]!.id)
+  assert.equal(decision.card, turn.cards[0].id)
+  await moneyChat(memory, 'password: private-test-placeholder', [])
+  assert.equal(readFileSync(trace, 'utf8'), logged)
+  delete process.env.ALRAI_TRACE
+  memory.forget(memory.facts()[0]!.id)
+  assert.equal(existsSync(trace), false)
 })

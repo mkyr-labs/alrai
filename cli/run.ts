@@ -7,7 +7,7 @@ import { runMoney, help as moneyHelp } from '@alrai/money/cli'
 import { account } from './login.ts'
 import { modelStatus, type Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
-import { Memory } from '@alrai/memory'
+import { clearTrace, Memory } from '@alrai/memory'
 import { dataHome, label, localDay, mapPath, now, readPage, setClock, writePage } from '@alrai/kit'
 
 const help = `alrai chat "message" [--session name]
@@ -63,7 +63,10 @@ export async function run(args: string[], provider?: Provider, onReply?: (reply:
   if (command === 'deals') return runDeals(home, args.slice(1).filter(v => v !== '--json'), json)
   if (command === 'money') return runMoney(home, args.slice(1).filter(v => v !== '--json'), json)
   if (command === 'clock' && sub === 'set') setClock(home, required(arg, 'an ISO date or time'))
-  if (command === 'clock' && sub === 'reset') setClock(home, 'reset')
+  if (command === 'clock' && sub === 'reset') {
+    setClock(home, 'reset')
+    clearTrace(home)
+  }
   const memory = new Memory(home)
   function output<T>(data: T, text: string) {
     return json ? JSON.stringify(data) : text || 'Nothing here yet.'

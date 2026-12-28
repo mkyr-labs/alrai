@@ -111,6 +111,8 @@ The CLI and hub can call `chat(memory, message, session, provider)` in `@alrai/a
 
 All providers go through pi-ai inside `engines/ai/`. Alrai registers only the chosen provider and its chat and memory models. The installed programs keep their own sign-in.
 
+For local test runs only, `ALRAI_TRACE=1` appends decisions to `ALRAI_HOME/memory/trace.jsonl`. It is off by default. Rows contain turn IDs, candidate and selected IDs, classification labels, validated numbers and dates, source offsets, outcomes, card decisions and times in milliseconds for preparation, reply, lookup, extraction and storage. Private turns are skipped. The trace contains no prompts, free text, credentials or headers and is never sent anywhere. Forget, resetting the test clock and recreating the memory database clear it.
+
 **Desktop.** In Settings → AI providers, select a provider and save it. `hub/providers.json` holds the selection, local settings and model names. For an API provider, **Get a key** opens its own key page. Save checks the key with that provider without sending a chat. Ready means the key is saved and readable. Model access and credit limits can still prevent a call. A rejected replacement leaves the previous key in place.
 
 Only the desktop main process stores and retrieves keys. It uses [Electron safeStorage](https://www.electronjs.org/docs/latest/api/safe-storage) (DPAPI on Windows) and writes base64 ciphertext to `hub/keys/<provider>.enc`. Alrai refuses to save a key without system encryption. Copying the data home to another PC may require entering the key again. **Remove saved key** deletes the local copy. To revoke the key, use the provider's site.
