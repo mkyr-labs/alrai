@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import { displayDate, displayTime } from '@alrai/kit/day'
-import { memoryDigest } from '@alrai/memory'
+import { readMemory } from './sources.ts'
 import { labels, type Section } from '../sections.ts'
 import { hash, makePage, pageLinks, refreshLearned, updateToday, type SavedLine } from './page.ts'
 
@@ -90,7 +90,8 @@ function refresh(home: string, db: DatabaseSync, from = '', through = from || '9
   if (!rows.length) return
   const days = rows.map(row => ({ day: String(row.day), copy: String(row.copy), saved: JSON.parse(String(row.learned)) as SavedLine[] }))
   const ids = days.flatMap(row => row.saved.flatMap(line => typeof line === 'string' ? [line] : line.ids))
-  const memory = memoryDigest(home, now(home), ids)
+  const memory = readMemory(home, now(home), ids)
+  if (!memory) return
   const forgotten = new Set(memory.forgotten)
   const live = new Map(memory.learned.map(f => [f.id, f.text]))
   for (const { day, copy, saved } of days) {

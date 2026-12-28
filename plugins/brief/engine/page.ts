@@ -1,13 +1,8 @@
 import { createHash } from 'node:crypto'
-import { localDay, readPlugin } from '@alrai/kit'
+import { localDay } from '@alrai/kit'
 import { displayDate } from '@alrai/kit/day'
-import { memoryDigest } from '@alrai/memory'
-import manifest from '../plugin.json' with { type: 'json' }
+import { approvals, memoryError, plannerItems, readMemory, type Item } from './sources.ts'
 import { labels, type Section } from '../sections.ts'
-
-type Item = {
-  id: string, kind: 'todo' | 'event', day: string, time: string, title: string, done: boolean, doneOn?: string, reminder: number | null,
-}
 
 // Keep titles and facts on one line. They are text, never Markdown instructions or images.
 function plain(value: string) {
@@ -73,6 +68,7 @@ export function refreshLearned(markdown: string, saved: SavedLine[], live: Map<s
 }
 
 const missingPlanner = "Planner isn't installed."
+const plannerError = "Couldn't read Planner."
 type Source = { hash: string, section?: Section, id?: string, day?: string }
 type Row = { text: string, item: Item }
 
@@ -133,18 +129,18 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
   const day = localDay(at)
   // A reminder can lead by 24 hours, even across a 23-hour local day.
   const items = sections.includes('today')
-    ? readPlugin<Item[]>(home, manifest, 'planner.list', { from: day, to: localDay(at, 2) }) : undefined
+    ? plannerItems(home, 'list', { from: day, to: localDay(at, 2) }) : undefined
   // Planner's to-do list retains the tick on a completed repeating task.
-  const todos = sections.includes('todos') ? readPlugin<{ todos: Item[] }>(home, manifest, 'planner.view')?.todos : undefined
-  const hasPlan = Boolean(items?.length || todos?.length || ((items || todos) &&
-    readPlugin<Item[]>(home, manifest, 'planner.search', { query: '' })?.length))
+  const todos = sections.includes('todos') ? plannerItems(home, 'view') : undefined
+  const search = !items?.length && !todos?.length && (items || todos) ? plannerItems(home, 'search', { query: '' }) : undefined
+  const hasPlan = Boolean(items?.length || todos?.length || search?.length)
   const learned = sections.includes('learned')
-  const memory = learned || sections.includes('approvals') ? memoryDigest(home, at, learned && localDay(at, -1)) : undefined
+  const memory = learned || sections.includes('approvals') ? readMemory(home, at, learned && localDay(at, -1)) : undefined
   const blocks = new Map<Section, string>()
   const linked: LinkedLine[] = []
   const sources: Source[] = []
   for (const section of sections) {
-    let rows: Row[] | undefined
+    let rows: Row[] | undefined | null
     switch (section) {
       case 'today':
         rows = items && schedule(day, items)
@@ -152,17 +148,15 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
       case 'todos':
         rows = todos && tasks(day, todos)
         break
-      case 'approvals': {
-        let count = ownPending + memory!.pending
-        for (const name of manifest.reads.filter(name => name.endsWith('.pending'))) {
-          count += readPlugin<unknown[]>(home, manifest, name)?.length ?? 0
-        }
-        blocks.set(section, !count ? 'Nothing needs your OK.' :
-          count === 1 ? '1 change is waiting for your OK.' : `${count} changes are waiting for your OK.`)
+      case 'approvals':
+        blocks.set(section, approvals(home, ownPending, memory?.pending))
         break
-      }
       case 'learned': {
-        const facts = memory!.learned
+        if (!memory) {
+          blocks.set(section, memoryError)
+          continue
+        }
+        const facts = memory.learned
         const list = bullets(facts.map(f => plain(f.text)), 'No new facts yesterday.', memorySuffix)
         if (facts.length) list.split('\n').forEach((line, i) => {
           const ids = i === limit ? facts.slice(limit).map(f => f.id) : [facts[i]!.id]
@@ -176,7 +170,8 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
       const empty = section === 'today' ? (hasPlan ? 'No events or reminders today.' : 'Planner has nothing yet.')
         : hasPlan || items ? 'Nothing due or overdue.' : 'Planner has nothing yet.'
       const suffix = section === 'todos' ? 'to do in Planner' : 'in Planner'
-      blocks.set(section, rows ? bullets(rows.map(row => row.text), empty, suffix) : missingPlanner)
+      blocks.set(section, rows === undefined ? missingPlanner : rows === null || search === null
+        ? plannerError : bullets(rows.map(row => row.text), empty, suffix))
     }
     blocks.get(section)!.split('\n').forEach((line, i) => {
       const item = i < limit ? rows?.[i]?.item : undefined
@@ -214,6 +209,21 @@ export function updateToday(home: string, at: string, markdown: string, previous
     const part = parts[i]!
     const eol = part.includes('\r\n') ? '\r\n' : '\n'
     const next = blocks.get(section)!.replaceAll('\n', eol)
+    // Never trade the last saved Planner entries for a read error. Track
+    // the warning like any generated line so it goes away on recovery.
+    if (next === plannerError) {
+      const warning = plannerError + ' Showing saved entries.'
+      const lines = part.split(eol)
+      const keys = new Set(lines.filter(line => line.startsWith('- ')).map(hash))
+      const saved = previous.filter(s => (!s.section || s.section === section) && keys.has(s.hash))
+      if (saved.some(s => s.id)) {
+        sources.find(s => s.section === section)!.hash = hash(warning)
+        sources.push(...saved)
+        if (!lines.includes(warning)) lines.splice(lines[1] === '' ? 2 : 1, 0, warning)
+        parts[i] = lines.join(eol)
+        continue
+      }
+    }
     let replaced = false
     const lines = part.split(/(?<=\n)/).map(raw => {
       const line = raw.replace(/\r?\n$/, '')

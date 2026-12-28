@@ -3,7 +3,7 @@ import { appendFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmS
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { now, setClock } from '@alrai/kit'
+import { now, setClock, withPluginReader } from '@alrai/kit'
 import { Memory } from '@alrai/memory'
 import { planner } from '@alrai/planner'
 import { run } from './run.ts'
@@ -30,6 +30,17 @@ test('a brief explains an empty Planner and creates only its own files', async t
   const page = await run(['brief', 'today'])
   assert.match(page, /Planner has nothing yet/)
   assert.deepEqual(readdirSync(home).sort(), ['.clock', 'brief'])
+  assert.equal(readFileSync(join(home, 'brief', '2026-12-27.md'), 'utf8').trimEnd(), page)
+})
+
+test('a failed source read still saves the brief and leaves other sections available', async t => {
+  const home = fixture(t)
+  const page = await withPluginReader(name => {
+    if (name === 'planner.list') throw new Error('Unreadable calendar')
+    if (name === 'notes.pending') return [{ id: 'n1', summary: 'Save a note' }]
+  }, () => run(['brief', 'today']))
+  assert.match(page, /## Today\s+Couldn't read Planner\./)
+  assert.match(page, /1 change is waiting for your OK\./)
   assert.equal(readFileSync(join(home, 'brief', '2026-12-27.md'), 'utf8').trimEnd(), page)
 })
 
