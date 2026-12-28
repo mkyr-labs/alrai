@@ -147,6 +147,18 @@ test('undo then import matches the live hand entry and adds only the undone paym
   assert.equal(money(home, { command: 'totals' })[0]?.spending, '106.00')
 })
 
+test('refunds keep their sign in withdrawals-only and deposits-only files', t => {
+  const home = fixture(t)
+  const payment = (currency: string, balance: string, refund: string) => {
+    money(home, { command: 'add', direction: 'in', amount: balance, currency })
+    money(home, { command: 'import', positive: 'in', refunds: '2', currency,
+      csv: 'Date,Description,Amount\n2027-02-01,Refund,' + refund })
+    return money(home, { command: 'totals' }).find(total => total.currency === currency)?.net
+  }
+  assert.equal(payment('EUR', '990', '-100'), '890.00')
+  assert.equal(payment('USD', '400', '40'), '440.00')
+})
+
 test('a card statement with positive purchases and negative refunds reduces spending once', t => {
   const home = fixture(t)
   const csv = 'Date,Description,Amount\n04/26/2027,Flights,300.00\n04/27/2027,Flights credit,-40.00\n04/28/2027,Payment,-260.00'

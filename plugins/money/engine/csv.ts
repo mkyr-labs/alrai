@@ -194,8 +194,8 @@ export function parseCsv(input: Csv, home: string) {
         const reverse = (value: string) => value === 'in' ? 'out' : 'in'
         const normal = input.positive === 'out' ? reverse(direction) : direction as Add['direction']
         const refund = refunds.has(record)
-        // Mixed signs already put the refund on the opposite side of the purchase.
-        const flip = refund && (positiveOnly || negativeOnly)
+        // Only a card file listing every amount as a positive purchase needs this correction.
+        const flip = refund && positiveOnly && input.positive === 'out'
         const kind = refund ? 'refund' : transfers.has(record) ? 'transfer' : row[col.kind]?.toLowerCase() || undefined
         const item = fields({ day, direction: flip ? reverse(normal) : normal, amount: parseAmount(raw, format)!,
           currency: row[col.currency] || fallback, kind: kind as Add['kind'],
