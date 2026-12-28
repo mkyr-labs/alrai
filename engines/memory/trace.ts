@@ -1,4 +1,4 @@
-import { appendFileSync, rmSync } from 'node:fs'
+import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { pathIn } from '@alrai/kit'
 import type { Context, Notes, Query } from './types.ts'
 import type { Turn } from './sessions.ts'
@@ -7,6 +7,37 @@ import type { Memory } from './index.ts'
 const file = 'memory/trace.jsonl'
 export function clearTrace(home: string) {
   rmSync(pathIn(home, file), { force: true })
+}
+
+// Erase source turns, actual uses and card decisions. An unrelated
+// turn may have seen the ID in its candidate list. Blank just that
+// slot so the remaining numbered picks still point at the same facts.
+export function forgetTrace(memory: Memory, fact: string, source: string) {
+  const path = pathIn(memory.home, file)
+  if (!existsSync(path)) return
+  const turns = new Set([source, ...memory.db.prepare('SELECT turn FROM mentions WHERE fact=?').all(fact).map(r => r.turn)])
+  const cards = new Set(memory.db.prepare('SELECT id FROM suggestions WHERE fact=?').all(fact).map(r => r.id))
+  const kept: string[] = []
+  for (const line of readFileSync(path, 'utf8').split(/\r?\n/)) {
+    if (!line) continue
+    try {
+      const row = JSON.parse(line)
+      if (row.card) {
+        if (!cards.has(row.card)) kept.push(line)
+        continue
+      }
+      const selected = (id: unknown) => id === fact || typeof id === 'number' && row.candidates[id - 1] === fact
+      if (turns.has(row.turn) || row.saved.some(selected) || row.used.some(selected) ||
+          row.cards.some((c: { fact: string }) => selected(c.fact)) ||
+          row.chat.matches.some(selected) || row.memory.matches.some(selected) ||
+          row.memory.labels.some((l: Labels) => selected(l.replaces) || selected(l.price)) ||
+          row.checked.some((f: Labels) => selected(f.replaces))) continue
+      row.candidates = row.candidates.map((id: string) => id === fact ? null : id)
+      kept.push(JSON.stringify(row))
+    } catch { /* Do not retain an incomplete record with unverifiable references. */ }
+  }
+  if (kept.length) writeFileSync(path, kept.join('\n') + '\n', { mode: 0o600 })
+  else clearTrace(memory.home)
 }
 
 // Never copy a provider payload, error, filename or free-text field here.

@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { Lookup, database, id, label, localDay, mapPath, now, pages, pathIn, readPage, transaction, writePage, type Item, type Page, type Related } from '@alrai/kit'
 import { append, sessions, turns, type Turn } from './sessions.ts'
 import { openSchema } from './schema.ts'
-import { clearTrace, traceDecision } from './trace.ts'
+import { clearTrace, forgetTrace, traceDecision } from './trace.ts'
 export { clearTrace, traceTurn } from './trace.ts'
 import { recall } from './recall.ts'
 import { changedDay, changedTime, hasSchedule, matchStatement, ruleOnPage, sameRule, scheduled, selectedTime, statements, substitute } from './statements.ts'
@@ -764,9 +764,9 @@ export class Memory {
 
   forget(key: string) {
     transaction(this.db, () => {
-      const fact = this.db.prepare('SELECT id FROM facts WHERE id=?').get(key)
+      const fact = this.db.prepare('SELECT id,turn FROM facts WHERE id=?').get(key)
       if (!fact) throw new Error('Unknown fact.')
-      clearTrace(this.home)
+      forgetTrace(this, key, String(fact.turn))
       this.db.prepare("INSERT OR IGNORE INTO state(name,value) VALUES ('forgotten:' || ?, '1')").run(key)
       // Keep the original transcript visible to the member. Never feed these turns back to a model.
       this.db.prepare(`INSERT OR IGNORE INTO state(name,value)

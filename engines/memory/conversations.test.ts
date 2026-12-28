@@ -1672,7 +1672,7 @@ replay('same or new payment decisions', 40, async (t, check) => {
   }
 })
 
-replay('review trace boundaries', 10, async (t, check) => {
+replay('review trace boundaries', 11, async (t, check) => {
   const prior = process.env.ALRAI_TRACE
   t.after(() => {
     if (prior === undefined) delete process.env.ALRAI_TRACE
@@ -1706,8 +1706,22 @@ replay('review trace boundaries', 10, async (t, check) => {
   check('private turns', log() === before)
   await send(20, 'Zorblax broke the model', () => { throw new Error('Zorblax provider error') })
   check('provider error', !/zorblax|provider error/i.test(log()))
-  memory.forget(memory.facts()[0]!.id)
-  check('forget', !existsSync(trace))
-  await send(20, 'hello')
-  check('fresh after forget', log().trim().split('\n').length === 1)
+  const forgotten = memory.facts()[0]!
+  const original = JSON.parse(log().split('\n')[0]!)
+  await send(21, 'What did Zorblax pay?', [], { operation: 'recall' }, marker('INCOME', 'Zorblax', 'party'))
+  const lookup = JSON.parse(log().trim().split('\n').at(-1)!)
+  const other = 'Nora paid 486 EUR today'
+  await send(22, other, [fact(other, '486', 'Nora', 'income', 'today')])
+  const separate = memory.suggestions().find(s => s.afterText.includes('Nora'))!
+  memory.decide(separate.id, 'accept')
+  delete process.env.ALRAI_TRACE
+  memory.forget(forgotten.id)
+  check('forget removes source, amounts, dates, uses and decisions',
+    [forgotten.id, original.turn, original.cards[0].id, lookup.turn, '"737"', '"73700"', '"2027-05-20"']
+      .every(value => !log().includes(value)))
+  check('unrelated payment and decision survive', includes(separate.fact, separate.id, '"48600"', '"2027-05-22"')(log()))
+  const count = log().trim().split('\n').length
+  process.env.ALRAI_TRACE = '1'
+  await send(23, 'hello')
+  check('fresh after forget', log().trim().split('\n').length === count + 1)
 })
