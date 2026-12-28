@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict'
+import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test, type TestContext } from 'node:test'
+import { notes, type Note } from '@alrai/notes'
+import { run } from './run.ts'
+
+function fixture(t: TestContext) {
+  const home = mkdtempSync(join(tmpdir(), 'alrai-notes-'))
+  const original = { ALRAI_HOME: process.env.ALRAI_HOME, ALRAI_NOW: process.env.ALRAI_NOW }
+  process.env.ALRAI_HOME = home
+  process.env.ALRAI_NOW = '2026-12-28T08:30:00Z'
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
+    rmSync(home, { recursive: true, force: true })
+  })
+  return home
+}
+
+test('list and search pick up a hand edit and rebuild the same notes from Markdown', async t => {
+  const home = fixture(t)
+  const cli = async (...args: string[]) => JSON.parse(await run(['notes', ...args, '--json']))
+  const note: Note = await cli('add', 'Sponsor call', '--text', 'Send quote', '--tag', 'deals')
+  const file = join(home, note.file)
+  await cli('list')
+  const raw = readFileSync(file, 'utf8').replace('Sponsor call', 'Partner call').replace('quote', 'rates').replace('deals', 'sales')
+  writeFileSync(file, '\uFEFF' + raw.replaceAll('\n', '\r\n'))
+  const list = await cli('list', '--tag', 'sales')
+  assert.equal(list[0].title, 'Partner call')
+  assert.notEqual(list[0].version, note.version)
+  assert.deepEqual(await cli('search', 'partner rates SALES'), list)
+  assert.deepEqual(await cli('search', 'quote'), [])
+  unlinkSync(join(home, 'notes', 'notes.sqlite'))
+  assert.deepEqual(await cli('list'), list)
+  assert.deepEqual(await cli('search', 'rates'), list)
+  assert.equal((await cli('read', note.id)).text, 'Send rates')
+})
+
+test('old edits, appends and approvals cannot overwrite newer text', async t => {
+  const home = fixture(t)
+  const { id, version, file } = notes(home, { command: 'add', title: 'Pitch', text: 'First draft' })
+  const change = { command: 'edit', id, version, text: 'Old revision' } as const
+  const request = notes(home, { command: 'propose', change })
+  const path = join(home, file)
+  const newer = readFileSync(path, 'utf8').replace('First draft', 'Final draft')
+  writeFileSync(path, newer)
+  await assert.rejects(run(['notes', 'edit', id, '--version', version, '--text', change.text]), /note changed/)
+  await assert.rejects(run(['notes', 'append', id, change.text, '--version', version]), /note changed/)
+  assert.throws(() => notes(home, { command: 'approve', id: request.id }), /note changed/)
+  assert.equal(readFileSync(path, 'utf8'), newer)
+})
+
+test('delete and restore move the exact file, including hand-edited formatting', async t => {
+  const home = fixture(t)
+  const note = notes(home, { command: 'add', title: 'Meeting', text: '## Ideas\n\n- One  \n- Two', tags: ['ideas'] })
+  const file = join(home, note.file)
+  writeFileSync(file, '\uFEFF' + readFileSync(file, 'utf8').replaceAll('\n', '\r\n'))
+  const bytes = readFileSync(file)
+  const before = notes(home, { command: 'read', id: note.id })
+  await run(['notes', 'delete', note.id, '--confirm'])
+  assert.deepEqual(notes(home, { command: 'list' }), [])
+  assert.deepEqual(readFileSync(join(home, 'notes', '.trash', note.id + '.md')), bytes)
+  assert.deepEqual(JSON.parse(await run(['notes', 'restore', note.id, '--json'])), before)
+  assert.deepEqual(readFileSync(file), bytes)
+  assert.deepEqual(notes(home, { command: 'list', trash: true }), [])
+})
