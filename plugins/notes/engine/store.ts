@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync } from 'node:
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, pathIn, save, transaction } from '@alrai/kit'
-import { folder, label, NoteChanged, open, summary, unreadable, type Change, type Summary, type prepare } from './markdown.ts'
+import { folder, label, NoteChanged, open, readMarkdown, summary, unreadable, type Change, type Summary, type prepare } from './markdown.ts'
 
 export type Filters = { tag?: string, pinned?: boolean, archived?: boolean, trash?: boolean }
 type DB = ReturnType<typeof database>
@@ -14,12 +14,15 @@ const file = 'notes/notes.sqlite'
 export function withNotes<T>(home: string, run: (db: DB) => T) {
   const db = database(home, file)
   try {
-    db.exec(`CREATE TABLE IF NOT EXISTS notes(
-      file TEXT PRIMARY KEY, trash INTEGER, stamp TEXT, sortKey TEXT,
-      archived INTEGER, pinned INTEGER, summary TEXT, words TEXT);
-      CREATE INDEX IF NOT EXISTS newest ON notes(trash, sortKey DESC);
-      CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, summary TEXT, proposal TEXT);`)
-    return transaction(db, () => run(db))
+    // On first use, build and fill the index in one commit.
+    return transaction(db, () => {
+      db.exec(`CREATE TABLE IF NOT EXISTS notes(
+        file TEXT PRIMARY KEY, trash INTEGER, stamp TEXT, sortKey TEXT,
+        archived INTEGER, pinned INTEGER, summary TEXT, words TEXT);
+        CREATE INDEX IF NOT EXISTS newest ON notes(trash, sortKey DESC);
+        CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, summary TEXT, proposal TEXT);`)
+      return run(db)
+    })
   } finally { db.close() }
 }
 
@@ -117,7 +120,10 @@ export function list(home: string, db: DB | undefined, filters: Filters, query?:
     const id = entry.name.slice(0, -3)
     let modified: string | null = null
     try {
-      const stat = lstatSync(join(path, entry.name), { bigint: true })
+      // pathIn checked the folder. Check the directory entry once for both
+      // its index stamp and whether it is a regular file, never a link.
+      const source = join(path, entry.name)
+      const stat = lstatSync(source, { bigint: true })
       if (!stat.isFile()) continue
       const stamp = ['4', stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
       const row = old.get(file)
@@ -127,7 +133,7 @@ export function list(home: string, db: DB | undefined, filters: Filters, query?:
         continue
       }
       modified = stat.mtime.toISOString()
-      const { note, header } = open(home, id, trash, modified)
+      const { note, header } = readMarkdown(source, id, trash, modified)
       const words = [note.title, ...note.tags, note.text, note.problem && header].join(' ').toLowerCase()
       // A frozen clock can give several notes the same creation instant.
       const key = (note.created ?? '') + '/' + String(stat.birthtimeNs).padStart(20, '0')

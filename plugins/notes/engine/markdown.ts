@@ -81,11 +81,16 @@ export function unreadable(key: string, trash: boolean, created: string | null, 
   }
 }
 
-// Keep the original header (including any extra fields) for later edits.
-export function open(home: string, key: string, trash = false, modified?: string) {
-  const file = filename(key, trash)
-  const path = pathIn(home, file)
+export function open(home: string, key: string, trash = false) {
+  const path = pathIn(home, filename(key, trash))
   if (!existsSync(path)) throw new NoteChanged(trash ? 'That note is not in the trash.' : 'Note missing. Check the list or trash.')
+  return readMarkdown(path, key, trash)
+}
+
+// Both callers check the path for links before reading. Keep the original
+// header (including any extra fields) for later edits.
+export function readMarkdown(path: string, key: string, trash: boolean, modified?: string) {
+  const file = filename(key, trash)
   const fileDate = () => modified ?? statSync(path, { bigint: true }).mtime.toISOString()
   const bytes = readFileSync(path)
   const stamp = version(bytes)
