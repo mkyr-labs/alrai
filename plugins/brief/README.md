@@ -35,11 +35,11 @@ Each list shows up to six entries, then the number left. Long lines are shortene
 
 ## Files and privacy
 
-Under `Documents/Alrai/brief/`, each `YYYY-MM-DD.md` holds the page itself. `brief.sqlite` holds the history dates, creation times, linked memory fact IDs, a hash of each generated memory line, settings and pending requests. The hash identifies unchanged lines so handwritten or edited bullets stay intact. Pages without saved links are left alone. `ALRAI_HOME` overrides the Alrai folder. The brief follows the local day from the computer clock, `alrai clock` or `ALRAI_NOW`.
+Under `Documents/Alrai/brief/`, each `YYYY-MM-DD.md` holds the page itself. `brief.sqlite` holds the history dates, creation times, Planner and memory links, Undo details, settings and pending requests. A hash identifies each unchanged generated line so handwritten or edited bullets stay intact. Pages without saved links are left alone. `ALRAI_HOME` overrides the Alrai folder. The brief follows the local day from the computer clock, `alrai clock` or `ALRAI_NOW`.
 
 Saved pages keep the schedule, to-dos, approval count and facts as they were that day. A later correction or expiry leaves the original wording intact. Only an explicit Forget record lets Daily brief remove a generated line. A missing or newly created memory database leaves saved pages intact.
 
-`today` and `show` check the requested page before showing it. Run `alrai brief history` to check every saved brief at once. Until that check, a file opened directly can still contain the old text. To exclude memory from future pages, omit `learned` from the section list.
+`today` and `show` check the requested day, including copies in the trash. The hub checks the selected day and the month visible in History. Run `alrai brief history` to check every saved brief at once. Until that check, a file opened directly can still contain the old text. To exclude memory from future pages, omit `learned` from the section list.
 
 ## Claude Code or Codex
 

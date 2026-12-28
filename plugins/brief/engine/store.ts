@@ -13,18 +13,20 @@ type Request = { id: string, summary: string, session?: string, turn?: string }
 type History = { day: string, created: string }
 const file = 'brief/brief.sqlite'
 
-function pathFor(home: string, day: string) {
+function pathFor(home: string, day: string, copy = '') {
   if (typeof day !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(day) || localDay(Date.parse(day + 'T12:00:00')) !== day)
     throw new Error('Choose a valid local date, like 2026-12-27.')
+  if (copy && !/^b[0-9a-f]{32}$/.test(copy)) throw new Error('Invalid brief in the trash.')
+  if (copy) return pathIn(home, `brief/.trash/${day}-${copy}.md`)
   return pathIn(home, 'brief/' + day + '.md')
 }
 
 export function show(home: string, day: string, db?: DatabaseSync): Page | null {
   const path = pathFor(home, day)
-  if (!existsSync(path)) return null
+  if (!db && !existsSync(path) && !existsSync(pathIn(home, file))) return null
   function load(store: DatabaseSync) {
     refresh(home, store, day)
-    return { day, markdown: readFileSync(path, 'utf8') }
+    return existsSync(path) ? { day, markdown: readFileSync(path, 'utf8') } : null
   }
   return db ? load(db) : write(home, load)
 }
@@ -56,23 +58,28 @@ export function write<T>(home: string, run: (db: DatabaseSync) => T) {
 
 // Check linked facts in one read. A page without links is never rewritten by guesswork.
 function refresh(home: string, db: DatabaseSync, from = '', through = from || '9999-12-31') {
-  const rows = db.prepare("SELECT day, learned FROM history WHERE learned != '[]' AND day BETWEEN ? AND ?")
-    .all(from, through)
+  // Undo keeps the generated line hashes for each copy in the trash, even if
+  // a new brief is created for the same day. Forget covers every copy.
+  const rows = db.prepare(`SELECT day, learned, '' AS copy FROM history WHERE learned != '[]' AND day BETWEEN ? AND ?
+    UNION ALL SELECT day, item.value, item.key FROM history, json_each(manual, '$.trash') item
+      WHERE day BETWEEN ? AND ? AND item.value != '[]'`).all(from, through, from, through)
   if (!rows.length) return
-  const days = rows.map(row => ({ day: String(row.day), saved: JSON.parse(String(row.learned)) as SavedLine[] }))
+  const days = rows.map(row => ({ day: String(row.day), copy: String(row.copy), saved: JSON.parse(String(row.learned)) as SavedLine[] }))
   const ids = days.flatMap(row => row.saved.flatMap(line => typeof line === 'string' ? [line] : line.ids))
   const memory = memoryDigest(home, now(home), ids)
   const forgotten = new Set(memory.forgotten)
   const live = new Map(memory.learned.map(f => [f.id, f.text]))
-  for (const { day, saved } of days) {
+  for (const { day, copy, saved } of days) {
     // Upgrade old ID-only links when their text is available. Otherwise wait for explicit Forget.
     if (!saved.some(line => typeof line === 'string' ? live.has(line) : line.ids.some(id => forgotten.has(id)))) continue
-    const path = pathFor(home, day)
+    const path = pathFor(home, day, copy)
     if (!existsSync(path)) continue
     const original = readFileSync(path, 'utf8')
     const updated = refreshLearned(original, saved, live, forgotten)
     if (updated.markdown !== original) save(path, updated.markdown)
-    db.prepare('UPDATE history SET learned=? WHERE day=?').run(JSON.stringify(updated.linked), day)
+    const links = JSON.stringify(updated.linked)
+    if (copy) db.prepare('UPDATE history SET manual=json_set(manual,?,json(?)) WHERE day=?').run('$.trash.' + copy, links, day)
+    else db.prepare('UPDATE history SET learned=? WHERE day=?').run(links, day)
   }
 }
 
@@ -95,7 +102,7 @@ export function view(home: string, at: string, day = localDay(at), month = day.s
     if (db) {
       refresh(home, db, from, through)
       if (!day.startsWith(month)) refresh(home, db, day)
-      for (const row of db.prepare("SELECT DISTINCT substr(day,1,7) AS month FROM history WHERE manual IS NOT 'skipped'").all())
+      for (const row of db.prepare("SELECT DISTINCT substr(day,1,7) AS month FROM history WHERE json_extract(manual,'$.skipped') IS NULL").all())
         months.add(String(row.month))
     }
     const days = db?.prepare('SELECT day FROM history WHERE day BETWEEN ? AND ? ORDER BY day DESC').all(from, through)
@@ -105,7 +112,7 @@ export function view(home: string, at: string, day = localDay(at), month = day.s
     const links = markdown && row ? pageLinks(markdown, JSON.parse(String(row.sources ?? '[]')), JSON.parse(String(row.learned ?? '[]'))) : {}
     return {
       day, month, months: [...months].sort().reverse(), days, markdown, links, settings: settings(db),
-      created: row ? String(row.created) : undefined, skipped: row?.manual === 'skipped',
+      created: row ? String(row.created) : undefined, skipped: Boolean(row?.manual && JSON.parse(String(row.manual)).skipped),
     }
   }
   return existsSync(pathIn(home, file)) ? write(home, load) : load()
@@ -132,7 +139,8 @@ export function create(home: string, at: string) {
     if (existsSync(pathFor(home, day))) return { day }
     const page = apply(db, home, at, { command: 'today', day }) as Page
     const token = id('b')
-    db.prepare('UPDATE history SET manual=? WHERE day=?').run(hash(token + page.markdown), day)
+    db.prepare("UPDATE history SET manual=json_set(coalesce(manual,'{}'),'$.token',?) WHERE day=?")
+      .run(hash(token + page.markdown), day)
     return { day, token }
   })
 }
@@ -140,12 +148,14 @@ export function create(home: string, at: string) {
 export function undo(home: string, day: string, token: string) {
   const path = pathFor(home, day)
   return write(home, db => {
-    const row = db.prepare('SELECT manual FROM history WHERE day=?').get(day)
-    if (!row?.manual || !existsSync(path) || row.manual !== hash(token + readFileSync(path, 'utf8')))
+    const row = db.prepare("SELECT json_extract(manual,'$.token') AS token FROM history WHERE day=?").get(day)
+    if (!row?.token || !existsSync(path) || row.token !== hash(token + readFileSync(path, 'utf8')))
       throw new Error('This brief has changed. It was left in place.')
     mkdirSync(pathIn(home, 'brief/.trash'), { recursive: true })
-    db.prepare("UPDATE history SET manual='skipped', learned='[]', sources=NULL WHERE day=?").run(day)
-    renameSync(path, pathIn(home, `brief/.trash/${day}-${id('b')}.md`))
+    const copy = id('b')
+    db.prepare(`UPDATE history SET manual=json_set(json_remove(manual,'$.token'),'$.skipped',1,?,json(learned)),
+      learned='[]', sources=NULL WHERE day=?`).run('$.trash.' + copy, day)
+    renameSync(path, pathFor(home, day, copy))
     return { day }
   })
 }
@@ -218,7 +228,9 @@ export function apply(db: DatabaseSync, home: string, at: string, proposal: Prop
   const existing = show(home, day, db)
   if (existing) return existing
   const { markdown, linked, sources } = makePage(home, at, current.sections, pending(day, db).length)
-  db.prepare('INSERT OR REPLACE INTO history(day,created,learned,sources) VALUES (?,?,?,?)')
+  db.prepare(`INSERT INTO history(day,created,learned,sources) VALUES (?,?,?,?)
+    ON CONFLICT(day) DO UPDATE SET created=excluded.created, learned=excluded.learned, sources=excluded.sources,
+      manual=json_remove(manual,'$.skipped','$.token')`)
     .run(day, at, JSON.stringify(linked), JSON.stringify(sources))
   save(pathFor(home, day), markdown)
   return { day, markdown }
