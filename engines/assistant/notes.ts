@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { addedDay, continuesReceipt, dayReply, display, ground, hasSchedule, itemWords, measureText, minor, period, quoted, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { addedDay, continuesReceipt, dayReply, display, ground, hasSchedule, itemWords, measureText, minor, needsDirection, period, quoted, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -201,6 +201,22 @@ export function parseNotes(data: Partial<Query> & {
   const when = line(picked?.when)
   const dayPhrase = when && quoted(message, when) && dayReply(when, input.at)
   const ready = input.pending.length === 1 && input.pending[0]
+  // The answer supplies direction only. Never copy a different amount,
+  // person or date over the original event, or classify a lookup as an answer.
+  const event = chosen ? input.context.facts.find(f => f.id === chosen) : ready
+  if (event && needsDirection(event) && picked && (picked.kind === 'income' || picked.kind === 'expense') &&
+      data.facts.length === 1 && !/[?？]/.test(message) && (!when || !quoted(message, when)) &&
+      (!/\d/.test(message) || chosen && correction) &&
+      (!picked.person || quoted(event.person, line(picked.person))) &&
+      (!picked.amount || minor(line(picked.amount)) === event.amount) && quoted(message, line(picked.quote))) {
+    const text = (picked.kind === 'income' ? 'Received from ' : 'Paid to ') + event.person + ' — ' +
+      display(event.amount, event.currency ?? '')
+    const about = input.context.pages.find(page => page.address === picked.about)?.address ?? event.about
+    notes.facts.push({ ...event, about, kind: 'payment', flow: picked.kind, text, quote: message, action: 'change',
+      validFrom: localDay(event.validFrom), validUntil: '', replaces: event.id, oldLine: '',
+      confidence: 1, reason: 'You confirmed who paid.' })
+    return notes
+  }
   // Date-only corrections refer to a single compatible open payment.
   // Never reverse a refund just because the classifier swapped flows.
   if (ready && ready.amount && ready.kind === 'payment' && correction && picked && dayPhrase &&
@@ -381,7 +397,7 @@ export function parseNotes(data: Partial<Query> & {
     if (checked?.intent === 'same' && f.action === 'repeat') checked.intent = 'repeat'
     if (!checked && flow && (intent === 'correction' || intent === 'same' || item.action === 'remove')) notes.paymentIssue = 'target'
     if (!checked && kind === 'sale') notes.paymentIssue ??= 'total'
-    if (checked?.kind === 'event' && flow && !f.quantity && f.action !== 'keep') notes.paymentIssue ??= 'amount'
+    if (checked?.kind === 'event' && flow && !checked.amount && !f.quantity && f.action !== 'keep') notes.paymentIssue ??= 'amount'
     if (checked && (disputed && !checked.person && checked.kind !== 'payment' && checked.kind !== 'rate' ||
         crossesPayment || f.action === 'keep' && checked.kind !== 'payment' && checked.action === 'add' ||
         kind === 'unpaid' && data.facts.some(other => other.kind === 'return' || other.kind === 'event') &&
@@ -398,7 +414,7 @@ export function parseNotes(data: Partial<Query> & {
   }
   const expected = transfers.filter(f => current(f) && !f.quantity &&
     !(f.action === 'keep' && notes.facts.some(item => item.kind === 'event' && item.flow && item.quote === f.quote)))
-  if (expected.length > notes.facts.filter(f => f.kind === 'payment' || f.kind === 'undated').length) {
+  if (expected.length > notes.facts.filter(f => f.kind === 'payment' || f.kind === 'undated' || needsDirection(f)).length) {
     notes.paymentIssue ??= 'details'
   }
   const fresh = data.facts.filter(f => current(f) && f.action !== 'repeat')
@@ -415,18 +431,20 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
   const { today, context, message, recent, currency } = input
   const known = context.facts.map(({ about, key, kind, text, person, flow, validFrom, amount }, i) =>
     ({ id: String(i + 1), about, key: flow ? '' : key, kind, flow, person, text,
-      day: flow && kind !== 'undated' ? localDay(validFrom) : undefined,
+      day: (flow || kind === 'event' && amount) && kind !== 'undated' ? localDay(validFrom) : undefined,
       ...(flow === 'income' && amount?.startsWith('-') && { returned: true }) }))
   const pending = input.confirmations ?? []
   const payments = pending.map((s, i) => ({ id: String(i + 1), payment: s.afterText, countedOnce: s.status === 'repeat' }))
   const data = { today, currency, pages: context.pages, known, recent: recent.slice(-3), message,
     ...(payments.length && { payments }) }
   const decision = choice('same', 'new', 'unclear')
+  const direction = context.facts.some(needsDirection) ?
+    'For an explicit answer about who paid, return income or expense with the unconfirmed event ID in replaces.\n' : ''
   const prompt = pending.length ? instruction + 'For each possible duplicate in payments use same or new only for an explicit answer about that payment, otherwise unclear. Keep separate facts and corrections in facts.\n' : instruction
   const shape = !pending.length ? schema : object({ ...schema.properties, ...(pending.length === 1
     ? { confirmation: decision }
     : { confirmations: { type: 'array', items: object({ id: string, decision }) } }) })
-  const labels = JSON.parse(await ai.complete('memory', prompt + JSON.stringify(data), shape, signal))
+  const labels = JSON.parse(await ai.complete('memory', prompt + direction + JSON.stringify(data), shape, signal))
   if (input.trace) input.trace.labels = structuredClone(labels)
   const notes = parseNotes(labels, input)
   if (pending.length && !notes.secret) {

@@ -11,6 +11,19 @@ export function quoted(message: string, quote: string) {
   return !!phrase && (' ' + words(message) + ' ').includes(' ' + phrase + ' ')
 }
 
+// Keep punctuation here. “Canva, paid 25” is a bill label, while
+// “Canva paid 25” could put the named party on either side of the transfer.
+function ambiguousPayer(source: string, party: string) {
+  const name = party.toLowerCase()
+  const text = source.toLowerCase()
+  const start = text.indexOf(name)
+  if (start < 0 || start && /[\p{L}\p{N}]/u.test(text[start - 1]!)) return false
+  const rest = text.slice(start + name.length)
+  if (!/^\s+(?:(?:has )?paid|bezahlte|zahlte|hat\b[^.!?;]*?\b(?:bezahlt|gezahlt)|a payé|pagó|ha pagado|ha pagato|pagou|betaalde|heeft\b[^.!?;]*?\bbetaald)(?!\p{L})/u.test(rest)) return false
+  const tokens = (text.slice(0, start) + rest).match(/\p{L}+/gu)
+  return !tokens?.some(w => /^(?:i|we|me|us|ich|wir|mich|mir|uns|je|j|moi|nous|m|yo|nosotros|nosotras|mí|nos|io|noi|mi|ci|eu|nós|mim|ik|wij|mij|ons)$/.test(w))
+}
+
 // Verify the connection between a named payment and its continuation
 // on both new messages and older receipts whose payer was omitted.
 export function continuesReceipt(message: string, lead: string, tail: string, at: string) {
@@ -482,6 +495,15 @@ export function ground(item: Observation, input: Source) {
       item.text = body + (values.some(n => n.amount === item.amount) ? '' : ' — ' + display(item.amount, item.currency ?? ''))
     }
     if (input.returned) item.amount = String(-BigInt(item.amount))
+    if (item.kind === 'payment' && item.validFrom && item.flow === 'expense' && item.action === 'add' && item.person &&
+        ambiguousPayer(input.singleFact ? message : item.quote, stated ?? item.person)) {
+      // As with a missing amount, keep a dated event until the member answers.
+      item.kind = 'event'
+      item.action = 'none'
+      item.flow = null
+      item.key = ['direction', item.validFrom, item.person, item.amount, item.currency].join(' ')
+      item.text = item.validFrom + ' — direction unconfirmed: ' + receiptDescription(item.quote, item.validFrom, at)
+    }
   }
   return item
 }

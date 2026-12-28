@@ -2633,8 +2633,12 @@ replay('Hana payments and lookups', 17, async (t, check) => {
   const jonas = 'Jonas Keller paid his 25 for discord this morning'
   const first = await send(august(10), jonas, [fact(jonas, '25', 'Jonas Keller', 'expense', 'this morning',
     { action: 'new', about: discord, text: 'Jonas Keller paid 25 for his Discord membership.' })], { scope: 'topic' })
-  check('11 ambiguous recipient follows label', memory.facts()[0]?.flow === 'expense', memory.facts()[0]?.flow)
-  check('11 new card', first.answer.includes('Waiting for your OK') && memory.suggestions().length === 1)
+  check('11 clarify before filing', first.answer.endsWith('Did Jonas Keller pay you, or did you pay Jonas Keller?') &&
+    !memory.suggestions().length && !memory.facts().some(f => f.flow), first.answer)
+  const reply = 'He paid me'
+  await send(august(10), reply, k => [fact(reply, '', 'Jonas Keller', 'income', '',
+    { action: 'correction', replaces: k.find(f => f.person === 'Jonas Keller')?.id })])
+  check('11 confirmed income', memory.suggestions()[0]?.about === hanaIncome && memory.facts()[0]?.flow === 'income')
   accept()
   const juni = 'Juni paid me 90 for her chart review yesterday'
   await send(august(11), juni, [fact(juni, '90', 'Juni', 'income', 'yesterday', { action: 'new', currency: 'EUR', about: chart })],
@@ -2702,7 +2706,7 @@ replay('Hana payments and lookups', 17, async (t, check) => {
     { operation: 'income', scope: 'topic', matches: [1, 2, 3, 5, 8, 9, 11, 12, 13, 14, 15, 16, 18, 19, 20] },
     k => marker('INCOME', '', 'all', { total: true, matches: k.filter(f => ['Tom', 'Sophie', 'Elif', 'Jonas Keller', 'the broker'].includes(f.person!)).map(f => f.id) }), 'exam')
   both(check, '111 overview ignores partial picks', all, includes('Ruben', '1,200', '600', 'broker', august(16), august(17), 'Money'))
-  both(check, '111 consistent with label', all, includes('To Jonas Keller'))
+  both(check, '111 confirmed direction', all, includes('From Jonas Keller'))
   both(check, '111 every stored payment once', all, s => s.match(/^• /gm)?.length === memory.facts().filter(f => f.flow).length)
   both(check, '112', await send(august(23), 'Wann hat Mira Adler bezahlt und wie viel?', [],
     { operation: 'recall', scope: 'party', language: 'de', subject: 'Mira Adler', matches: [1] },
@@ -2920,30 +2924,81 @@ replay('r6-last cross-session repeats', 9, async (t, check) => {
 replay('r6-dir terse bills and explicit recipients', 24, async (t, check) => {
   const cases = [
     ['I paid Jonas 25 EUR', 'Jonas'], ['Jonas: paid 25 EUR for the photos', 'Jonas'],
-    ['Canva paid 25 EUR today', 'Canva'], ['Canva, paid 25 EUR', 'Canva'], ['Canva - paid 25 EUR', 'Canva'],
-    ['Jonas paid 25 EUR for my train ticket', 'Jonas'], ['Jonas paid the printer 25 EUR for me', 'Jonas'],
+    ['Canva paid 25 EUR today', 'Canva', 'ask'], ['Canva, paid 25 EUR', 'Canva'], ['Canva - paid 25 EUR', 'Canva'],
+    ['Jonas paid 25 EUR for my train ticket', 'Jonas', 'ask'], ['Jonas paid the printer 25 EUR for me', 'Jonas'],
     ['Jonas paid 25 EUR, I sent it this morning', 'Jonas'], ['Jonas paid by me, 25 EUR', 'Jonas'],
-    ['Paid Jonas 25 EUR', 'Jonas'], ['Rent paid 25 EUR', 'Rent'], ['Landlord paid 25 EUR rent', 'Landlord'],
-    ['Jonas paid back 25 EUR', 'Jonas'], ['Jonas paid out 25 EUR commission', 'Jonas'],
+    ['Paid Jonas 25 EUR', 'Jonas'], ['Rent paid 25 EUR', 'Rent', 'ask'], ['Landlord paid 25 EUR rent', 'Landlord', 'ask'],
+    ['Jonas paid back 25 EUR', 'Jonas', 'ask'], ['Jonas paid out 25 EUR commission', 'Jonas', 'ask'],
     ['Jonas paid in full, 25 EUR from me', 'Jonas'], ['Jonas paid me 25 EUR', 'Jonas', 'income'],
     ['Jonas has been paid 25 EUR', 'Jonas'], ['Today Jonas paid me 25 EUR', 'Jonas', 'income'],
-    ['Jonas m’a payé 25 EUR', 'Jonas', 'income'], ['Tina paid us 25 EUR', 'Tina', 'income'], ['Rent paid 900', 'Rent'], ['Jonas paid 25 EUR today', 'Jonas', 'income', 'income']
+    ['Jonas m’a payé 25 EUR', 'Jonas', 'income'], ['Tina paid us 25 EUR', 'Tina', 'income'], ['Rent paid 900', 'Rent', 'ask'], ['Jonas paid 25 EUR today', 'Jonas', 'income', 'income']
   ] as const
   const bill = (q: string, name: string, amount: string, kind = 'expense') =>
     r6(q, name, amount, { kind, about: 'map:finance/expenses' })
   for (const [q, name, expected = 'expense', kind] of cases) {
     const { memory, send } = trial(t)
-    await send(20, q, [bill(q, name, q.includes('900') ? '900' : '25', kind)])
-    check(q, memory.facts()[0]?.flow === expected, memory.facts()[0]?.flow)
+    const { answer } = await send(20, q, [bill(q, name, q.includes('900') ? '900' : '25', kind)])
+    check(q, expected === 'ask' ? answer.includes('Did ' + name + ' pay you') && !memory.facts().some(f => f.flow)
+      : memory.facts()[0]?.flow === expected, [answer, memory.facts()[0]?.flow])
   }
   for (const [a, b, directions] of [
-    [bill('Canva paid 25 EUR', 'Canva', '25'), bill('Adobe paid 60 EUR', 'Adobe', '60'), 'expense,expense'],
+    [bill('Canva paid 25 EUR', 'Canva', '25'), bill('Adobe paid 60 EUR', 'Adobe', '60'), 'ask'],
     [r6('Jonas paid me 25 EUR', 'Jonas', '25'), bill('I paid Jonas 30 EUR', 'Jonas', '30'), 'expense,income']
   ] as const) {
     const { memory, send } = trial(t)
-    await send(20, a.quote + ' and ' + b.quote, [a, b])
-    check(a.quote, memory.facts().map(f => f.flow).sort().join() === directions)
+    const { answer } = await send(20, a.quote + ' and ' + b.quote, [a, b])
+    check(a.quote, directions === 'ask' ? includes('Did Canva', 'Did Adobe')(answer) && !memory.facts().some(f => f.flow)
+      : memory.facts().map(f => f.flow).sort().join() === directions, answer)
   }
+})
+
+replay('r6-direction payer questions and answers', 22, async (t, check) => {
+  for (const [phrase, firstPerson] of [
+    ['paid 25 EUR', 'we got the receipt'], ['hat 25 EUR bezahlt', 'ich habe den Beleg'],
+    ['a payé 25 EUR', 'nous avons la facture'], ['pagó 25 EUR', 'yo tengo el recibo'],
+    ['ha pagato 25 EUR', 'io ho la ricevuta'], ['pagou 25 EUR', 'nós temos o recibo'],
+    ['heeft 25 EUR betaald', 'wij hebben de bon']
+  ] as const) {
+    const prompt = 'Elif ' + phrase
+    for (const q of [prompt, prompt + ', ' + firstPerson]) {
+      const { memory, send } = trial(t)
+      const { answer } = await send(20, q, [r6(q, 'Elif', '25', { kind: 'expense' })])
+      check(q, q === prompt ? answer.includes('Did Elif pay you') && !memory.suggestions().length :
+        memory.facts()[0]?.flow === 'expense', answer)
+    }
+  }
+  for (const flow of ['expense', 'income']) {
+    const { memory, send, accept } = trial(t)
+    const q = 'Elif hat 25 EUR bezahlt'
+    const labels = [r6(q, 'Elif', '25', { kind: 'expense', about: 'map:finance/expenses' })]
+    await send(20, q, labels)
+    const repeat = await send(20, q, labels)
+    check(flow + ' ask once', !repeat.answer.includes('Did Elif') && !memory.facts().some(f => f.flow), repeat.answer)
+    const reply = flow === 'income' ? 'She paid me' : 'I paid her'
+    await send(21, reply, [fact(reply, '', '', flow)])
+    accept()
+    const rows = memory.facts()
+    check(flow + ' original receipt', rows.length === 1 && rows[0]?.flow === flow && rows[0].amount === '2500' &&
+      rows[0].currency === 'EUR' && rows[0].person === 'Elif' && rows[0].text.includes('2027-05-20'), rows)
+  }
+
+  const { memory, send } = trial(t)
+  const q = 'Maya paid 25 EUR yesterday'
+  await send(20, q, [fact(q, '25', 'Maya', 'expense', 'yesterday')])
+  for (const op of ['income', 'expense']) {
+    const result = await send(20, 'List my ' + op + ' payments', [], { operation: op, scope: 'all' },
+      marker(op.toUpperCase(), '', 'all'), 'lookup')
+    check(op + ' excludes unclear payment', !result.answer.includes('Maya') && !result.answer.includes('25'), result.answer)
+  }
+  const other = 'Maya paid me 25 EUR today'
+  await send(21, other, k => [fact(other, '25', 'Maya', 'income', 'today', { action: 'new', replaces: k[0]?.id })])
+  check('new payment cannot answer for the earlier day', memory.facts().some(f => !f.flow && f.person === 'Maya') &&
+    memory.facts().some(f => f.flow === 'income' && localDay(f.validFrom) === '2027-05-21'), memory.facts())
+  const later = 'For the earlier one, I paid Maya'
+  await send(21, later, k => [fact(later, '', 'Maya', 'expense', '',
+    { action: 'correction', replaces: k.find(f => f.person === 'Maya' && !f.flow)?.id })])
+  check('confirm original by ID', memory.facts().some(f => f.flow === 'expense' &&
+    localDay(f.validFrom) === '2027-05-19') && memory.facts().length === 2, memory.facts())
 })
 
 replay('r6-land pending to paid by ID', 11, async (t, check) => {

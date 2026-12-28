@@ -66,6 +66,11 @@ export interface Snapshot {
   revision: string
 }
 
+type Transfer = Pick<Fact, 'kind' | 'amount' | 'flow' | 'person'>
+export function needsDirection(f: Transfer): f is Transfer & { kind: 'event', amount: string, person: string } {
+  return f.kind === 'event' && !!f.amount && !f.flow && !!f.person
+}
+
 const duplicateQuestion = 'Is this the same '
 function notice(turn: Turn, line: string) {
   turn.notice = turn.notice ? turn.notice + '\n' + line : line
@@ -381,7 +386,7 @@ export class Memory {
       if (recent.length === 6) break
     }
     return recent.map(t => ({ id: t.id, at: t.at, day: localDay(t.at), user: t.user.slice(-1000),
-      answer: t.notice?.startsWith(duplicateQuestion) ? t.notice : t.answer.slice(-1000) }))
+      answer: t.notice?.startsWith(duplicateQuestion) || t.notice?.startsWith('Did ') ? t.notice : t.answer.slice(-1000) }))
   }
 
   // Only open questions use beforeText for structured fields. The
@@ -569,18 +574,20 @@ export class Memory {
   }
 
   private observe(turn: Turn, item: Observation, context: Context, map: Page[]) {
+    if (!quoted(turn.user, item.quote)) return
+    const all = this.facts(true)
+    const confirmed = item.kind === 'payment' && item.action === 'change' &&
+      all.find(f => f.id === item.replaces && !f.validUntil && needsDirection(f) && context.facts.some(c => c.id === f.id))
     // A subject page can describe a client or service. File the receipt
     // itself on the member's unique Income page when one exists.
-    if (item.kind === 'payment' && item.flow === 'income' && !item.amount?.startsWith('-') && item.action === 'add') {
+    if (item.kind === 'payment' && item.flow === 'income' && !item.amount?.startsWith('-') && (item.action === 'add' || confirmed)) {
       const income = map.filter(p => p.address.endsWith('/income'))
       if (income.length === 1) item.about = income[0]!.address
     }
     const about = mapPath(item.about)
-    if (!quoted(turn.user, item.quote)) return
     const at = turn.at
     const start = item.validFrom && item.validFrom !== localDay(at) ? midnight(item.validFrom) : at
     const end = item.validUntil ? midnight(item.validUntil) : null
-    const all = this.facts(true)
     const payment = item.kind === 'payment' || item.kind === 'undated'
     const day = localDay(start)
     // Schedule changes require a matching Map statement and approval.
@@ -590,8 +597,8 @@ export class Memory {
     const selected = schedule && item.action === 'change' ? context.facts.find(f =>
       f.id === item.replaces && f.about === about && !f.flow)?.text || item.oldLine : ''
     const current = all.filter(f => f.about === about && (!f.validUntil || !payment && f.validUntil > start))
-    let target = !schedule ? current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id) &&
-      ((!!f.flow || f.kind === 'payment' || f.kind === 'undated') === payment || payment && (f.kind === 'event' || f.kind === 'unpaid'))) : undefined
+    let target = confirmed || (!schedule ? current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id) &&
+      ((!!f.flow || f.kind === 'payment' || f.kind === 'undated') === payment || payment && (f.kind === 'event' || f.kind === 'unpaid'))) : undefined)
     const change = !schedule && (item.action === 'change' || item.action === 'remove')
     const additional = item.action === 'add' && !target
     let key = target?.key ?? normalize(item.key)
@@ -659,6 +666,7 @@ export class Memory {
         turn.id, at, effective, end, item.confidence, at,
         item.amount ?? null, item.currency ?? null, item.flow ?? null, item.person ?? null, item.role ?? null)
 
+    if (needsDirection(item)) notice(turn, 'Did ' + item.person + ' pay you, or did you pay ' + item.person + '?')
     // Keep incidental events in the timeline without asking the member
     // to maintain a Map page for each observation.
     if (item.kind === 'undated' || item.action === 'none' || !schedule && !prior &&

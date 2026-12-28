@@ -1,6 +1,6 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, itemWords, lookupText, Memory, period, possibleTotal, quoted, traceTurn, unknownPrice, verifyAmount, withoutParty,
+import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, itemWords, lookupText, Memory, needsDirection, period, possibleTotal, quoted, traceTurn, unknownPrice, verifyAmount, withoutParty,
   type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, safeReply } from './replies.ts'
@@ -107,7 +107,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const ai = provider ?? selectedProvider()
   const facts = memory.facts()
   const currency = currencyFor(facts)
-  const pending = facts.filter(f => f.flow && f.turn === history.at(-1)?.id)
+  const pending = facts.filter(f => f.flow && f.turn === history.at(-1)?.id ||
+    needsDirection(f) && history.some(t => t.id === f.turn && t.user === history.at(-1)?.user))
   for (const f of pending) {
     if (!context.facts.some(known => known.id === f.id)) context.facts.push(f)
   }
