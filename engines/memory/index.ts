@@ -17,6 +17,7 @@ export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { continuesReceipt, ground, quoted, statedAmount } from './details.ts'
+export { itemWords } from './items.ts'
 export { hasSchedule } from './statements.ts'
 export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, minor, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
 export { period, lookupText, dayReply, addedDay } from './dates.ts'
@@ -57,7 +58,8 @@ function datedKey(key: string, day: string) {
   return key.replace(/^(\S+ )\d{4}-\d\d-\d\d /, (_, flow) => flow + day + ' ')
 }
 
-type Receipt = Pick<Fact, 'text' | 'flow' | 'currency' | 'amount' | 'person'> & { when?: string, quote?: string }
+type Receipt = Pick<Fact, 'text' | 'flow' | 'currency' | 'amount' | 'person' | 'role'> & { when?: string, quote?: string }
+type StoredReceipt = Receipt & Pick<Fact, 'kind' | 'validFrom'> & { validUntil?: string | null }
 export interface Snapshot {
   map: Page[]
   versions: Fact[]
@@ -81,20 +83,17 @@ function paymentKey(item: Receipt, day: string) {
 
 // Compare the item, not the entire sentence. A date, a greeting or a
 // different verb is not evidence that a second transaction took place.
-function sameReceipt(f: Fact, item: Receipt, day: string, together = false) {
-  if (f.kind !== 'payment' || f.validUntil || f.flow !== item.flow || f.amount !== item.amount ||
-      f.currency !== item.currency || localDay(f.validFrom) !== day) return false
+function sameReceipt(f: StoredReceipt, item: Receipt, day: string, together = false) {
+  if (f.kind !== 'payment' || f.validUntil || f.flow !== item.flow || f.amount !== item.amount || f.currency !== item.currency) return false
   if (f.person && item.person && normalize(f.person) !== normalize(item.person)) return false
   const person = item.person || f.person
   if (person && (!quoted(f.person || f.text, person) || !quoted(item.person || item.text, person))) return false
   function parts(line: Receipt) {
     const body = withoutParty(line.text.replace(/\b\d{4}-\d\d-\d\d\b/g, ''), line.when)
     const amount = numbers(body).find(n => n.amount === line.amount?.replace(/^-/, ''))
-    const after = amount ? body.slice(body.indexOf(amount.raw) + amount.raw.length) : ''
+    const after = amount ? body.slice(amount.index + amount.raw.length) : ''
     const omit = [person, line.currency].join(' ')
-    const words = itemWords(after, omit)
-    const digits = numbers(after).map(n => n.raw)
-    return { words, digits, full: itemWords(body, omit) }
+    return { words: itemWords(after, omit), digits: numbers(after).map(n => n.raw), full: itemWords(body, omit) }
   }
   const a = parts(f), b = parts(item)
   const differs = (x: string[], y: string[]) => x.some(w => !y.includes(w))
@@ -102,8 +101,7 @@ function sameReceipt(f: Fact, item: Receipt, day: string, together = false) {
   if (a.words.length && b.words.length && differs(a.words, b.words) && differs(b.words, a.words)) return false
   if (together && a.full.join() !== b.full.join()) return false
   if (!person && differs(a.full, b.full) && differs(b.full, a.full)) return false
-  // A standalone label can omit a qualifier from the member's clause.
-  // Compare that clause too, without treating it as the card text.
+  if (localDay(f.validFrom) !== day) return person || a.full.some(w => b.full.includes(w)) ? 'other-day' : false
   if (item.quote && differs(parts({ ...item, text: item.quote }).full, a.full)) return 'ask'
   return a.full.join() === b.full.join() && a.digits.join() === b.digits.join() ? true : 'ask'
 }
@@ -266,7 +264,9 @@ export class Memory {
   }
 
   suggestions(): Suggestion[] {
-    return this.db.prepare("SELECT * FROM suggestions WHERE status IN ('pending','unclear') ORDER BY rowid").all() as unknown as Suggestion[]
+    const rows = this.db.prepare("SELECT * FROM suggestions WHERE status IN ('pending','unclear') ORDER BY rowid").all()
+    for (const s of rows) if (s.status === 'unclear') s.beforeText = ''
+    return rows as unknown as Suggestion[]
   }
 
   // Keep the original transcript intact. Only outstanding proposals
@@ -371,20 +371,23 @@ export class Memory {
       answer: t.notice?.startsWith(duplicateQuestion) ? t.notice : t.answer.slice(-1000) }))
   }
 
-  // Keep each candidate's scoped wording and a reference to the real
-  // payment. Neither a question nor a repeat creates a second fact.
+  // Only open questions use beforeText for structured fields. The
+  // original fact remains linked for Forget even after a card edit.
   confirmations(session: string): Suggestion[] {
     return this.db.prepare(`SELECT * FROM suggestions WHERE source=? AND status IN ('unclear','repeat')
       ORDER BY rowid`).all('chat:' + session) as unknown as Suggestion[]
   }
 
   private checkReceipt(turn: Turn, item: Observation, prior: Fact, ask: boolean) {
-    const who = prior.person ? (prior.flow === 'expense' ? ' to ' : ' from ') + prior.person : ''
-    const question = duplicateQuestion + display(prior.amount!, prior.currency ?? '') + who + ' as before, or a new payment?'
-    const reason = question + ' Only add it if it is a separate payment.'
+    const { person, amount, currency, flow, role, validFrom } = item
+    const who = person ? (flow === 'expense' ? ' to ' : ' from ') + person : ''
+    const question = duplicateQuestion + display(amount!, currency ?? '') + who + ' as before, or a new payment?'
+    const snapshot = JSON.stringify({ amount, currency, person, flow, role, validFrom: midnight(validFrom || localDay(turn.at)) })
+    if (ask && this.confirmations(turn.session).some(s => s.status === 'unclear' &&
+        s.beforeText === snapshot && s.afterText === item.text)) return prior.id
     this.db.prepare(`INSERT INTO suggestions(id,fact,about,action,beforeText,afterText,reason,source,turn,correction,status)
-      VALUES (?,?,?,'add','',?,?,?,?,0,?)`).run(id('p'), prior.id, prior.about, item.text, reason, 'chat:' + turn.session,
-        turn.id, ask ? 'unclear' : 'repeat')
+      VALUES (?,?,?,'add',?,?,?,?,?,0,?)`).run(id('p'), prior.id, item.about, snapshot, item.text, question,
+        'chat:' + turn.session, turn.id, ask ? 'unclear' : 'repeat')
     if (ask) notice(turn, question)
     else {
       this.reinforce(prior, item, turn.at)
@@ -393,21 +396,22 @@ export class Memory {
     return prior.id
   }
 
-  // Convert the selected question to an ordinary proposal in the same
-  // transaction. The original amount, direction and day were validated
-  // on the source turn, which can be days before this answer.
+  private candidate(s: Suggestion): StoredReceipt {
+    const fields = s.beforeText ? JSON.parse(s.beforeText) : this.db.prepare('SELECT * FROM facts WHERE id=?').get(s.fact)
+    return { ...fields, kind: 'payment', text: s.afterText }
+  }
+
   private separatePayment(s: Suggestion, turn?: Turn) {
     const next = id('f')
     const at = turn?.at ?? now(this.home)
     const source = turn?.id ?? s.turn
-    const day = s.afterText.slice(0, 10)
-    const prior = this.db.prepare('SELECT * FROM facts WHERE id=?').get(s.fact) as unknown as Fact
-    const key = paymentKey(prior, day) + ' ' + next
+    const prior = this.candidate(s)
+    const key = paymentKey(prior, localDay(prior.validFrom)) + ' ' + next
     this.db.prepare(`INSERT INTO facts(id,about,key,kind,text,source,turn,created,validFrom,confidence,lastSeen,explicit,
       amount,currency,flow,person,role) VALUES (?,?,?,'payment',?,?,?,?,?,1,?,1,?,?,?,?,?)`)
-      .run(next, s.about, key, s.afterText, s.source, source, at, midnight(day), at, prior.amount!, prior.currency!,
-        prior.flow!, prior.person!, prior.role!)
-    this.db.prepare(`UPDATE suggestions SET status='pending', fact=?, turn=?, reason=?, mentioned=0 WHERE id=?`)
+      .run(next, s.about, key, s.afterText, s.source, source, at, prior.validFrom, at, prior.amount!, prior.currency ?? null,
+        prior.flow!, prior.person ?? null, prior.role ?? null)
+    this.db.prepare(`UPDATE suggestions SET status='pending', beforeText='', fact=?, turn=?, reason=?, mentioned=0 WHERE id=?`)
       .run(next, source, 'You confirmed a separate payment.', s.id)
     this.db.prepare('INSERT OR IGNORE INTO mentions SELECT turn,? FROM summaries WHERE turn IN (?,?)').run(next, s.turn, source)
     return next
@@ -428,21 +432,21 @@ export class Memory {
         }
         continue
       }
-      const prior = this.db.prepare('SELECT * FROM facts WHERE id=?').get(s.fact) as unknown as Fact
-      // Only remove an echo of this payment. A corrected amount, another
-      // item or another party in the same answer still goes through observe.
+      const prior = this.candidate(s)
+      const day = localDay(prior.validFrom)
       const echo = notes.facts.findIndex(f => f.kind === 'payment' && f.action !== 'remove' &&
-        (f.replaces === prior.id || !f.replaces && f.person === prior.person) &&
-        sameReceipt(prior, f, f.validFrom || localDay(turn.at)))
+        (f.replaces === s.fact || !f.replaces && f.person === prior.person) &&
+        (!f.when || f.validFrom === day) && sameReceipt(prior, f, day))
       if (echo !== -1) notes.facts.splice(echo, 1)
       if (choice === 'new') {
         const next = this.separatePayment(s, turn)
         turn.links.push('memory:' + next, s.about)
-      } else if (notes.facts.some(f => f.replaces === prior.id)) {
+      } else if (notes.facts.some(f => f.replaces === s.fact)) {
         this.db.prepare('DELETE FROM suggestions WHERE id=?').run(s.id)
       } else {
         this.db.prepare("UPDATE suggestions SET status='repeat' WHERE id=?").run(s.id)
-        counted(turn, prior)
+        const active = this.facts().find(f => f.id === s.fact)
+        if (active) counted(turn, active)
       }
     }
     if (reminder) notice(turn, "I haven't added it yet.")
@@ -529,8 +533,6 @@ export class Memory {
     let key = target?.key ?? normalize(item.key)
     if (payment && change && !target) return
     if (payment) {
-      // A receipt and a price can share a subject, currency and amount.
-      // Repeated reports of the same event reinforce its own entry.
       if (item.kind === 'payment' && item.action !== 'remove') {
         item.text = day + ': ' + receiptDescription(item.text, day, at)
       }
@@ -540,21 +542,21 @@ export class Memory {
     const same = current.find(f => f.key === key && f.kind === item.kind &&
       !(f.person && item.person && normalize(f.person) !== normalize(item.person)))
     if (item.kind === 'payment' && item.action !== 'remove') {
-      // A repeated ID may have been picked even when the member added
-      // information. Only a clear repeat can skip the question.
-      const candidates = target ? [target] : all
       let possible: Fact | undefined
-      for (const f of candidates) {
+      for (const f of target ? [target] : all) {
         const match = sameReceipt(f, item, day, f.turn === turn.id)
-        if (match === true) return this.checkReceipt(turn, item, f, false)
-        if (match) possible ??= f
+        if (change && f === target) {
+          if (f.kind === 'payment' && item.intent === 'detail' && !match) return this.checkReceipt(turn, item, f, true)
+          if (match === true) return this.checkReceipt(turn, item, f, false)
+          break
+        }
+        if (!match) continue
+        if (match !== 'other-day' && (item.intent === 'same' || match === true && !item.intent))
+          return this.checkReceipt(turn, item, f, false)
+        possible ??= f
       }
-      if (possible) return this.checkReceipt(turn, item, possible, !item.reportedRepeat)
-      if (target?.kind === 'payment' && !change) {
-        // A repeat label cannot merge two clearly different items.
-        target = undefined
-        item.action = 'add'
-      }
+      if (possible) return this.checkReceipt(turn, item, possible, true)
+      if (target?.kind === 'payment' && !change) { target = undefined; item.action = 'add' }
     }
     const prior = target ??
       current.find(f => !payment && f.kind === item.kind && normalize(f.text) === normalize(item.text)) ??
@@ -686,7 +688,6 @@ export class Memory {
   }
 
   private retireRejected(id: string) {
-    this.db.prepare("DELETE FROM suggestions WHERE fact=? AND status IN ('unclear','repeat')").run(id)
     this.db.prepare('UPDATE facts SET validUntil=validFrom, profile=0 WHERE id=?').run(id)
     // Skip superseded proposals, but restore the nearest version kept
     // without a Map proposal just as we would an approved one.
@@ -711,7 +712,7 @@ export class Memory {
 
   decide(key: string, decision: 'accept' | 'reject', edited?: string) {
     const change = transaction(this.db, () => {
-      const s = this.suggestions().find(v => v.id === key)
+      const s = this.db.prepare("SELECT * FROM suggestions WHERE id=? AND status IN ('pending','unclear')").get(key) as unknown as Suggestion
       if (!s) throw new Error('No pending suggestion with that ID.')
       if (s.status === 'unclear') {
         if (decision === 'reject') {
@@ -794,9 +795,9 @@ export class Memory {
 
   forget(key: string) {
     transaction(this.db, () => {
-      const fact = this.db.prepare('SELECT id,turn FROM facts WHERE id=?').get(key)
+      const fact = this.db.prepare('SELECT id,turn,amount FROM facts WHERE id=?').get(key)
       if (!fact) throw new Error('Unknown fact.')
-      forgetTrace(this, key, String(fact.turn))
+      forgetTrace(this, key, String(fact.turn), String(fact.amount ?? '').replace(/^-/, ''))
       this.db.prepare("INSERT OR IGNORE INTO state(name,value) VALUES ('forgotten:' || ?, '1')").run(key)
       // Keep the original transcript visible to the member. Never feed these turns back to a model.
       this.db.prepare(`INSERT OR IGNORE INTO state(name,value)

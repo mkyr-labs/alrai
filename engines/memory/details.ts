@@ -45,7 +45,7 @@ const tens = 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.sp
 function quantityIn(quote: string, label: string) {
   const count = /^\d{1,9}$/.test(label) ? Number(label) : small.indexOf(label.toLowerCase())
   if (count < 1) return
-  if (numbers(quote).some(n => n.raw === String(count) && !n.unit)) return count
+  if (numbers(quote).some(n => n.amount === count + '00' && !n.unit)) return count
   const spelled = count < 20 ? small[count]! : count < 100
     ? [tens[Math.floor(count / 10)], count % 10 && small[count % 10]].filter(Boolean).join(' ') : ''
   if (quoted(quote, spelled) || count === 1 && /\ban?\b/i.test(quote)) return count
@@ -128,29 +128,9 @@ export function ground(item: Observation, input: Source) {
     item.quote = item.text = message
   }
   if (!quoted(message, item.quote)) return
-  // A currency correction sometimes arrives as an addition. Require
-  // the old AND new units, one amount and one matching payer/receipt.
-  if (item.kind === 'payment' && amount && item.currency && item.person && !item.when &&
-      item.action !== 'remove' && numbers(item.quote).length === 1 && quoted(item.quote, item.person)) {
-    const units = new Set(item.quote.match(/[£€$]|\p{L}+/gu)?.map(w => currencyReply(w, input.knownCurrencies)).filter(Boolean))
-    const code = item.currency.toUpperCase()
-    const matches = units.size === 2 && units.has(code) ? context.facts.filter(f =>
-      f.kind === 'payment' && f.amount === amount && f.flow === item.flow && f.currency && f.currency !== code &&
-      units.has(f.currency) && f.person && quoted(item.quote, f.person)) : []
-    if (matches.length === 1 && (!item.replaces || item.replaces === matches[0]!.id)) {
-      item.replaces = matches[0]!.id
-      item.action = 'change'
-      input = { ...input, correction: true }
-    }
-  }
-  // A suggested ID is evidence for a correction only when it points
-  // to a compatible transfer. A rate and a refund are separate events.
-  let transfer = item.action === 'add' ? undefined : context.facts.find(f =>
-    f.flow &&
-    (item.replaces ? f.id === item.replaces : input.correction && item.oldLine && f.text === item.oldLine))
-  if (item.kind === 'payment' && item.amount && (!transfer || transfer.kind === 'event')) {
-    transfer = openReceipt(item, input)
-  }
+  let transfer = item.action === 'add' ? undefined : context.facts.find(f => f.flow &&
+    (item.replaces ? f.id === item.replaces : input.correction && f.text === item.oldLine))
+  if (item.kind === 'payment' && item.amount && (!transfer || transfer.kind === 'event')) transfer = openReceipt(item, input)
   if (transfer && item.kind === 'detail' && (item.amount || item.action === 'remove')) {
     item.kind = 'payment'
     item.flow ||= transfer.flow
@@ -164,7 +144,7 @@ export function ground(item: Observation, input: Source) {
         person: transfer.person, text: item.quote, amount: null, currency: null, flow: null, validFrom: '', validUntil: '' }
     }
     if (input.correction && !transfer && item.action !== 'none') return
-    if (transfer && (item.flow !== transfer.flow || !input.correction && otherParty)) transfer = undefined
+    if (transfer && (item.flow !== transfer.flow || otherParty)) transfer = undefined
   }
   const original = numbers(message)
   // A change can have a second clause. Keep the source together when the
@@ -175,9 +155,7 @@ export function ground(item: Observation, input: Source) {
     item.text = item.quote = message
   }
   const evidence = numbers(item.quote)
-  const supported = (number: ReturnType<typeof numbers>[number]) =>
-    original.some(n => n.amount === number.amount && n.unit === number.unit)
-  if (!evidence.every(supported)) return
+  if (evidence.some(v => !original.some(n => n.amount === v.amount && n.unit === v.unit))) return
   const units = currencies(message, input.knownCurrencies)
   const quotedUnits = currencies(item.quote, input.knownCurrencies)
   const supplied = quotedUnits.filter(u => units.includes(u))
@@ -190,7 +168,8 @@ export function ground(item: Observation, input: Source) {
       message.match(/\p{L}+/gu)?.some(w => currencyReply(w, input.knownCurrencies) === requested)) supplied.push(requested)
   item.currency = supplied.find(u => u === requested) ?? (supplied.length === 1 ? supplied[0] : null)
   if (item.kind === 'currency' && !item.currency) return
-  if (evidence.some(n => n.unit === '%') && item.amount) item.kind = 'percent'
+  if (amount && evidence.some(n => n.unit === '%' && n.amount === amount) &&
+      !evidence.some(n => !n.unit && n.amount === amount)) item.kind = 'percent'
   const isPayment = item.kind === 'payment'
   if (!isPayment) item.flow = null
   let monetary = item.kind === 'payment' || item.kind === 'rate'
@@ -220,15 +199,13 @@ export function ground(item: Observation, input: Source) {
     item.text = item.quote
     monetary = false
   }
-  // A unit correction changes the same amount, not the day of payment.
-  // An unrelated purchase with a copied ID still gets its own receipt.
   const unitChange = transfer && input.correction && item.currency && item.amount === transfer.amount &&
-    item.currency !== transfer.currency && !item.when && (!item.person || !transfer.person ||
-      quoted(item.person, transfer.person) || quoted(transfer.person, item.person))
+    item.currency !== transfer.currency && !item.when
   if (isPayment && item.currency && transfer?.currency && item.currency !== transfer.currency && !unitChange) transfer = undefined
-  const dateOnly = isPayment && item.action === 'change' && item.when && transfer &&
+  const dateOnly = isPayment && input.correction && item.when && transfer &&
     !item.amount && !supplied.length && (!value || value === transfer.amount) ? transfer : undefined
   if (dateOnly) item.amount = dateOnly.amount
+  if (item.intent === 'detail' && transfer?.kind === 'payment' && !evidence.length) item.amount = transfer.amount
   if (item.kind === 'rate' && !item.amount) return
   if (monetary) item.currency ||= (isPayment && transfer?.currency) || currency || null
   if (!monetary && item.kind !== 'currency') item.currency = null
@@ -241,9 +218,9 @@ export function ground(item: Observation, input: Source) {
     const when = item.when && quoted(source, item.when) ? item.when : ''
     const oldDay = transfer && transfer.kind !== 'undated' ? localDay(transfer.validFrom) : ''
     const completing = transfer?.kind === 'event'
-    const correcting = input.correction || !!dateOnly || completing
-    const repeat = item.action === 'none' && item.amount === transfer?.amount
-    const fallback = transfer && (correcting || repeat && !when && !start) ? oldDay : localDay(at)
+    const correcting = input.correction || completing
+    const refers = transfer?.amount === item.amount && (item.intent === 'detail' || item.intent === 'same')
+    const fallback = transfer && (correcting || !when && refers) ? oldDay : localDay(at)
     const sentences = item.quote.split(/[.!?]\s+(?=\p{L})/u)
     const receipt = sentences.length === 1 ? item.quote :
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
@@ -255,8 +232,6 @@ export function ground(item: Observation, input: Source) {
       dayReply(rest.replace(/^[\s,]+/, ''), at)
     const datedText = withoutParty(suffix ? receipt + rest : receipt, item.person || transfer?.person)
     const day = completing ? oldDay : outside ? '' : paymentDay(when, datedText, at, item.amount ? fallback : '', start, input.language)
-    if (transfer && correcting && !when && day === oldDay && item.amount === transfer.amount &&
-        item.currency === transfer.currency && transfer.kind === 'payment' && item.person === transfer.person) item.action = 'none'
     if (!item.amount) {
       // Keep the dated statement in memory while waiting for the amount.
       // No payment or Map edit can be made from an incomplete receipt.
@@ -266,19 +241,13 @@ export function ground(item: Observation, input: Source) {
         currency: null, action: 'none' as const, replaces: '', oldLine: '' }
     }
     if (completing) item.action = 'change'
-    if (transfer && !correcting && (day !== oldDay || item.action === 'none' && item.amount !== transfer.amount)) {
-      transfer = undefined
-    }
-    if (!transfer) {
-      item.action = 'add'
-      item.replaces = ''
-      item.oldLine = ''
-    }
+    if (!correcting && !(refers && day === oldDay)) transfer = undefined
+    if (!transfer) Object.assign(item, { action: 'add', replaces: '', oldLine: '' })
     if (!day) item.kind = 'undated'
     item.validFrom = day
     item.validUntil = ''
     if (short && input.singleFact && original.filter(n => n.amount === item.amount).length === 1 &&
-        (item.quote.length < message.length / 2 || !/\p{L}{4}/u.test(item.text))) {
+        (!/\p{L}{4}/u.test(item.text) || item.quote.length < message.length / 2 && !quoted(item.quote, item.person ?? ''))) {
       item.text = message
     }
   } else {
@@ -397,6 +366,8 @@ export function ground(item: Observation, input: Source) {
   if (dateOnly) item.text = item.validFrom ? item.validFrom + ' — ' + dateOnly.text : dateOnly.text
   if (isPayment && item.amount && !dateOnly) {
     const unit = display(item.amount, item.currency ?? '')
+    if (item.intent === 'detail' && transfer?.kind === 'payment' && !evidence.length)
+      item.text = receiptDescription(transfer.text, localDay(transfer.validFrom), at) + ' — ' + item.quote
     // Completing a receipt with a bare amount or an echoed follow-up
     // keeps the original item and payee instead of conversational filler.
     if (transfer?.kind === 'event' && (quoted(item.text, item.quote) || !itemWords(item.text, item.person ?? '').length)) {
@@ -413,16 +384,23 @@ export function ground(item: Observation, input: Source) {
     }
     if (!numbers(item.text).some(n => n.amount === item.amount)) item.text += ' — ' + unit
     if (input.sale && input.quantity) {
-      // Only a completed unit sale has a quantity and a per-unit amount.
-      // Validate both against the same clause, excluding the calendar.
-      const body = receiptDescription(item.quote, item.validFrom || '', at)
-      const count = quantityIn(body.replace(/\b\d+[-‑]\p{L}+/gu, ''), input.quantity)
-      const amounts = numbers(body).filter(n => n.amount && !n.unit)
-      if (!count || !amounts.some(n => n.amount === item.amount) ||
-          amounts.length === 1 && amounts[0]?.raw === String(count) ||
-          amounts.some(n => n.amount !== item.amount && n.raw !== String(count))) return
-      item.amount = String(BigInt(count) * BigInt(item.amount))
-      item.text = body + ' — ' + display(item.amount, item.currency ?? '')
+      const body = receiptDescription(input.singleFact ? message : item.quote, item.validFrom || '', at)
+      const count = quantityIn(body, input.quantity)
+      const order = withoutParty(body, item.when)
+      const values = numbers(order).filter(n => n.amount && !n.unit)
+      if (values[0]?.amount === count + '00') values.shift()
+      const [price, total] = values
+      if (!count || !price || values.length > 2 || !values.some(n => n.amount === item.amount)) return
+      // Only a unit immediately attached to this price permits multiplication.
+      // Another figure after it can settle the sale for a different amount.
+      const suffix = order.slice(price.index + price.raw.length)
+      const unit = suffix.match(/^\s*(?:\p{Sc}|[A-Z]{3}\b)?\s*(?:each|apiece|chacune?|ciascun[oa]|(?:per |je |pro |cada |por |\/)(\p{L}+))\b/iu)
+      const each = unit && (!unit[1] || itemWords(order.slice(0, price.index)).includes(itemWords(unit[1])[0] ?? ''))
+      if (!item.when && !start && item.validFrom !== localDay(at) && period(suffix, at, true)?.from) return
+      if (total && each) item.amount = total.amount!
+      else if (total || each && (body.includes('%') || small.slice(1).some(w => quoted(suffix, w)))) return
+      else if (each) item.amount = String(BigInt(count) * BigInt(item.amount))
+      item.text = body + (values.some(n => n.amount === item.amount) ? '' : ' — ' + display(item.amount, item.currency ?? ''))
     }
     if (input.returned) item.amount = String(-BigInt(item.amount))
   }

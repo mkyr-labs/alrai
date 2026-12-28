@@ -1,5 +1,6 @@
 import { appendFileSync, existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { pathIn } from '@alrai/kit'
+import { minor } from './money.ts'
 import type { Context, Notes, Query } from './types.ts'
 import type { Turn } from './sessions.ts'
 import type { Memory } from './index.ts'
@@ -12,7 +13,7 @@ export function clearTrace(home: string) {
 // Erase source turns, actual uses and card decisions. An unrelated
 // turn may have seen the ID in its candidate list. Blank just that
 // slot so the remaining numbered picks still point at the same facts.
-export function forgetTrace(memory: Memory, fact: string, source: string) {
+export function forgetTrace(memory: Memory, fact: string, source: string, value: string) {
   const path = pathIn(memory.home, file)
   if (!existsSync(path)) return
   const turns = new Set([source, ...memory.db.prepare('SELECT turn FROM mentions WHERE fact=?').all(fact).map(r => r.turn)])
@@ -27,6 +28,9 @@ export function forgetTrace(memory: Memory, fact: string, source: string) {
         continue
       }
       const selected = (id: unknown) => id === fact || typeof id === 'number' && row.candidates[id - 1] === fact
+      const unlinked = !row.saved.length && !row.used.length && !row.cards.length
+      if (value && unlinked && (row.memory.labels.some((l: Labels) => minor(amount(l.amount) ?? '') === value) ||
+          row.checked.some((f: Labels) => String(f.minor).replace(/^-/, '') === value))) continue
       if (turns.has(row.turn) || row.saved.some(selected) || row.used.some(selected) ||
           row.cards.some((c: { fact: string }) => selected(c.fact)) ||
           row.chat.matches.some(selected) || row.memory.matches.some(selected) ||
@@ -52,7 +56,7 @@ const pick = (value: unknown) => safeId(value) ?? (/^\d{1,5}$/.test(String(value
 const picks = (values: unknown) => Array.isArray(values) ? values.slice(0, 100).map(pick) : []
 const operations = 'remember recall rate income expense percent status'
 const kinds = 'sale tentative payment undated income expense return refund detail person rate unpaid ending percent currency event preference decision pattern'
-const actions = 'add change remove repeat none keep'
+const actions = 'add change remove repeat none keep new same correction detail sale-then-payment'
 
 function append(home: string, entry: object) {
   appendFileSync(pathIn(home, file), JSON.stringify(entry) + '\n', { mode: 0o600 })

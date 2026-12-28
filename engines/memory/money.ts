@@ -66,7 +66,7 @@ export function numbers(text: string) {
   return [...text.matchAll(/\d+(?:[.,]\d+)*/g)].map(m => {
     const suffix = text.slice(m.index + m[0].length)
     const unit = suffix.match(/^(?:\s*(%|(?:mm|cm|km|kg|mg|ml|gb|mb|pm|am)\b)|([\p{L}]+))/iu)
-    return { raw: m[0], amount: minor(m[0]), unit: (unit?.[1] ?? unit?.[2] ?? '').toLowerCase() }
+    return { raw: m[0], index: m.index, amount: minor(m[0]), unit: (unit?.[1] ?? unit?.[2] ?? '').toLowerCase() }
   })
 }
 

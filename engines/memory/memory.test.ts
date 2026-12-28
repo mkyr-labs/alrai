@@ -383,15 +383,17 @@ test('an unambiguous later word of a company name resolves to the same contact',
   }
 })
 
-test('a provider repeat on a later payment date still counts as a second transfer', async t => {
+test('a repeat on another day needs confirmation before counting as a second transfer', async t => {
   const { memory, home } = fixture(t)
   const quote = 'Nova paid me £500 today.'
   await moneyChat(memory, quote, [{ ...payment(quote, '500', 'today'), person: 'Nova' }])
   setClock(home, '2026-01-08')
   const again = 'Nova paid me £500 again today.'
   const repeat = { ...payment(again, '500', 'today'), person: 'Nova', action: 'repeat', replaces: '1' }
-  await moneyChat(memory, again, [repeat])
-  await moneyChat(memory, again, [repeat])
+  const question = await moneyChat(memory, again, [repeat])
+  assert.match(question.notice!, /same .*new payment/)
+  assert.equal(memory.facts().length, 1)
+  await moneyChat(memory, 'New one', [], { type: 'statement', confirmation: 'new' })
   const result = await moneyChat(memory, 'How much did I earn this month?', [])
   assert.match(result.answer, /2026-01-01 .*£500/)
   assert.match(result.answer, /2026-01-08 .*£500/)

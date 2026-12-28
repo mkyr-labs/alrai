@@ -950,7 +950,11 @@ replay('approval safety', 28, async (t, check) => {
   old.memory.decide(old.memory.suggestions()[0]!.id, 'accept', '2027-05-18: Anna paid 200 EUR')
   old.memory.db.exec("UPDATE facts SET validFrom=created, key=replace(key, '05-18', '05-20')")
   let error
-  try { await old.send(20, original, [payment()]) } catch (e) { error = String(e) }
+  try {
+    await old.send(20, original, [payment()])
+    assert.equal(old.memory.suggestions()[0]?.status, 'unclear')
+    await old.send(20, 'New one', [], { type: 'statement', confirmation: 'new' })
+  } catch (e) { error = String(e) }
   check('legacy key collision', !error && old.memory.facts().map(f => localDay(f.validFrom)).sort().join() ===
     '2027-05-18,2027-05-20', error)
 
@@ -1750,7 +1754,7 @@ const sale = (text: string, amount: string, person: string, when: string, quanti
 const received = (text: string, amount: string, person: string, when = 'today', extra = {}) =>
   fact(text, amount, person, 'income', when, { about: incomePage, ...extra })
 const twoCalls = [received(jointCall, '150', 'May Jansen'), received(jointNotes, '150', '', '')]
-const usd = received(correctionUSD, '900', 'Sunday Capital', '', { currency: 'USD' })
+const usd = received(correctionUSD, '900', 'Sunday Capital', '', { currency: 'USD', action: 'correction' })
 
 replay('business diary before trace reset', 20, async (t, check) => {
   const { memory, send, accept } = business(t)
@@ -1778,7 +1782,7 @@ replay('business diary before trace reset', 20, async (t, check) => {
   const lead = 'Lina asked about the package'
   await send('2027-07-02', lead + ', ' + might, [fact(lead, '', 'Lina Okafor', 'event', '', { action: 'keep' }),
     fact(might, '300', 'Lina Okafor', 'tentative')])
-  check('tentative', !memory.facts().some(f => f.text.includes('300')) && !memory.suggestions().length)
+  check('tentative', memory.facts().some(f => f.text === might && !f.flow && !f.amount) && !memory.suggestions().length)
   await send('2027-07-03', correctionUSD, [usd])
   const prior = memory.facts().filter(f => f.person === 'Sunday Capital')
   check('two currencies, one earlier receipt', prior.length === 1 && prior[0]?.currency === 'USD' &&
@@ -1921,5 +1925,294 @@ replay('business diary surviving labels and exam', 16, async (t, check) => {
   for (const offers of [[], [commission, channel, 'Strategy call: €150 per call.', 'Price: course 249.', '3-call package 400.']]) {
     both(check, '44 product list ' + offers.length, await exam('what are all my prices?', '', [], 'all',
       { offers }, { subject: 'prices' }, 'PRICE'), s => includes('150', '400', '249')(s) && !/Commission|sponsors|175|1200/.test(s))
+  }
+})
+
+replay('review payment decisions and edits', 25, async (t, check) => {
+  const anna = 'Anna paid me 200 EUR today'
+  const second = 'Anna paid me another 200 EUR today'
+  const pay = (quote: string, extra = {}) => fact(quote.replace(' me ', ' '), '200', 'Anna', 'income', 'today',
+    { quote, currency: 'EUR', ...extra })
+  const setup = async (approve = true) => {
+    const x = trial(t)
+    await x.send(20, anna, [pay(anna)])
+    if (approve) x.accept()
+    return x
+  }
+  const decision = (confirmation: string) => ({ type: 'statement', confirmation })
+  for (const edit of ['Anna paid 250 EUR', 'Hanna paid 200 USD', 'dismiss', 'correct', 'forget']) {
+    const { memory, send } = await setup(edit === 'correct' || edit === 'forget')
+    await send(20, second, [pay(second)])
+    const original = memory.facts()[0]!
+    if (edit === 'forget') {
+      memory.forget(original.id)
+      check(edit, !memory.facts().length && !memory.suggestions().length)
+      continue
+    }
+    if (edit === 'correct') {
+      const q = 'the first from Anna was 250 EUR'
+      await send(20, 'Sorry, ' + q, [pay(q, { when: '', amount: '250', action: 'change', replaces: original.id })],
+        { type: 'correction', confirmation: 'unclear' })
+      await send(20, 'And the other one is new', [], decision('new'))
+    } else {
+      const first = memory.suggestions().find(s => s.status === 'pending')!
+      if (edit === 'dismiss') memory.decide(first.id, 'reject')
+      else memory.decide(first.id, 'accept', '2027-05-20: ' + edit)
+      const pending = memory.suggestions().find(s => s.status === 'unclear')
+      if (pending) memory.decide(pending.id, 'accept')
+    }
+    const rows = memory.facts()
+    check(edit, rows.length === (edit === 'dismiss' ? 1 : 2) && rows.some(f => f.person === 'Anna' &&
+      f.text.includes('another') && f.currency === 'EUR' && f.amount === '20000' && localDay(f.validFrom) === '2027-05-20'), rows)
+  }
+  for (const answer of ['same', 'new']) for (const yesterday of [true, false]) {
+    const { memory, send } = await setup()
+    const q = yesterday ? second.replace('today', 'yesterday') : second
+    await send(yesterday ? 21 : 20, q, [pay(q, { when: yesterday ? 'yesterday' : 'today' })])
+    const reply = 'The 200 EUR from Anna is ' + (answer === 'new' ? 'a new one' : 'the same one')
+    await send(21, reply, [pay(reply, { when: '' })], decision(answer))
+    check(q + answer, memory.facts().length === (answer === 'new' ? 2 : 1) &&
+      memory.facts().every(f => localDay(f.validFrom) === '2027-05-20'), memory.facts())
+  }
+  for (const mode of ['now', 'echo', 'later', 'other', 'repeat', 'vague', 'open', 'twice', 'reverse']) {
+    const { send, memory } = await setup()
+    const open = ['open', 'twice', 'reverse'].includes(mode)
+    const q = open ? second : anna
+    await send(20, q, [pay(q)])
+    if (mode === 'later') await send(20, 'What is the weather?')
+    if (mode === 'reverse') await send(20, 'Same', [], decision('same'))
+    if (mode === 'twice') await send(20, 'New one', [], decision('new'))
+    const text = 'The second 200 EUR from Anna on 20 May was another payment'
+    if (mode === 'other' || mode === 'repeat') {
+      await send(21, text, [pay(text, { when: 'on 20 May', action: mode === 'repeat' ? 'repeat' : 'add',
+        replaces: mode === 'repeat' ? '1' : '' })], {}, 'OK', 'other')
+    } else if (mode === 'open' || mode === 'vague') {
+      await send(21, mode === 'open' ? "Anna's was a new one" : "No, it's another one", [], { type: 'statement' }, 'OK', 'other')
+    } else if (mode === 'later' || mode === 'echo') {
+      const a = mode === 'later' ? 'No, the 200 EUR from Anna today was another one' : 'No, the 200 EUR from Anna is another one'
+      await send(20, a, [pay(a, { when: mode === 'later' ? 'today' : '' })], mode === 'later' ? {} : decision('new'))
+    } else await send(20, "No, it's another one", [], decision('new'))
+    check(mode, memory.facts().length === (['now', 'echo', 'twice', 'reverse'].includes(mode) ? 2 : 1) &&
+      memory.suggestions().some(s => s.status === 'unclear') === ['open', 'other', 'later'].includes(mode), memory.suggestions())
+  }
+  for (const mode of ['correct', 'extra', 'bad IDs', 'echo']) {
+    const { send, memory, accept } = trial(t)
+    const names = ['Anna', 'Ben', 'Cara']
+    const rows = (items: string[]) => items.map((q, i) => pay(q, { person: names[i], amount: String(200 + i * 100) }))
+    const first = names.map((name, i) => name + ' paid me ' + (200 + i * 100) + ' EUR today')
+    await send(20, first.join(' and '), rows(first))
+    accept()
+    const next = first.map(s => s.replace('me ', 'me another '))
+    await send(20, next.join(' and '), rows(next))
+    const conf = (...answers: string[]) => ({ type: 'statement',
+      confirmations: answers.map((decision, i) => ({ id: String(i + 1), decision })) })
+    if (mode === 'correct') {
+      const q = 'Cara was the same but 450 EUR'
+      await send(20, 'Anna is new, Ben is the same, ' + q, k => [pay(q, { when: '', person: 'Cara', amount: '450',
+        action: 'change', replaces: k.find(f => f.person === 'Cara')?.id })], { ...conf('new', 'same', 'same'), type: 'correction' })
+      check(mode, memory.facts().length === 4 && memory.facts().some(f => f.amount === '45000'))
+    } else if (mode === 'extra') {
+      const q = 'Dan paid me 50 EUR today'
+      await send(20, 'Anna is new, Ben is the same, and ' + q, [pay(q, { amount: '50', person: 'Dan' })],
+        conf('new', 'same', 'unclear'))
+      check(mode, memory.facts().length === 5 && memory.suggestions().some(s => s.status === 'unclear' && s.afterText.includes('Cara')))
+    } else if (mode === 'echo') {
+      const echoes = ['200 EUR from Anna', '300 EUR from Ben', '400 EUR from Cara']
+      await send(20, 'All new: ' + echoes.join(', '), rows(echoes).map(f => ({ ...f, when: '' })), conf('new', 'new', 'new'))
+      check(mode, memory.facts().length === 6 && memory.suggestions().every(s => s.status === 'pending'))
+    } else {
+      await send(20, 'hm', [], { type: 'statement', confirmations: [{ id: '1', decision: 'new' },
+        { id: '1', decision: 'same' }, { id: '9', decision: 'new' }] })
+      check(mode, memory.facts().length === 3 && memory.suggestions().filter(s => s.status === 'unclear').length === 3)
+    }
+  }
+  for (const type of ['statement', 'correction']) {
+    const { memory, send } = await setup()
+    const q = "Anna's 200 EUR was for the logo"
+    await send(21, q, [pay(q, { text: 'Anna paid 200 EUR for the logo', action: 'change', when: '', replaces: '1' })], { type })
+    const [row] = memory.facts()
+    check(type, memory.facts().length === 1 && row?.text.includes('logo') === true && localDay(row.validFrom) === '2027-05-20' &&
+      memory.suggestions()[0]?.action === 'change', row)
+  }
+  const { memory, send } = await setup()
+  const msg = 'Anna paid me 200 USD this time, not EUR'
+  await send('2027-06-10', msg, [pay(msg, { when: '', currency: 'USD' })])
+  check('new currency', memory.facts().map(f => localDay(f.validFrom) + f.currency).join() === '2027-06-10USD,2027-05-20EUR')
+})
+
+replay('review sale amounts and tentative notes', 38, async (t, check) => {
+  const nike = 'Nike might pay me 2000 EUR for a reel'
+  const tentative = fact('Nike offers 2000 EUR for a reel', '2000', 'Nike', 'tentative', '', { quote: nike, currency: 'EUR' })
+  const ben = 'Ben paid me 300 EUR today'
+  const income = (q: string, value = '300') => fact(q, value, 'Ben', 'income', 'today', { currency: 'EUR' })
+  for (const mode of ['unconfirmed', 'amount', 'missing', 'joint', 'change', 'event joint', 'event', 'statement', 'mixed', 'week']) {
+    const { memory, send, accept } = trial(t)
+    const note = mode.startsWith('event') ? fact(nike, '', 'Nike', 'event', '', { action: 'keep' }) : tentative
+    if (mode === 'change') {
+      await send(20, ben, [income(ben)])
+      accept()
+      const q = 'Ben has not paid the 300 EUR yet'
+      await send(20, 'Actually ' + q + ', maybe next week', [fact(q, '300', 'Ben', 'tentative', '',
+        { action: 'change', replaces: '1' })], { type: 'correction' })
+      check(mode, memory.facts().filter(f => f.flow).length === 1 && memory.facts().some(f => !f.flow && f.text === q))
+      continue
+    }
+    const joint = mode.endsWith('joint')
+    await send(20, joint ? ben + ' and ' + nike : mode === 'unconfirmed' ? nike + ', not confirmed yet' : nike,
+      joint ? [income(ben), note] : [note], { type: mode === 'mixed' ? 'mixed' : 'statement', summary: 'Nike may pay 2000 EUR.' })
+    const remembered = memory.facts().some(f => f.kind === 'event' && f.text === nike && !f.flow && !f.amount)
+    if (mode === 'missing' || mode === 'amount') {
+      const q = mode === 'missing' ? 'Nike paid today' : 'Nike paid me the 2000 EUR today'
+      const result = await send('2027-06-01', q, [fact('Nike paid 2000 EUR', '2000', 'Nike', 'income', 'today', { quote: q })])
+      check(mode, remembered && (mode === 'missing' ? result.answer.includes('How much') && !memory.suggestions().length :
+        memory.facts().filter(f => f.amount === '200000').length === 1), result)
+    } else {
+      process.env.ALRAI_NOW = '2027-05-28T09:00'
+      const recall = memory.recall('What did Nike offer me?')
+      check(mode, remembered && memory.suggestions().length === Number(joint) &&
+        memory.facts().filter(f => f.flow).every(f => f.amount === '30000' && !f.text.includes('Nike')) &&
+        recall.facts.some(f => f.text === nike), recall.facts)
+    }
+  }
+  const mugs = 'Sold 3 mugs at 12 EUR each to Ben today'
+  const sold = (q: string, amount = '12', quantity = '3') =>
+    fact(q, amount, 'Ben', 'sale', q.includes('today') ? 'today' : '', { quantity, currency: 'EUR', about: 'map:finance/income' })
+  for (const [q, value, quote = q, amount = '12', count = '3'] of [
+    [mugs + ', 36 EUR total', '3600', undefined, '36'],
+    ['Ben took 5 sessions for 400 EUR per package', '40000', undefined, '400', '5'],
+    ['Sold 12 mugs at 2 EUR each to Ben today', '2400', undefined, '2', '12'],
+    [mugs.replace('each', 'per mug'), '3600'], [mugs, '3600'], [mugs + ', 36 EUR total', '3600'], [mugs + ', he paid 30 EUR total', '3000'],
+    [mugs + '. He paid 30 EUR in the end.', '3000', mugs], [mugs + ', but he only gave me 30', '3000', mugs],
+    [mugs + ' with 10% off', ''], [mugs + ' with 10% off', '', mugs], [mugs + ', one was free', ''],
+    ['Sold 3 mugs for 12 EUR to Ben today', '1200'], [mugs.replace('3', '2 of the 3'), '', undefined, '12', '2'],
+    [mugs.replace('3', 'three'), '3600'], [mugs.replace('12', '12.50'), '3750', undefined, '12.50'],
+    [mugs.replace('12', '12,50'), '3750', undefined, '12.50'],
+    ['Ben took the 5-session package at 400 EUR today', '40000', undefined, '400', '5'],
+    ['Ben took the package of 5 sessions for 400 EUR today', '40000', undefined, '400', '5'],
+    ['Sold 1.000 stickers at 2 EUR each to Ben today', '200000', undefined, '2', '1000']
+  ] as const) {
+    const { memory, send } = trial(t)
+    const r = await send(20, q, [sold(quote, amount, count)])
+    const rows = memory.facts()
+    check(q + quote, value ? rows.length === 1 && rows[0]?.kind === 'payment' && rows[0]?.amount === value :
+      !rows.length && r.answer.includes('?'), [r.answer, rows])
+  }
+  const future = 'Ben booked 3 sessions at 100 EUR each, he pays on Friday'
+  const uncertain = trial(t)
+  const ambiguous = await uncertain.send(20, future, [sold(future, '100', '3')])
+  check('unverified weekday on a later payment clause', !uncertain.memory.facts().some(f => f.flow) && ambiguous.answer.includes('?'))
+  const booking = trial(t)
+  await booking.send(20, future, [fact(future, '100', 'Ben', 'tentative', 'Friday', { quantity: '3' })])
+  check('unconfirmed booking', booking.memory.facts().every(f => !f.flow))
+  const split = trial(t)
+  const paid = 'He paid 30 EUR today'
+  await split.send(20, mugs + '. ' + paid + '.', [sold(mugs), income(paid, '30')])
+  check('sale and payment together', split.memory.facts().map(f => f.amount).join() === '3000')
+  for (const mode of ['correction', 'today', 'later']) {
+    const { send, memory, accept } = trial(t)
+    await send(20, mugs, [sold(mugs)])
+    accept()
+    if (mode === 'correction') {
+      const q = 'Ben only paid 30 EUR for the mugs'
+      await send(20, q, [{ ...income(q, '30'), when: '', action: 'change', replaces: '1' }], { type: 'correction' })
+      check(mode, memory.facts().map(f => f.amount).join() === '3000' && memory.suggestions()[0]?.action === 'change')
+    } else {
+      const q = mode === 'later' ? 'Ben paid me the 36 EUR for the mugs today' : 'Ben paid me 36 EUR today'
+      const reply = await send(mode === 'later' ? 24 : 20, q, [income(q, '36')])
+      check(mode, memory.facts().length === 1 && memory.suggestions()[0]?.status === 'unclear' && reply.answer.includes('same €36'), reply)
+    }
+  }
+  const discount = trial(t)
+  const discounted = 'Ben paid me 36 EUR today with 10% off'
+  await discount.send(20, discounted, [income(discounted, '36')])
+  check('discount', discount.memory.facts()[0]?.kind === 'payment' && discount.memory.facts()[0]?.amount === '3600')
+  const long = trial(t)
+  const dan = 'Dan paid me 50 EUR today'
+  await long.send(20, 'Anna is happy, Ben is late, and ' + dan, [fact(dan, '50', 'Dan', 'income', 'today')])
+  check('only the selected fact', long.memory.facts().map(f => f.person).join() === 'Dan' && !long.memory.facts()[0]?.text.includes('Anna'))
+})
+
+replay('review trace after an unlinked payment question', 1, async (t, check) => {
+  const prior = process.env.ALRAI_TRACE
+  t.after(() => {
+    if (prior === undefined) delete process.env.ALRAI_TRACE
+    else process.env.ALRAI_TRACE = prior
+  })
+  const { home, memory, send, accept } = trial(t)
+  process.env.ALRAI_TRACE = '1'
+  await send(20, 'Ben paid 300 EUR today', [fact('Ben paid 300 EUR today', '300', 'Ben', 'income', 'today')])
+  accept()
+  const z = (amount: string, extra = {}) => fact('Zora paid ' + amount + ' EUR', amount, 'Zora', 'income', 'today', extra)
+  await send(20, 'Zora paid 777 EUR today', [z('777')])
+  memory.decide(memory.suggestions()[0]!.id, 'accept', '2027-05-20: Zora paid 778 EUR')
+  await send(20, 'Zora paid 778 EUR today', [z('778')])
+  const another = 'Zora paid another 778 EUR today'
+  await send(20, another, [z('778', { quote: another, text: another })], { confirmation: 'unclear' })
+  memory.decide(memory.suggestions()[0]!.id, 'reject')
+  await send(20, 'Sorry, Zora paid 779 EUR', k => [z('779', { action: 'change', when: '',
+    replaces: k.find(f => f.person === 'Zora')?.id })], { type: 'correction' })
+  await send(20, 'What did I receive?', [], { operation: 'recall' }, marker('INCOME', '', 'all'))
+  await send(20, 'What did Zora pay?', [], { operation: 'income', scope: 'party', subject: 'Zora' })
+  await send(20, 'Zora paid 779 EUR, right?', [z('779', { when: '', action: 'repeat' })], { type: 'question' })
+  await send(20, 'What did Ben pay?', [], {}, marker('INCOME', 'Ben', 'party'))
+  const trace = () => readFileSync(join(home, 'memory', 'trace.jsonl'), 'utf8')
+  const before = trace()
+  const forgotten = memory.facts(true).filter(f => f.person === 'Zora')
+  for (const f of forgotten) memory.forget(f.id)
+  const after = trace()
+  check('unlinked question erased', forgotten.length === 2 && before.includes('"amount":"779"') &&
+    !/"77[789](00)?"/.test(after) && forgotten.every(f => !after.includes(f.id)) && after.includes('"30000"'), after)
+})
+
+replay('payment labels against stored fields', 16, async (t, check) => {
+  const payer = 'Omar'
+  const first = 'Omar paid 180 EUR today'
+  for (const [action, quote, amount, unit, expected] of [
+    ['new', 'Omar paid 180 USD this time, not EUR', '180', 'USD', 'new'],
+    ['new', 'Omar paid 150 EUR', '150', 'EUR', 'new'],
+    ['same', 'Yes, the same 180 EUR from Omar', '180', 'EUR', 'same'],
+    ['correction', 'Omar actually paid 170 EUR', '170', 'EUR', '170'],
+    ['detail', 'That was for the logo', '', '', 'logo'],
+    ['detail', 'Omar’s 180 EUR was for the logo', '180', 'EUR', 'logo'],
+    ['detail', 'Omar paid 150 EUR', '150', 'EUR', 'new'],
+    ['sale-then-payment', 'Omar paid the 180 EUR today', '180', 'EUR', 'ask']
+  ] as const) {
+    const { memory, send, accept } = trial(t)
+    await send(17, first, [fact(first, '180', payer, 'income', 'today', { action: 'new' })])
+    accept()
+    const result = await send(21, quote, [fact(quote, amount, payer, 'income', quote.includes('today') ? 'today' : '',
+      { action, currency: unit, replaces: '1' })])
+    const rows = memory.facts()
+    const row = rows[0]!
+    const original = rows.some(f => f.amount === '18000' && f.currency === 'EUR' && localDay(f.validFrom) === '2027-05-17')
+    check(action + ' ' + quote, expected === 'new' ? original && rows.length === 2 && localDay(row.validFrom) === '2027-05-21' :
+      rows.length === 1 && (expected === '170' ? row.amount === '17000' && localDay(row.validFrom) === '2027-05-17' :
+        original && (expected === 'ask' ? memory.suggestions()[0]?.status === 'unclear' :
+          expected === 'logo' ? row.text.includes('logo') : result.answer.includes('counted once'))), [result.answer, rows])
+  }
+  for (const mode of ['new', 'sale-then-payment', 'no name', 'other item']) {
+    const { memory, send } = trial(t)
+    const source = 'Sold 3 mugs at 12 EUR each to Omar today'
+    const next = mode === 'other item' ? 'Omar paid 30 EUR for the poster today' : 'He paid 30 EUR today'
+    await send(17, source + '. ' + next, [{ ...sale(source, '12', payer, 'today', '3'), action: 'new' },
+      fact(next, '30', mode === 'no name' ? '' : payer, 'income', 'today',
+        { currency: 'EUR', action: mode === 'sale-then-payment' ? mode : 'new' })])
+    const rows = memory.facts()
+    check('settled in the same message ' + mode, rows.every(f => f.person === payer) &&
+      rows.map(f => f.amount).sort().join() === (mode === 'other item' ? '3000,3600' : '3000'), rows)
+  }
+  for (const choice of ['new', 'same']) {
+    const { memory, send, accept } = trial(t)
+    const source = 'Sold 3 mugs at 12 EUR each to Omar today'
+    const next = 'Omar paid me 36 EUR for the mugs today'
+    await send(17, source, [sale(source, '12', payer, 'today', '3')])
+    accept()
+    const labels = [fact(next, '36', payer, 'income', 'today', { action: 'sale-then-payment', replaces: '1' })]
+    await send(21, next, labels)
+    await send(21, next, labels)
+    check('ask only once ' + choice, memory.suggestions().filter(s => s.status === 'unclear').length === 1)
+    await send(22, choice, [], { type: 'statement', confirmation: choice })
+    check('answer ' + choice, memory.facts().map(f => localDay(f.validFrom)).sort().join() ===
+      (choice === 'new' ? '2027-05-17,2027-05-21' : '2027-05-17'))
   }
 })
