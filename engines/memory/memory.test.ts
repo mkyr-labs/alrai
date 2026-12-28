@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -88,7 +88,7 @@ test('chat lists dated payments without displaying or logging a draft total', as
   assert.match(result.answer, /2026-01-01 .*£34\.99/)
   assert.match(result.answer, /2026-01-01 .*£0\.01/)
   assert.match(result.answer, /2026-01-01 .*\$20\b/)
-  assert.match(result.answer, /totals.*later.*Finance plugin/)
+  assert.match(result.answer, /totals.*Money plugin/)
   assert.doesNotMatch(result.answer, /£35|700|£63|£50|£300/)
 })
 
@@ -210,7 +210,7 @@ test('two receipts retain their own dates, names and quotes through a date clari
   await moneyChat(memory, message, [
     { ...payment(first, '1200'), text: message }, { ...payment(second, '1800', 'january'), person: 'Harbor Prop' }
   ])
-  assert.equal(memory.suggestions()[0]?.afterText, first)
+  assert.equal(memory.suggestions()[0]?.afterText, '2027-02-02: ' + first.replace(' today', ''))
   const [harbor, sponsor] = memory.facts()
   const when = 'harbor was late january, around jan 28.'
   const other = 'northwind was today (feb 2)'
@@ -255,7 +255,7 @@ test('payment IDs alone correct or retract transfers, including a date and amoun
   memory.decide(memory.suggestions()[0]!.id, 'accept')
   await correct('It was £450, not £500.', '450')
   assert.match((await moneyChat(memory, 'How much did Nova pay?', [], { subject: 'Nova' })).answer, /£450 .*Nova/)
-  assert.equal(memory.suggestions()[0]?.beforeText, quote)
+  assert.equal(memory.suggestions()[0]?.beforeText, '2027-05-19: Nova paid me £500.')
   await correct('Nova did not pay me.', '', '', 'remove')
   assert.doesNotMatch((await moneyChat(memory, 'How much have I earned?', [])).answer, /£/)
   assert.equal(memory.suggestions()[0]?.action, 'remove')
@@ -358,7 +358,7 @@ test('a different currency keeps both purchases even with a correction label and
   assert.equal(memory.facts().length, 2)
 })
 
-test('ordinary words next to numbers keep the member currency while a familiar lowercase code works', async t => {
+test('ordinary words and prior payments cannot supply a missing currency while a familiar lowercase code works', async t => {
   const { memory } = fixture(t)
   const seed = 'Nova paid me £100 today.'
   await moneyChat(memory, seed, [payment(seed, '100')])
@@ -366,7 +366,7 @@ test('ordinary words next to numbers keep the member currency while a familiar l
     ['try 2 of the lens cost me 60', '60']] as const) {
     await moneyChat(memory, q, [payment(q, amount, '', 'expense')])
   }
-  assert.deepEqual(memory.facts().map(f => f.currency), ['GBP', 'GBP', 'GBP', 'GBP'])
+  assert.deepEqual(memory.facts().map(f => f.currency), [null, null, null, 'GBP'])
   for (const text of ['Paid 12 CAD', 'Paid 18 cad']) {
     await moneyChat(memory, text, [payment(text, text.slice(5, 7), '', 'expense')])
     assert.equal(memory.facts()[0]!.currency, 'CAD')
@@ -383,15 +383,17 @@ test('an unambiguous later word of a company name resolves to the same contact',
   }
 })
 
-test('a provider repeat on a later payment date still counts as a second transfer', async t => {
+test('a repeat on another day needs confirmation before counting as a second transfer', async t => {
   const { memory, home } = fixture(t)
   const quote = 'Nova paid me £500 today.'
   await moneyChat(memory, quote, [{ ...payment(quote, '500', 'today'), person: 'Nova' }])
   setClock(home, '2026-01-08')
   const again = 'Nova paid me £500 again today.'
   const repeat = { ...payment(again, '500', 'today'), person: 'Nova', action: 'repeat', replaces: '1' }
-  await moneyChat(memory, again, [repeat])
-  await moneyChat(memory, again, [repeat])
+  const question = await moneyChat(memory, again, [repeat])
+  assert.match(question.notice!, /same .*new payment/)
+  assert.equal(memory.facts().length, 1)
+  await moneyChat(memory, 'New one', [], { type: 'statement', confirmation: 'new' })
   const result = await moneyChat(memory, 'How much did I earn this month?', [])
   assert.match(result.answer, /2026-01-01 .*£500/)
   assert.match(result.answer, /2026-01-08 .*£500/)
@@ -424,17 +426,23 @@ function fixture(t: TestContext) {
   }
 }
 
-test('dismissing Map edits keeps payments, corrections and refunds, including in a mixed message', async t => {
+test('rejecting a transfer keeps other facts, the original transcript and the last accepted version', async t => {
   const { memory } = fixture(t)
   const paid = 'Nova paid me £500 today.'
   const detail = 'My editor is Ines.'
   await moneyChat(memory, paid + ' ' + detail, [payment(paid, '500', 'today'), payment(detail, '', '', 'detail')])
   const dismiss = () => memory.decide(memory.suggestions()[0]!.id, 'reject')
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  const extra = 'Pit paid me £125 today.'
+  const other = 'My designer is Sam.'
+  await moneyChat(memory, extra + ' ' + other, [payment(extra, '125', 'today'), payment(other, '', '', 'detail')])
   dismiss()
-  dismiss()
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  assert.match(JSON.stringify(memory.recent('money')), /Pit/)
   for (const context of [memory.recent('money', true), memory.episodes(true), memory.episodes()]) {
-    assert.match(JSON.stringify(context), /Nova/)
-    assert.match(JSON.stringify(context), /Ines/)
+    assert.doesNotMatch(JSON.stringify(context), /Pit/)
+    assert.match(JSON.stringify(context), /Sam/)
   }
   const corrected = 'Actually Nova paid £450.'
   await moneyChat(memory, corrected, [{ ...payment(corrected, '450'), action: 'change',
@@ -443,13 +451,13 @@ test('dismissing Map edits keeps payments, corrections and refunds, including in
   const refund = 'Refunded one buyer £149 today.'
   await moneyChat(memory, refund, [payment(refund, '149', 'today', 'return')])
   dismiss()
-  assert.deepEqual(memory.facts().filter(f => f.kind === 'payment').map(f => f.amount), ['-14900', '45000'])
+  assert.deepEqual(memory.facts().filter(f => f.kind === 'payment').map(f => f.amount), ['50000'])
   const list = await moneyChat(memory, 'How much did I earn?', [])
-  assert.deepEqual(list.answer.match(/£\d+/g)?.sort(), ['£149', '£450'])
-  assert.equal(memory.mapPages().length, 0)
+  assert.deepEqual(list.answer.match(/£\d+/g), ['£500'])
+  assert.equal(memory.db.prepare("SELECT count(*) n FROM suggestions WHERE status='rejected'").get()?.n, 3)
 })
 
-test('a payment status question stays read-only and dismissing a Map line preserves the fact', async t => {
+test('a payment status question stays read-only and a dismissed rate is excluded from evidence', async t => {
   const { memory } = fixture(t)
   const text = 'second invoice sent to Northwind'
   await moneyChat(memory, text, [payment(text, '', '', 'unpaid')])
@@ -463,10 +471,10 @@ test('a payment status question stays read-only and dismissing a Map line preser
   const charge = 'he gets 300 eur a month'
   await moneyChat(memory, charge, [payment(charge, '300', '', 'rate')])
   memory.decide(memory.suggestions()[0]!.id, 'reject')
-  assert.deepEqual(memory.visibleFacts().map(f => f.text), [charge, text])
-  assert.match(JSON.stringify(memory.recall(charge).facts), /300/)
+  assert.deepEqual(memory.visibleFacts().map(f => f.text), [text])
+  assert.doesNotMatch(JSON.stringify(memory.recall(charge)), /300 eur/)
   await moneyChat(memory, charge, [payment(charge, '300', '', 'rate')])
-  assert.equal(memory.suggestions().length, 0)
+  assert.equal(memory.suggestions().length, 1)
 })
 
 test('a payment clause survives a task, a question mark or a status marker, or asks for missing evidence', async t => {
@@ -601,7 +609,8 @@ test('a new invoice day after Forget changes the existing Map line even when ext
   await say(memory, 'Pit wants invoices on the 1st', 'first')
   memory.decide(memory.suggestions()[0]!.id, 'accept')
   memory.forget(memory.facts()[0]!.id)
-  assert.equal(readPage(home, pit)!.text, 'Invoices on the 1st\n')
+  assert.equal(readPage(home, pit)!.text, '')
+  writePage(home, pit, 'Invoices on the 1st\n')
   await say(memory, 'Pit now wants invoices on the 15th', 'second')
   const change = memory.suggestions()[0]!
   assert.equal(change.action, 'change')
@@ -725,6 +734,9 @@ test('rebuilding from source restores the same results, hand edits and backlinks
   assert.ok(before.some(r => r.address === pit && r.text.includes('Handwritten')))
   const links = f.memory.index.links('map:business')
   assert.ok(links.some(l => l.address === pit))
+  const pages = [pit, 'map:business']
+  assert.deepEqual(f.memory.index.linkedAddresses(pages),
+    new Set(pages.flatMap(p => f.memory.index.links(p).map(l => l.address))))
   f.remove('.index')
   f.memory.refresh(true)
   assert.deepEqual(f.memory.index.search('Pit handwritten'), before)
@@ -798,4 +810,38 @@ test('approving edited wording updates the same fact, lookup and page together',
   assert.deepEqual(memory.facts().map(f => [f.id, f.text]), [[proposal.fact, edited]])
   assert.equal(readPage(home, pit)?.text, edited + '\n')
   assert.ok(memory.index.search('15th').some(item => item.address === 'memory:' + proposal.fact))
+})
+
+test('test trace is opt-in, records only structured decisions and clears on Forget', async t => {
+  const { home, memory } = fixture(t)
+  const trace = join(home, 'memory', 'trace.jsonl')
+  const previous = process.env.ALRAI_TRACE
+  t.after(() => {
+    if (previous === undefined) delete process.env.ALRAI_TRACE
+    else process.env.ALRAI_TRACE = previous
+  })
+  delete process.env.ALRAI_TRACE
+  const original = 'Larch paid me €120 today'
+  await moneyChat(memory, original, [payment(original, '120', 'today')])
+  assert.equal(existsSync(trace), false)
+  process.env.ALRAI_TRACE = '1'
+  const text = 'Larch paid €110, not €120'
+  const result = await moneyChat(memory, text, [{ ...payment(text, '110'), person: 'Larch', action: 'change',
+    replaces: '1', arbitrary: 'never-record-this' }], { type: 'correction', headers: 'never-record-this' })
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  const logged = readFileSync(trace, 'utf8')
+  assert.doesNotMatch(logged, /Larch|never-record-this|headers|paid|prompt|finance|map:/)
+  const [turn, decision] = logged.trim().split('\n').map(row => JSON.parse(row))
+  assert.equal(turn.turn, result.id)
+  assert.equal(turn.memory.labels[0].replaces, 1)
+  assert.deepEqual(turn.memory.labels[0].quote, [0, text.length])
+  assert.equal(turn.checked[0].replaces, turn.candidates[0])
+  assert.ok(turn.checked[0].replaces)
+  assert.equal(turn.saved[0], memory.facts()[0]!.id)
+  assert.equal(decision.card, turn.cards[0].id)
+  await moneyChat(memory, 'password: private-test-placeholder', [])
+  assert.equal(readFileSync(trace, 'utf8'), logged)
+  delete process.env.ALRAI_TRACE
+  memory.forget(memory.facts()[0]!.id)
+  assert.equal(existsSync(trace), false)
 })

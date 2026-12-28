@@ -130,10 +130,18 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
         if (settings.provider === "codex" && !await installed("codex")) throw new Error(unavailable("codex"));
         const ai = await chatProvider();
         controller.signal.throwIfAborted();
+        let lastUpdate = 0;
         const result = await chat(memory, job.message, job.session, ai, {
           tools: plugins.tools,
           signal: controller.signal,
+          onPartial(text) {
+            if (Date.now() - lastUpdate < 50) return;
+            lastUpdate = Date.now();
+            job.partial = text;
+            notify({ jobs });
+          },
           onReply(reply) {
+            delete job.partial;
             job.reply = reply;
             notify({ jobs });
           },
@@ -141,6 +149,7 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
         if (controller.signal.aborted) update.notice = result.warning;
         else update.error = result.warning;
       } catch (error) {
+        delete job.partial;
         if (!job.reply) update.restore = job;
         if (controller.signal.aborted) update.notice = "Stopped. Your message is back in the draft.";
         else update.error = error instanceof Error ? error.message : "Couldn’t reply. Try again.";
@@ -192,7 +201,7 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
         address, title, modified, text, headerLinks: headerLinks(header).filter(link => link.startsWith("map:")),
         related: memory.index.links(address).map(({ address, missing }) => ({ address, missing })),
       })),
-      facts: memory.facts(true), episodes: memory.episodes(), suggestions,
+      facts: memory.visibleFacts(), episodes: memory.episodes(), suggestions,
     };
   }
 
@@ -233,7 +242,7 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
       return memory.decide(string(id), "accept", edited === undefined ? undefined : string(edited));
     },
     dismiss(id: string) { memory.decide(string(id), "reject"); },
-    forget(id: string) { memory.forget(string(id)); },
+    forget(id: string) { return memory.forget(string(id)); },
     setup(starter: keyof typeof starters, title: string) {
       if (!Object.hasOwn(starters, string(starter)) || memory.mapPages().length) throw new Error("Check your current Map.");
       const root = branch(name(title));

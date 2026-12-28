@@ -78,14 +78,21 @@ export function pages(home: string, warn = console.warn): Page[] {
   return result
 }
 
-// Only the user's Map commands and explicit suggestion acceptance call this.
+// Only the user's Map commands, approved cards and explicit Forget call this.
 export function writePage(home: string, input: string, text: string, links?: string[], title?: string) {
   const addr = mapPath(input)
   const parts = addr.slice(4).split('/')
   const file = pageFile(addr)
   const path = pathIn(home, file)
   const old = existsSync(path) ? headerOf(readFileSync(path, 'utf8'), file) : ''
-  let header = old || `---\ntitle: ${label(parts.at(-1)!)}\nlinks: []\n---\n`
+  // An address loses case. Recover it from the member's original spelling
+  // or a matching name at the start of the page, never overwrite a title.
+  const name = label(parts.at(-1)!)
+  const rawName = input.replace(/^map:/, '').split('/').at(-1)!.trim().replaceAll('-', ' ')
+  const body = text.trimStart()
+  const initial = /\p{L}/u.test(body[name.length] ?? '') ? '' : body.slice(0, name.length)
+  const candidate = [rawName, initial].find(s => s.toLowerCase() === name.toLowerCase() && s !== s.toLowerCase())
+  let header = old || `---\ntitle: ${candidate ?? name}\nlinks: []\n---\n`
   // Titles can change without moving the file or breaking links and fact addresses.
   if (title !== undefined) {
     if (!title.trim() || /[\r\n]/.test(title)) throw new Error('Use a name on one line.')

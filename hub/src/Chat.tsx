@@ -1,10 +1,11 @@
 import { ProviderStatus } from "./SignIn";
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useLayoutEffect, useRef } from "react";
 import { displayTime } from "@alrai/kit/day";
 import { PluginReview } from "./Plugins";
 import { Icon } from "./Icon";
 import type { Hub } from "./model";
 import { Markdown, plain } from "./Markdown";
+import { follow } from "./follow";
 
 export function Recent({ hub, all = false }: { hub: Hub; all?: boolean }) {
   return <>{hub.data.chats.filter(c => !all || !hub.data.jobs.some(j => "chat:" + j.session === c.address))
@@ -39,14 +40,19 @@ export function Chat({ hub }: { hub: Hub }) {
   const jobs = data.jobs.filter(job => job.session === hub.session);
   const active = data.jobs[0];
   const log = useRef<HTMLDivElement>(null);
+  const previous = useRef<Parameters<typeof follow>[0]>(null);
   const full = display === "full";
   const sizeAction = full ? "Return to panel" : "Expand chat";
   const newChat = () => showChat(crypto.randomUUID(), full);
   const pending = data.suggestions.filter(s => s.source === "chat:" + hub.session);
 
-  useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [data.turns.length, display, jobs.length, active?.reply, hub.session]);
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (!el || display === "closed") return;
+    const bottom = el.scrollHeight - el.clientHeight;
+    if (follow(previous.current, hub.session, jobs.length, el.scrollTop)) el.scrollTop = bottom;
+    previous.current = { session: hub.session, jobs: jobs.length, bottom };
+  }, [data.turns.length, display, jobs.length, jobs[0]?.partial, jobs[0]?.reply, hub.session]);
 
   return (
     <aside className="card assistant" aria-label="Assistant" hidden={display === "closed"}>
@@ -55,7 +61,7 @@ export function Chat({ hub }: { hub: Hub }) {
         <button className="btn primary" disabled={hub.busy} onClick={newChat}>+ New chat</button>
         {data.jobs.filter((job, i) => data.jobs.findIndex(j => j.session === job.session) === i).map(job =>
           <button key={job.id} className="recent running" onClick={() => showChat(job.session)}>
-            <span>{job.message}<small>{job !== active ? "Queued" : job.reply ? "Saving to memory…" : "Thinking…"}</small></span>
+            <span>{job.message}<small>{job !== active ? "Queued" : job.reply ? "Saving to memory…" : job.partial ? "Replying…" : "Thinking…"}</small></span>
           </button>)}
         <Recent hub={hub} all />
       </nav>}
@@ -88,9 +94,9 @@ export function Chat({ hub }: { hub: Hub }) {
             ))}
             {jobs.map(job => <Fragment key={job.id}>
               <div className="me">{job.message}</div>
-              {job.reply && <Markdown text={job.reply} />}
+              {(job.reply || job.partial) && <Markdown text={job.reply || job.partial!} />}
               <div className="progress" role="status">
-                {job !== active ? "Queued" : job.reply ? "Saving to memory…" : "Thinking…"}
+                {job !== active ? "Queued" : job.reply ? "Saving to memory…" : job.partial ? "Replying…" : "Thinking…"}
                 <button className="btn" onClick={() => hub.stop(job.id)}>{job === active ? "Stop" : "Cancel"}</button>
               </div>
             </Fragment>)}

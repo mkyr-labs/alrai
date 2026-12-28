@@ -16,11 +16,18 @@ export interface Query {
   subject?: string
   scope?: 'all' | 'party' | 'topic'
   matches?: string[]
+  language?: string
+  offers?: string[]
+  refund?: boolean
+  total?: boolean
+  unit?: string
   period?: string
   request?: string
 }
 
 export interface Observation extends Measures {
+  settlementSubject?: string
+  intent?: 'new' | 'same' | 'repeat' | 'correction' | 'detail' | 'sale-then-payment' | 'partial'
   when?: string
   validFrom?: string
   validUntil?: string
@@ -37,8 +44,9 @@ export interface Observation extends Measures {
 }
 
 export interface Notes {
-  missingFact?: boolean
-  paymentIssue?: 'target' | 'details' | 'amount'
+  confirmations?: { id: string, decision: 'same' | 'new' | 'unclear' }[]
+  missingFact?: string
+  paymentIssue?: 'target' | 'details' | 'amount' | 'total'
   secret?: boolean
   query?: Query
   summary: string
@@ -48,6 +56,10 @@ export interface Notes {
 }
 
 export interface Fact extends Measures {
+  previousOffer?: string
+  // Derived from the approval for this version, never stored on a second row.
+  pending?: number
+  corrected?: number
   id: string
   about: string
   key: string
@@ -79,7 +91,7 @@ export interface Suggestion {
   turn: string
   correction: number
   mentioned: number
-  status: 'pending' | 'accepted' | 'rejected' | 'superseded'
+  status: 'pending' | 'accepted' | 'rejected' | 'superseded' | 'unclear' | 'repeat'
 }
 
 export interface Episode {
@@ -94,7 +106,7 @@ export interface Episode {
 export interface Context {
   profile: string[]
   pages: {address: string, text: string}[]
-  facts: Pick<Fact, 'id' | 'about' | 'key' | 'text' | 'validFrom' | 'validUntil' | 'kind' | keyof Measures>[]
+  facts: Pick<Fact, 'id' | 'about' | 'key' | 'text' | 'validFrom' | 'validUntil' | 'kind' | 'pending' | keyof Measures>[]
   episodes: {at: string, summary: string}[]
   corrections: {id: string, about: string, text: string}[]
 }
