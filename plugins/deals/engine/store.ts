@@ -77,7 +77,9 @@ function followDate(stage: Deal['stage'], day: string) {
 
 const exportSummary = 'Save CSV files in a new export folder under Alrai → deals on this PC. These files contain contact details and notes.'
 type Export = { folder: string, file: string, clientsFile: string, interactionsFile: string, count: number, message: string }
-type Plan = Pick<Request, 'change' | 'summary' | 'newClient' | 'restoreClient'> & { apply: () => Entry | Export }
+type Plan = Pick<Request, 'change' | 'summary' | 'newClient' | 'restoreClient'> & {
+  unchanged?: true, apply: () => Entry | Export
+}
 type DealMode = 'direct' | 'proposal' | 'restore-client'
 
 function csv<T>(rows: T[], keys: (keyof T & string)[]) {
@@ -423,8 +425,7 @@ class Store {
   private reofferRequests(client: Client, updatedVersion?: number) {
     this.names = undefined
     const rows = this.rows<{ proposal: string }>(`SELECT proposal FROM requests
-      WHERE json_extract(proposal,'$.change.command') IN ('client-add','add')
-      OR json_extract(proposal,'$.restoreClient')`)
+      WHERE json_extract(proposal,'$.change.command') IN ('client-add','client-edit','add')`)
     for (const row of rows) {
       const request = JSON.parse(row.proposal) as Request
       const previous = request.change
@@ -438,6 +439,8 @@ class Store {
         plan = this.prepare({ ...previous, client: client.id, version: client.version })
       } else if (previous.command === 'client-add' || previous.command === 'client-edit') {
         if (previous.command === 'client-edit' ? previous.id !== client.id : fullName(previous.name) !== fullName(client.name)) continue
+        const update = previous.command === 'client-edit' && !request.restoreClient
+        if (update && (updatedVersion === undefined || previous.version !== updatedVersion)) continue
         try {
           plan = this.prepare({ ...previous, command: 'client-add', name: client.name }, 'proposal')
         } catch (error) {
@@ -446,6 +449,13 @@ class Store {
           if (error instanceof DealsError) continue
           throw error
         }
+        // The same update may have been requested in two turns. Retire a
+        // satisfied request, but leave a conflicting edit out of date.
+        if (plan.unchanged) {
+          this.take(request.id)
+          continue
+        }
+        if (update) continue
       } else continue
       const next = { ...request, id: id('r'), change: plan.change, summary: plan.summary, newClient: undefined, restoreClient: undefined }
       this.db.prepare('UPDATE requests SET id=?, proposal=? WHERE id=?').run(next.id, JSON.stringify(next), request.id)
@@ -484,8 +494,10 @@ class Store {
           note && 'Add note: ' + note,
         ].filter(Boolean)
         const restoreClient = before.deletedAt ? true : undefined
+        if (!restoreClient && !details.length) return {
+          change, unchanged: true, summary: before.name + ' is already a client. Nothing to change.', apply: () => before,
+        }
         const heading = (restoreClient ? 'Restore client: ' : 'Update client ') + before.name
-        if (!restoreClient && !details.length) return { change, summary: heading + ' · Already up to date', apply: () => before }
         return { change, restoreClient, summary: [heading, ...details].join(' · '), apply: () => {
           const client = this.saveClient(saved, before)
           if ('name' in client) this.reofferRequests(client, restoreClient ? undefined : before.version)
@@ -667,7 +679,9 @@ class Store {
   }
 
   propose(input: Change, session = '', turn = '') {
-    const { change, summary, newClient, restoreClient } = this.prepare(input, 'proposal')
+    const { change, summary, newClient, restoreClient, unchanged } = this.prepare(input, 'proposal')
+    // Chat treats every returned request ID as a pending approval.
+    if (unchanged) throw new DealsError(summary)
     // Older connector requests have neither field. A new chat turn is a new intent.
     const existing = this.pending().find(request =>
       (request.session ?? '') === session && (request.turn ?? '') === turn &&

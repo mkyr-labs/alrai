@@ -53,6 +53,17 @@ test('a matching full name reuses one client and a changed proposal needs fresh 
   assert.equal(clients().length, 2)
 })
 
+test('a deal satisfies a waiting name-only client request and repeating it queues nothing', t => {
+  const { home, propose, pending, approve } = fixture(t)
+  const addNike = () => deals(home, { command: 'propose', change: { command: 'client-add', name: ' nike ' } })
+  const waiting = addNike()
+  approve(propose('Nike').id)
+  assert.deepEqual(pending(), [])
+  assert.throws(() => approve(waiting.id), /no longer waiting/)
+  assert.throws(addNike, { message: 'Nike is already a client. Nothing to change.' })
+  assert.deepEqual(pending(), [])
+})
+
 test('approving a deal re-offers client details and other deals for the same client', t => {
   const { home, propose, pending, approve, clients } = fixture(t)
   const client = deals(home, { command: 'propose', change: { command: 'client-add', name: '  Vans ', email: 'v@vans.test' } })
