@@ -11,7 +11,7 @@ export type Csv = Partial<Mapping> & {
   csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal, keep?: string, skip?: string,
   positive?: 'in' | 'out', refunds?: string, transfers?: string, suggestCategories?: boolean
 }
-export type Question = { needs: 'dateOrder' | 'decimal' | 'currency' | 'columns', question: string, columns?: string[] }
+export type Question = { needs: 'dateOrder' | 'decimal' | 'currency' | 'columns' | 'positive', question: string, columns?: string[], negativeOnly?: boolean }
 
 export class FormatQuestion extends Error {
   details: Question
@@ -171,6 +171,12 @@ export function parseCsv(input: Csv, home: string) {
   const signed = col.amount >= 0 && rows.every(({ row }) => !row[col.direction] && !row[col.kind])
   const positiveOnly = rows.every(({ raw }) => !raw.startsWith('-'))
   const negativeOnly = rows.every(({ raw }) => raw.startsWith('-'))
+  if (signed && !input.positive) {
+    const sign = negativeOnly ? 'negative' : 'positive'
+    const question = new FormatQuestion('positive', `Are ${sign} amounts purchases (money out) or money in?`)
+    question.details.negativeOnly = negativeOnly
+    throw question
+  }
   const refunds = new Set(input.refunds?.split(',').map(Number))
   const transfers = new Set(input.transfers?.split(',').map(Number))
   if (!signed && (input.positive || refunds.size || transfers.size))
@@ -273,14 +279,16 @@ export function preview(batch: Batch, existing: Saved[]) {
     const pair = found.get(record)
     const kept = pair && keep.delete(record)
     const skipped = pair && !kept && skip.delete(record)
+    const undecided = !!pair && !pair.exact && !kept && !skipped
     const suggestion = !item.category && categories.get((item.party || item.note).toLowerCase()) || ''
     return { record, ...item, suggestion, category: batch.suggestCategories && suggestion || item.category,
-      duplicate: !!pair, match: pair?.match, exact: !!pair?.exact,
+      duplicate: !!pair, match: pair?.match, exact: !!pair?.exact, undecided,
       skip: !!skipped || (!!pair?.exact && !kept) }
   })
   if (keep.size || skip.size) throw new Error('Choose keep or skip only once per matched row. Check the preview and row numbers.')
   const duplicates = rows.filter(row => row.duplicate).length
   const skipped = rows.filter(row => row.skip).length
+  const pending = rows.filter(row => row.undecided).map(row => row.record)
   const inCount = rows.filter(row => row.direction === 'in').length
   // Keep choices can change after the member has checked these rows, but the matches cannot.
   const review = createHash('sha256').update(JSON.stringify([batch.rows, rows.map(row => [row.match, row.suggestion])])).digest('hex')
@@ -288,7 +296,7 @@ export function preview(batch: Batch, existing: Saved[]) {
     directionWarning: batch.directionWarning,
     positiveOnly: batch.positiveOnly, negativeOnly: batch.negativeOnly, signed: batch.signed,
     mapping: batch.mapping, fallback: batch.fallback, headers: batch.headers,
-    inCount, outCount: rows.length - inCount, rows, duplicates, skipped, newEntries: rows.length - skipped }
+    inCount, outCount: rows.length - inCount, rows, duplicates, skipped, pending, newEntries: rows.length - skipped - pending.length }
 }
 
 function quote(cell: string) {

@@ -37,7 +37,7 @@ test('identical rows both count, re-imports do not, and totals stay exact by cur
 2027-02-28,12.345,IQD,Studio
 2027-02-28,101,JPY,Northwind
 2027-03-01,500,USD,Outside`)
-  const confirm = async () => JSON.parse(await run(['money', 'import', file, '--confirm', '--json']))
+  const confirm = async () => JSON.parse(await run(['money', 'import', file, '--positive', 'in', '--confirm', '--json']))
   assert.deepEqual(await confirm(), { imported: 9, duplicates: 0 })
   assert.deepEqual(await confirm(), { imported: 0, duplicates: 9 })
   const rows = money(home, { command: 'totals', soFar: true })
@@ -55,15 +55,15 @@ test('overlapping exports match each saved entry once and add only the remaining
   const csv = (first: number, last: number) => ['Date,Amount,Currency',
     ...Array.from({ length: last - first + 1 }, (_, i) => `2027-02-${String(first + i).padStart(2, '0')},-3.50,EUR`),
   ].join('\n')
-  assert.equal(money(home, { command: 'import', csv: csv(1, 10) }).imported, 10)
-  assert.deepEqual(money(home, { command: 'import', csv: csv(5, 15) }), { imported: 5, duplicates: 6 })
+  assert.equal(money(home, { command: 'import', positive: 'in', csv: csv(1, 10) }).imported, 10)
+  assert.deepEqual(money(home, { command: 'import', positive: 'in', csv: csv(5, 15) }), { imported: 5, duplicates: 6 })
   assert.deepEqual(money(home, { command: 'list' }).map(row => Number(row.day.slice(-2))),
     Array.from({ length: 15 }, (_, i) => i + 1))
   const twoCoffees = csv(15, 15) + '\n2027-02-15,-3.50,EUR'
-  assert.deepEqual(money(home, { command: 'import', csv: twoCoffees }), { imported: 1, duplicates: 1 })
+  assert.deepEqual(money(home, { command: 'import', positive: 'in', csv: twoCoffees, keep: '3' }), { imported: 1, duplicates: 1 })
 
   // Some banks restart their sequence each month. Either a new amount or direction matters.
-  const statement = (day: string, a: string, b: string) => money(home, { command: 'import',
+  const statement = (day: string, a: string, b: string) => money(home, { command: 'import', positive: 'in',
     csv: `Date,Amount,Currency,Transaction ID\n${day},${a},USD,1\n${day},${b},USD,2` })
   assert.equal(statement('2027-01-19', '10.00', '-25.00').imported, 2)
   assert.equal(statement('2027-02-19', '10.01', '25.00').imported, 2)
@@ -90,10 +90,10 @@ test('a bank statement after manual entries does not double February income and 
 2027-02-18,184.60,EUR,Payout
 2027-02-19,-13.90,EUR,Tools
 2027-02-20,-9.99,EUR,Hosting`
-  assert.deepEqual(money(home, { command: 'import', csv }), { imported: 4, duplicates: 5 })
+  assert.deepEqual(money(home, { command: 'import', positive: 'in', csv }), { imported: 4, duplicates: 5 })
   const [total] = money(home, { command: 'totals', month: '2027-02' })
   assert.deepEqual([total?.income, total?.spending], ['4479.60', '2883.42'])
-  const late = money(home, { command: 'preview', csv: 'Date,Amount,Currency,Payee\n2027-02-08,-1249,EUR,Photo store\n2027-02-08,-1249,EUR,Photo store' })
+  const late = money(home, { command: 'preview', positive: 'in', csv: 'Date,Amount,Currency,Payee\n2027-02-08,-1249,EUR,Photo store\n2027-02-08,-1249,EUR,Photo store' })
   assert.ok('rows' in late)
   assert.equal(late.duplicates, 1)
   assert.equal(late.skipped, 0)
@@ -104,13 +104,13 @@ test('equal payments to different shops need review while a longer bank name sti
   const home = fixture(t)
   money(home, { command: 'add', day: '2027-02-10', direction: 'out', amount: '23.18', currency: 'EUR', party: 'Edeka' })
   const statement = (name: string) => `Date,Amount,Currency,Payee\n2027-02-10,-23.18,EUR,${name}`
-  const preview = money(home, { command: 'preview', csv: statement('Rewe') })
+  const preview = money(home, { command: 'preview', positive: 'in', csv: statement('Rewe') })
   assert.ok('rows' in preview)
   assert.equal(preview.rows[0]?.match?.party, 'Edeka')
   assert.equal(preview.rows[0]?.exact, false)
   assert.equal(preview.skipped, 0)
-  assert.equal(money(home, { command: 'import', csv: statement('EDEKA Market') }).imported, 0)
-  assert.equal(money(home, { command: 'import', csv: statement('Rewe'), keep: '2' }).imported, 1)
+  assert.equal(money(home, { command: 'import', positive: 'in', csv: statement('EDEKA Market') }).imported, 0)
+  assert.equal(money(home, { command: 'import', positive: 'in', csv: statement('Rewe'), keep: '2' }).imported, 1)
   assert.equal(money(home, { command: 'totals' })[0]?.spending, '46.36')
 })
 
@@ -137,8 +137,8 @@ test('refunds reverse the correct side, transfers and plans do not affect comple
 
   money(home, { ...add, direction: 'out', amount: '100', party: 'Rent', status: 'planned' })
   const payment = 'Date,Amount,Currency,Party,Category\n2027-02-28,-100.00,EUR,Rent,work'
-  assert.equal(money(home, { command: 'import', csv: payment }).imported, 1)
-  assert.equal(money(home, { command: 'import', csv: payment }).imported, 0)
+  assert.equal(money(home, { command: 'import', positive: 'in', csv: payment }).imported, 1)
+  assert.equal(money(home, { command: 'import', positive: 'in', csv: payment }).imported, 0)
   assert.equal(money(home, { command: 'totals' })[0]?.spending, '135.01')
 })
 
@@ -151,6 +151,8 @@ test('even confirm cannot bypass unclear dates or amounts, and choosing both sti
   args.push('--date-order', 'dmy')
   await assert.rejects(run([...args, '--confirm']), /--decimal/)
   args.push('--decimal', 'comma')
+  await assert.rejects(run([...args, '--confirm']), /--positive/)
+  args.push('--positive', 'in')
   const preview = JSON.parse(await run(args))
   assert.equal(preview.rows[0].day, '2027-04-03')
   assert.equal(preview.rows[0].amountMinor, '123400')

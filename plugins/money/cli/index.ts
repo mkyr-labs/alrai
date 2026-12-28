@@ -5,7 +5,7 @@ import { describe, describePreview, duplicates, FormatQuestion, manifest, money,
 
 export const help = `alrai money add in|out AMOUNT CURRENCY [--day YYYY-MM-DD] [--kind income|spending|refund|transfer] [--status planned|done] [--category NAME] [--party NAME] [--note TEXT]
 alrai money list [--trash] | totals [--by category|party]
-alrai money import bank.csv [--date-order dmy|mdy|ymd] [--decimal dot|comma] [--currency CODE] [--keep 4,7] [--skip 3,6] [--confirm]
+alrai money import bank.csv [--date-order dmy|mdy|ymd] [--decimal dot|comma] [--currency CODE] [--positive in|out] [--refunds 5] [--transfers 8] [--keep 4,7] [--skip 3,6] [--confirm]
 alrai money export [--year YYYY]
 alrai money pending | approve ID | cancel ID
 Periods for list, totals and export: --month YYYY-MM | --year YYYY | --from DAY --to DAY | --so-far (this month through today). Default: all dates.
@@ -19,7 +19,10 @@ Planned entries count only when you mark them done.
 Refunds you receive lower spending. Refunds you pay lower income. Both count on the day of the refund.
 Transfers between your own accounts never change totals.`
 
-function ask({ needs, question }: Question) {
+function ask({ needs, question, negativeOnly }: Question) {
+  if (needs === 'positive') return question + (negativeOnly
+    ? ' Use --positive in for negative purchases or --positive out for negative money in.'
+    : ' Use --positive out for purchases or --positive in for money in.')
   if (needs === 'currency') return question + ' Use --currency EUR or another three-letter code.'
   if (needs === 'columns') return question + ' Use --date-column NAME --amount-column NAME and optionally --description-column NAME --currency-column NAME.'
   return question + (needs === 'dateOrder'
@@ -116,9 +119,8 @@ export function runMoney(home: string, args: string[], json: boolean) {
       const hint = (example ? `\nTo include matches, use --keep ${example}.` : '') +
         (nearby ? `\nTo leave out other matches, use --skip ${nearby}.` : '') +
         (csv.keep || csv.skip ? '\nRepeat your choices when confirming.' : '')
-      const direction = result.signed && !csv.positive
-        ? '\nAre positive amounts purchases or money in? Use --positive out or --positive in. Mark refunds with --refunds 4,7 and transfers with --transfers 5.' : ''
-      return describePreview(result) + direction + hint +
+      const pending = result.pending.length ? `\nEach undecided row needs --keep or --skip. Check ${result.pending.join(', ')}.` : ''
+      return describePreview(result) + pending + hint +
         '\nNothing saved. Check these rows, then repeat money import with --confirm.'
     }
     case 'export': return output(money(home, { command, ...range }), json)

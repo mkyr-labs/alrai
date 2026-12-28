@@ -76,7 +76,7 @@ export function describePreview(result: Preview) {
     `Dates ${result.dateOrder.toUpperCase()}, ${format}. ${result.newEntries} to import, ${result.skipped} to skip.`
   return [header, ...(result.directionWarning ? [result.directionWarning] : []),
     ...result.rows.map(row => {
-      const action = row.skip ? 'Skip likely duplicate  ' : row.duplicate ? 'Keep likely duplicate  ' : ''
+      const action = row.undecided ? 'Choose keep or skip  ' : row.skip ? 'Skip likely duplicate  ' : row.duplicate ? 'Keep likely duplicate  ' : ''
       const saved = row.match ? '\n  ' + (row.match.trashed ? 'In trash' : 'Saved') + '  ' + describe(row.match) : ''
       return `Row ${row.record}  ${action}${describe(row)}` + saved
     })].join('\n')
@@ -102,6 +102,9 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
     const result = preview(batch, store.sources())
     if (change.review !== undefined && change.review !== result.review)
       throw new Error('The ledger changed. Review the file again before importing.')
+    if (result.pending.length)
+      throw new Error('Choose keep or skip for each possible match before importing. Check ' +
+        (result.pending.length === 1 ? 'row ' : 'rows ') + result.pending.join(', ') + '.')
     return {
       summary: 'Import CSV. ' + describePreview(result),
       apply() {

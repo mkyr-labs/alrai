@@ -8,7 +8,7 @@ Open **Money** in the side bar. **Entries** starts on this month, newest first. 
 
 **Totals** shares the period from **Entries**. Choose **Overview**, **Category** or **Paid to / from**. **Left over** is income minus spending. Each currency stays separate. Categories with the most activity come first within each currency. Search and list filters do not affect totals or exports.
 
-In **Import CSV**, choose a file and answer any format questions. Compare the statement with saved entries, choose **Keep** or **Skip** and check the suggested categories. For an all-positive statement, choose whether payments came in or went out and mark any refunds. Check the counts before importing. If saved entries changed the matches, review the file again. **Undo** moves the whole import to the trash. If any imported entry has since changed, Money leaves the entire batch alone.
+In **Import CSV**, choose a file and answer any format questions. Choose whether positive amounts mean purchases or money in when the file uses signs to show the direction. Mark refunds and transfers in the preview. Use **Review matches** to jump to each undecided payment, choose **Keep** or **Skip**, then check the suggested categories and counts. **Undo** moves the whole import to the trash. If any imported entry has since changed, Money leaves the entire batch alone.
 
 Chat shows proposed changes under **Needs your OK**. Check the amount, direction, currency and date before approving. Cancel leaves the ledger unchanged.
 
@@ -54,17 +54,17 @@ alrai money restore ID --version 4
 
 ```sh
 alrai money import bank.csv
-alrai money import bank.csv --date-order dmy --decimal comma --currency EUR
-alrai money import bank.csv --date-order dmy --decimal comma --currency EUR --confirm
+alrai money import bank.csv --date-order dmy --decimal comma --currency EUR --positive in
+alrai money import bank.csv --date-order dmy --decimal comma --currency EUR --positive in --confirm
 alrai money export --year 2027
 ```
 
 1. Choose a local UTF-8 CSV with a header. Commas, semicolons and tabs can separate columns. Quote cells containing the separator, a line break or a quote. Double quotes inside quoted cells.
-2. Include Date and Amount, or Date with separate Debit and Credit columns (fill one per row). Negative amounts go out. Positive amounts come in unless Direction says out. Include Currency or give a fallback code with `--currency`. Optional columns are Direction, Kind, Category, Party, Note, Status and Transaction ID. Payee and Description work for Party and Note.
+2. Include Date and Amount, or Date with separate Debit and Credit columns (fill one per row). Include Currency or give a fallback code with `--currency`. Optional columns are Direction, Kind, Category, Party, Note, Status and Transaction ID. With no payee column, Description supplies the name. Purpose or Verwendungszweck supplies the note.
 3. If the headings differ, choose columns by name with `--date-column Buchungstag --amount-column Betrag --description-column Verwendungszweck`. You can also set `--currency-column`. Money remembers these choices for the same headings after confirmation. Use four-digit years and one format per file. If asked, choose year first (`ymd`), day first (`dmy`) or month first (`mdy`) and a decimal mark (`dot` or `comma`).
-4. Check the money in and money out counts. For all-positive card purchases, use `--positive out` and mark any refunds by row number with `--refunds 4,7`. For money coming in use `--positive in`. Money ignores Type. Set Kind to `transfer` for transfers. Use `--suggest-categories` to fill missing categories from previous payments to or from the same name.
+4. If the file uses signs alone, use `--positive in` for positive deposits or `--positive out` for positive purchases. Negative amounts go the other way. Mark refunds with `--refunds 4,7` and transfers with `--transfers 5`. For a statement with only one sign, marking a refund also reverses its direction. Check both counts. Use `--suggest-categories` to fill missing categories from previous payments to or from the same name.
 5. Compare matches with saved entries, including manual entries and trash. Each saved entry matches at most one row. Two identical coffees in one file both count. Planned and completed payments are separate. Money checks transaction IDs, then looks for the same amount, currency and direction. Same-day matches default to **Skip** when the saved name is blank or one name contains the other, ignoring case. Different names, different bank IDs and payments up to three days apart need review.
-6. To keep same-day matches, use the row numbers from the preview, such as `--keep 4,7`. To omit other matches use `--skip 3,6`. The CLI includes nearby dates unless you skip them. The preview saves nothing. Repeat the same options with `--confirm` to import. Money reads the file again, so preview it again first if it changed.
+6. Use the row numbers from the preview, such as `--keep 4,7` or `--skip 3,6`. Every undecided match needs a choice before confirming or requesting approval. The preview saves nothing. Repeat the same options with `--confirm` to import. Money reads the file again, so preview it again first if it changed.
 
 ## Files and approvals
 

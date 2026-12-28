@@ -17,9 +17,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
   const [choices, setChoices] = useState(new Map<number, string>())
   const [jump, setJump] = useState<{ index: number, record: number }>()
   const locked = busy || reading
-  const statement = result && "rows" in result ? result : undefined
-  const askDirection = statement?.signed && !input.positive
-  const preview = askDirection ? undefined : statement
+  const preview = result && "rows" in result ? result : undefined
   const matches = preview?.rows.filter(row => row.duplicate) ?? []
   const decision = (row: Preview["rows"][number]) => choices.get(row.record) ?? (row.exact ? "skip" : "")
   const pending = matches.filter(row => !decision(row))
@@ -105,7 +103,11 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
       {error && <p className="money-warning" role="alert">{error}</p>}
       {result && "needs" in result && <div className="money-question">
         <h2>{result.question}</h2>
-        {result.needs === "columns" ? <Mapping columns={result.columns!} current={input} locked={locked} answer={values => inspect({ ...input, ...values })} />
+        {result.needs === "positive" ? <>
+          <p>Amounts with the opposite sign go the other way. You can mark refunds and transfers in the preview.</p>
+          <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: result.negativeOnly ? "in" : "out" })}>Purchases (money out)</button>
+          <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: result.negativeOnly ? "out" : "in" })}>Money in</button>
+        </> : result.needs === "columns" ? <Mapping columns={result.columns!} current={input} locked={locked} answer={values => inspect({ ...input, ...values })} />
           : result.needs === "currency" ? <form className="money-retry" onSubmit={e => {
             e.preventDefault()
             void inspect({ ...input, currency })
@@ -118,14 +120,6 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
           : [["Dot · 1,234.56", "dot"], ["Comma · 1.234,56", "comma"]]).map(([label, choice]) =>
           <button key={choice} disabled={locked} className="btn"
             onClick={() => inspect({ ...input, [result.needs]: choice })}>{label}</button>)}</div>}
-      </div>}
-      {askDirection && <div className="money-question">
-        <h2>{statement.positiveOnly || statement.negativeOnly ? "Are these purchases (money out) or money in?"
-          : "Are positive amounts purchases (money out) or money in?"}</h2>
-        <p>{statement.positiveOnly ? "All amounts are positive." : statement.negativeOnly ? "All amounts are negative." :
-          "Negative amounts will go the other way."} You can mark refunds and transfers in the preview.</p>
-        <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: statement.negativeOnly ? "in" : "out" })}>Purchases (money out)</button>
-        <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: statement.negativeOnly ? "out" : "in" })}>Money in</button>
       </div>}
       {preview && <>
         <div className="money-overview">
