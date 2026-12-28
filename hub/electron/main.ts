@@ -6,7 +6,8 @@ import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { dataHome, id, localDay, now, pathIn, save } from "@alrai/kit";
 import { clockStyle, displayTime, setClockStyle } from "@alrai/kit/day";
-import { planner } from "@alrai/planner";
+import { bundled } from "./bundled.ts";
+import type { CalendarItem } from "../shared.ts";
 import { Memory } from "@alrai/memory";
 import { isApi, apiProviders, type ApiId } from "@alrai/ai/catalog";
 import { actions } from "./service.ts";
@@ -50,7 +51,9 @@ function connect() {
   session.defaultSession.setPermissionRequestHandler((_contents, _permission, done) => done(false));
   session.defaultSession.setPermissionCheckHandler(() => false);
   const memory = new Memory(dataHome());
-  const service = actions(memory, update => {
+  const plugins = bundled(memory.home);
+  const calendar = plugins.list.find(p => p.calendar && p.screen);
+  const service = actions(memory, plugins, update => {
     for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:chat-update", update);
   });
   const alertsById = new Map<string, string[]>();
@@ -89,11 +92,11 @@ function connect() {
   }
   // The stdio connector can add or resolve requests while the hub stays in focus.
   let pending = "";
-  const approvals = setInterval(() => {
+  const approvals = setInterval(async () => {
     try {
-      const ids = planner(memory.home, { command: "pending" }).map(request => request.id).join(",");
+      const ids = (await plugins.pending()).map(({ plugin, item }) => plugin + ":" + item.id).join(",");
       if (ids !== pending) { pending = ids; refreshWindows(); }
-    } catch { console.warn("Could not check Planner approvals. Will retry."); }
+    } catch { console.warn("Could not check approvals. Will retry."); }
   }, 3000);
   // Memory.refresh owns the once-per-local-day check, including missed nights.
   let day = localDay(now(memory.home));
@@ -109,13 +112,16 @@ function connect() {
   }, 60_000);
   let since: string | undefined;
   let previous = new Set<string>();
-  function remind() {
+  async function remind() {
+    if (!calendar) return;
     try {
       const through = now(memory.home);
       // Include new reminders created during this minute, even with a paused clock.
       const minute = Math.floor(Date.parse(through) / 60_000) * 60_000;
       const after = since && Date.parse(since) < minute ? since : undefined;
-      const due = planner(memory.home, { command: "reminders", since: after, catchUp: !since });
+      const due = await plugins.bind(calendar.id)("reminders", {
+        ...(after && { since: after }), catchUp: !since,
+      }) as CalendarItem[];
       const key = (item: typeof due[number]) => [item.day, item.id, item.time, item.reminder].join("/");
       const reminders = due.filter(item => !previous.has(key(item)) && !dismissed.has(key(item)));
       previous = new Set(due.map(key));
@@ -125,8 +131,8 @@ function connect() {
       const token = id("alert");
       alertsById.set(token, reminders.map(key));
       for (const win of BrowserWindow.getAllWindows()) win.webContents.send("alrai:reminder", { token, body });
-      if (Notification.isSupported()) new Notification({ title: "Planner", body }).show();
-    } catch { console.warn("Could not check Planner reminders. Will retry."); }
+      if (Notification.isSupported()) new Notification({ title: calendar.name, body }).show();
+    } catch { console.warn("Could not check reminders. Will retry."); }
   }
   app.once("browser-window-created", (_, win) => win.webContents.once("did-finish-load", remind));
   const alerts = setInterval(remind, 15_000);

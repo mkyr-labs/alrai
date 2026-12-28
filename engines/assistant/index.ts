@@ -2,7 +2,8 @@ import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
 import { currencyFor, financeNotice, Memory, period, possibleTotal, quoted, type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
-import { forChat, instruction, safeReply } from './replies.ts'
+import { forChat, safeReply } from './replies.ts'
+import { reply, type PluginTools } from './tools.ts'
 
 const unconfirmed = 'I can’t confirm that on your Map.'
 
@@ -39,7 +40,7 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
 }
 
 export async function chat(memory: Memory, message: string, session?: string, provider?: Provider,
-  options?: { onReply?: (reply: string) => void, signal?: AbortSignal }) {
+  options?: { onReply?: (reply: string) => void, signal?: AbortSignal, tools?: PluginTools }) {
   if (!message.trim()) throw new Error('Enter a message.')
   memory.refresh()
   const at = now(memory.home)
@@ -61,7 +62,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const input = { at, today, context, recent, message, currency, pending, knownCurrencies }
   const signal = options?.signal
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
-  const draft = await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal)
+  const turnId = id('t')
+  const draft = await reply(ai, prompt, name, turnId, signal, privateInput ? undefined : options?.tools)
   const privateTurn = privateInput || sensitive(draft)
   // Only lookup markers need the second call before there's a reply.
   // For a suspected sum, give the Finance answer immediately. A verified
@@ -112,7 +114,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     }
   }
   const turn: Turn = {
-    id: id('t'), session: name, at, user: message, answer,
+    id: turnId, session: name, at, user: message, answer,
     links: [...new Set([...notes.facts.map(f => f.about), ...context.facts.map(f => 'memory:' + f.id),
       ...context.facts.filter(f => notes.usedFacts?.includes(f.id)).map(f => f.about),
       ...context.pages.filter(p => notes.usedPages?.includes(p.address)).map(p => p.address)])]

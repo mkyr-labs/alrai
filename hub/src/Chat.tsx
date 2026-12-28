@@ -1,7 +1,7 @@
 import { ProviderStatus } from "./SignIn";
 import { Fragment, useEffect, useRef } from "react";
 import { displayTime } from "@alrai/kit/day";
-import { PlanReview } from "./PlanReview";
+import { PluginReview } from "./Plugins";
 import { Icon } from "./Icon";
 import type { Hub } from "./model";
 import { Markdown, plain } from "./Markdown";
@@ -79,8 +79,8 @@ export function Chat({ hub }: { hub: Hub }) {
               <Fragment key={turn.id ?? i}>
                 <div className="me" title={hub.date(turn.at)}>{turn.user}</div>
                 <Markdown text={turn.answer} />
-                {data.plan.pending.filter(item => item.turn === turn.id && item.session === hub.session)
-                  .map(item => <PlanReview key={item.id} item={item} hub={hub} />)}
+                {data.pending.filter(({ item }) => item.turn === turn.id && item.session === hub.session)
+                  .map(request => <PluginReview key={request.plugin + request.item.id} request={request} hub={hub} />)}
                 {typeof turn.notice === "string" && <div className="mismatch">{turn.notice}</div>}
                 <div className="links">{turn.links.filter(link => data.pages.some(p => p.address === link))
                   .map(link => <button key={link} onClick={() => hub.open(link)}>{hub.title(link)}</button>)}</div>

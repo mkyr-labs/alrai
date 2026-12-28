@@ -1,6 +1,6 @@
 import { localDay, now } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
-import { monday, shift, type Change, type Decision, type Entry, type Request } from './calendar.ts'
+import { monday, shift, summary, type Add, type Change, type Decision, type Entry, type Request } from './calendar.ts'
 import { withPlan } from './engine/store.ts'
 
 export type * from './calendar.ts'
@@ -11,15 +11,29 @@ type Read =
   | { command: 'today' }
   | { command: 'search', query: string }
   | { command: 'reminders', since?: string, catchUp?: boolean }
-type Input = Read | Change | Decision | { command: 'view', day?: string }
-  | { command: 'pending' } | { command: 'propose', change: Change }
+type PublicChange = Change | ({ command: 'add' } & Add) | { command: 'edit', id: string, title: string }
+type Proposal = { command: 'propose', change: PublicChange, session?: string, turn?: string }
+type Input = Read | PublicChange | Decision | { command: 'view', day?: string }
+  | { command: 'pending' } | Proposal | { command: 'save', change: Change }
+
+// The manifest's tool fields are flat. The editor and CLI also use the full
+// versioned form for changes to a particular occurrence or series.
+function normalize(input: PublicChange): Change {
+  if (input.command === 'add' && !('fields' in input)) {
+    const { command, ...fields } = input
+    return { command, fields }
+  }
+  if (input.command === 'edit' && !('fields' in input))
+    return { command: 'edit', id: input.id, fields: { title: input.title } }
+  return input
+}
 
 export function planner(home: string, input: Read): Entry[]
-export function planner(home: string, input: Change): Entry
+export function planner(home: string, input: PublicChange | { command: 'save', change: Change }): Entry
 export function planner(home: string, input: Decision): Entry | undefined
 export function planner(home: string, input: { command: 'view', day?: string }): View
-export function planner(home: string, input: { command: 'pending' }): Request[]
-export function planner(home: string, input: { command: 'propose', change: Change }): Request & { reused?: boolean }
+export function planner(home: string, input: { command: 'pending' }): (Request & { summary: string })[]
+export function planner(home: string, input: Proposal): Request & { reused?: boolean }
 export function planner(home: string, input: Input) {
   if (!Object.hasOwn(manifest.commands, input.command)) throw new Error('Unknown Planner command.')
   const spec = manifest.commands[input.command]
@@ -47,8 +61,9 @@ export function planner(home: string, input: Input) {
           return due <= end && (due > start || (input.catchUp && starts > end))
         })
       }
-      case 'propose': return store.propose(input.change, today)
-      case 'pending': return store.pending()
+      case 'save': return store.apply(input.change, today)
+      case 'propose': return store.propose(normalize(input.change), today, input.session, input.turn)
+      case 'pending': return store.pending().map(item => ({ ...item, summary: summary(item) }))
       case 'cancel': store.take(input.id); return
       case 'approve': {
         const { change } = store.take(input.id)
@@ -58,7 +73,7 @@ export function planner(home: string, input: Input) {
         }
         return store.apply(change, today)
       }
-      default: return store.apply(input, today)
+      default: return store.apply(normalize(input), today)
     }
   }, 'readOnly' in spec && spec.readOnly)
 }

@@ -3,6 +3,9 @@
   "id": "planner",
   "version": "0.1.0",
   "screen": "@alrai/planner/screen",
+  "icon": "M7 5h10a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3H7a3 3 0 0 1-3-3V8a3 3 0 0 1 3-3z M4 10h16M9 3v4M15 3v4",
+  "calendar": true,
+  "review": "@alrai/planner/screen/Review",
   "reads": [],
   "commands": {
     "today": {
@@ -99,10 +102,54 @@
       },
       "required": []
     },
+    "save": {
+      "description": "Save a member's calendar edit with its original version.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "change": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "command": { "enum": ["add", "edit", "move", "done", "delete"] },
+            "id": { "type": "string", "minLength": 1 },
+            "version": { "type": "integer", "minimum": 1 },
+            "occurrence": { "anyOf": [{ "const": "" }, { "type": "string", "format": "date" }] },
+            "series": { "type": "boolean" }, "done": { "type": "boolean" },
+            "day": { "type": "string", "format": "date" }, "time": { "type": "string" },
+            "fields": {
+              "type": "object", "additionalProperties": false,
+              "properties": {
+                "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+                "kind": { "enum": ["event", "todo"] },
+                "day": { "anyOf": [{ "const": "" }, { "type": "string", "format": "date" }] },
+                "time": { "type": "string" },
+                "minutes": { "type": "integer", "minimum": 0, "maximum": 1440 },
+                "detail": { "type": "string", "maxLength": 500 },
+                "colour": { "enum": ["steel", "matcha", "brass", "indigo"] },
+                "repeat": { "enum": ["none", "daily", "weekdays", "weekly", "monthly"] },
+                "reminder": { "type": ["integer", "null"], "minimum": 0, "maximum": 1440 }
+              },
+              "required": ["title", "kind", "day", "time", "minutes", "detail", "colour", "repeat", "reminder"]
+            }
+          },
+          "required": ["command"],
+          "if": { "properties": { "command": { "const": "add" } } },
+          "then": { "required": ["fields"] },
+          "else": { "required": ["id", "version", "occurrence"] },
+          "allOf": [
+            { "if": { "properties": { "command": { "const": "edit" } } }, "then": { "required": ["fields"] } },
+            { "if": { "properties": { "command": { "const": "move" } } }, "then": { "required": ["day"] } }
+          ]
+        }
+      },
+      "required": ["change"]
+    },
     "propose": {
       "description": "Queue one validated change for review without applying it.",
       "tool": false, "requiresApproval": false,
-      "arguments": { "change": { "type": "object", "description": "A Planner add, edit, move, done or delete change" } },
+      "arguments": {
+        "change": { "type": "object", "description": "A Planner add, edit, move, done or delete change" },
+        "session": { "type": "string" }, "turn": { "type": "string" }
+      },
       "required": ["change"]
     },
     "pending": {
