@@ -152,8 +152,9 @@ export function discover(home: string, manifests: Record<string, Manifest>,
     return { pending: request.id };
   }
 
-  async function pending() {
+  async function pending(only?: string) {
     const queues = await Promise.all(installed.map(async ({ id, name, commands }) => {
+      if (only && id !== only) return [];
       if (!commands.pending || commands.pending.tool || commands.pending.requiresApproval) return [];
       try {
         // An unused plugin has no requests. Its engine can stay unloaded.
@@ -186,5 +187,5 @@ export function discover(home: string, manifests: Record<string, Manifest>,
     }));
     return groups.flat();
   }
-  return { list, bind, pending, search, schedules, tools: { catalog, call: tool } };
+  return { list, bind, pending, search, schedules, tools: { catalog, call: tool, pending } };
 }

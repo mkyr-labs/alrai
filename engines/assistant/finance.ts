@@ -1,4 +1,5 @@
-import { currencies, display, needsDirection, numbers, quoted, type Context, type Observation, type Query } from '@alrai/memory'
+import { localDay } from '@alrai/kit'
+import { currencies, display, minor, needsDirection, numbers, quoted, type Context, type Observation, type Query } from '@alrai/memory'
 import type { PluginTools } from './tools.ts'
 import { sensitive } from './notes.ts'
 
@@ -14,6 +15,83 @@ export const currencyQuestion = 'Which currency should I use?'
 export const missingClient = 'This client isn’t in Deals yet, so I couldn’t add the deal.'
 export function sentForReview(count: number) {
   return 'I sent ' + (count === 1 ? '1 change' : count + ' changes') + ' to Needs your OK for review.'
+}
+
+// Money exposes the preview, not the underlying fields, for pending changes.
+// Only compare recognised additions. Never forward a note or category.
+function receipt(summary: string) {
+  const match = /^Add (?:a )?(\d+(?:\.\d+)?) ([A-Z]{3}) (in income|payment|refund received|refund paid)(?: (?:from|to) ("(?:[^"\\]|\\.)*"))? on (\d{4}-\d\d-\d\d)\b/.exec(summary)
+  if (!match || sensitive(match[0])) return
+  const [, amount, currency, kind, name, day] = match
+  const party: string = name ? JSON.parse(name) : ''
+  return { amount: amount!, currency: currency!, day: day!, kind, party, text: match[0] + '.' }
+}
+
+// A similar payment isn't proof of a duplicate. Leave both decisions to the member.
+export async function earlierPayment(tools: PluginTools, request: string, session: string, turn: string, message: string) {
+  try {
+    const waiting = await tools.pending?.('money')
+    const mine = receipt(waiting?.find(r => r.item.id === request)?.item.summary ?? '')
+    if (!mine) return
+    const { day, amount, currency, kind, party } = mine
+    const from = localDay(day + 'T12:00:00', -7)
+    const to = localDay(day + 'T12:00:00', 7)
+    for (const { item } of waiting ?? []) {
+      if (item.turn === turn || item.id === request) continue
+      const old = receipt(item.summary)
+      if (!old || old.kind !== kind || old.day < from || old.day > to) continue
+      const sameParty = old.party.toLowerCase() === party.toLowerCase()
+      const sameValue = old.amount === amount && old.currency === currency
+      const correction = item.session === session && old.day === day &&
+        (sameParty && !!party && (!quoted(message, party) || numbers(message).some(n => n.amount === minor(old.amount))) ||
+          sameValue && !numbers(message).length)
+      if (sameParty && sameValue || correction) {
+        return 'Also waiting: ' + old.text + ' If this is the same payment, cancel one of them.'
+      }
+    }
+    const output = await tools.call('money', 'list', { from, to }, session, turn)
+    if (!('result' in output) || !Array.isArray(output.result)) return
+    const direction = kind === 'in income' || kind === 'refund received' ? 'in' : 'out'
+    const saved = output.result.find(e => e.status === 'done' && e.direction === direction &&
+      e.kind === (kind === 'in income' ? 'income' : kind === 'payment' ? 'spending' : 'refund') &&
+      e.currency === currency && e.amount === amount && e.party.toLowerCase() === party.toLowerCase())
+    if (saved) return 'Money already has ' + [party, amount + ' ' + currency, saved.day].filter(Boolean).join(' · ') +
+      '. If this is the same payment, cancel the new request.'
+  } catch { /* The new request is already safe in Money. */ }
+}
+
+// An unambiguous correction to the preceding pending receipt cannot be
+// edited in place. Propose the replacement and identify the original.
+export async function correctPayment(tools: PluginTools, fix: { person: string, amount: string }, message: string,
+  previous: { id: string, user: string }, session: string, turn: string) {
+  try {
+    const waiting = (await tools.pending?.('money'))?.filter(r => r.item.turn === previous.id && r.item.session === session)
+    const old = waiting?.length === 1 && receipt(waiting[0]!.item.summary)
+    const named = fix.person && quoted(message, fix.person) ? fix.person : ''
+    const minorAmount = minor(fix.amount)
+    const stated = minorAmount && numbers(message).some(n => n.amount === minorAmount) ? display(minorAmount).replaceAll(',', '') : ''
+    if (!waiting?.length && stated && tools.catalog.some(t => t.plugin === 'money' && t.command === 'edit' && t.requiresApproval)) {
+      // Only edit an approved receipt if the previous amount and party
+      // uniquely identify it in the member's words.
+      const listed = await tools.call('money', 'list', {}, session, turn)
+      if (!('result' in listed) || !Array.isArray(listed.result)) return
+      const matches = listed.result.filter(e => e.kind === 'income' && e.status === 'done' && e.party &&
+        (named ? quoted(e.party, named) && quoted(named, e.party) : quoted(previous.user, e.party)) &&
+        numbers(message).some(n => n.amount === minor(e.amount) && n.amount !== minorAmount))
+      if (matches.length !== 1) return
+      const { id, version } = matches[0]
+      const edit = await tools.call('money', 'edit', { id, version, amount: stated }, session, turn)
+      if ('pending' in edit) return sentForReview(1)
+      return
+    }
+    if (!old || !old.party || old.kind !== 'in income') return
+    const party = named || old.party
+    const amount = stated || old.amount
+    if (party === old.party && amount === old.amount) return
+    if (!tools.catalog.some(t => t.plugin === 'money' && t.command === 'add' && t.requiresApproval)) return
+    const output = await tools.call('money', 'add', { direction: 'in', party, amount, day: old.day, currency: old.currency }, session, turn)
+    if ('pending' in output) return sentForReview(1) + '\nAlso waiting: ' + old.text + ' Cancel the earlier request if the new one replaces it.'
+  } catch { return 'I couldn’t send that correction to Money.' }
 }
 
 // If the first call only acknowledged a statement, the independent classifier
