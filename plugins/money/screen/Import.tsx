@@ -4,7 +4,7 @@ import { Currencies } from "./Edit"
 import { Amount, dayLabel, kindName, Mark, message, Rows, type ScreenProps } from "./shared"
 
 export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | "change" | "busy"> & {
-  finish(result: Imported): void
+  finish(result: Imported, days: string[]): void
 }) {
   const file = useRef<HTMLInputElement>(null)
   const [name, setName] = useState("")
@@ -82,7 +82,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
         ...(kept.length ? { keep: kept.join(",") } : {}),
         ...(skipped.length ? { skip: skipped.join(",") } : {}) }) as Imported
     }, "", setError)
-    if (saved) finish(response!)
+    if (saved) finish(response!, preview.rows.filter(row => !row.duplicate || decision(row) === "keep").map(row => row.day))
   }
   const choose = <button className="btn" disabled={locked} onClick={() => file.current?.click()}>
     <Mark name="upload" />{name ? "Choose another file" : "Choose CSV file"}</button>

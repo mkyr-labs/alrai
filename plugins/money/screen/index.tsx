@@ -59,6 +59,18 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
     localStorage.setItem(periodKey, next.month ?? next.year ??
       (next.soFar ? "soFar" : next.from ? next.from + "," + next.to : "all"))
   }
+  function showDates(days: string[]) {
+    const outside = days.some(day => period.month ? !day.startsWith(period.month)
+      : period.year ? !day.startsWith(period.year)
+      : period.soFar ? !day.startsWith(today.slice(0, 7)) || day > today
+      : (period.from && day < period.from) || (period.to && day > period.to))
+    if (!outside) return
+    const sorted = days.toSorted()
+    const from = sorted[0]!, to = sorted.at(-1)!
+    const month = from.slice(0, 7)
+    choosePeriod(to.startsWith(month) ? { month } : { from, to })
+    resetFilters(n => n + 1)
+  }
   async function add() {
     try {
       setDefaults(await run("suggestions") as Suggestions)
@@ -122,6 +134,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
     setEdit(undefined)
     if (command === "add") {
       setTrash(false)
+      showDates([saved.day])
       reload()
       setNotice("Entry added.", undo("delete", target(saved)))
     } else if (command === "edit" && edit && edit !== "new") {
@@ -139,7 +152,8 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
       setNotice("Entry restored.", undo("delete", target(saved!)))
     }
   }
-  function imported({ imported, ids }: Imported) {
+  function imported({ imported, ids }: Imported, days: string[]) {
+    showDates(days)
     navigate("Entries")
     setNotice(imported === 1 ? "1 entry imported." : imported + " entries imported.",
       ids?.length ? undo("undoImport", { ids }) : undefined)

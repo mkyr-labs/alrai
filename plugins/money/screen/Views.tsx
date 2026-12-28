@@ -1,9 +1,10 @@
-import { useMemo, useState, type ReactNode } from "react"
+import { useEffect, useMemo, useState, type ReactNode } from "react"
 import type { Entry, Group, Period, Total } from "../index"
 import { Amount, dayLabel, kindName, Mark, number, Rows } from "./shared"
 
 export function Dates({ period, today, select }: { period: Period, today: string, select(value: Period): void }) {
   const [draft, setDraft] = useState(period)
+  useEffect(() => setDraft(period), [period])
   function choose(next: Period) {
     setDraft(next)
     if (next.year !== undefined && !/^[1-9]\d{3}$/.test(next.year)) return
