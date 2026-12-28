@@ -20,7 +20,12 @@ export type Change =
   ))
 
 export function summary({ text, ...note }: Note): Summary {
-  const preview = text.slice(0, 600)
+  // Quick capture uses the first nonblank line as the title but keeps it in the file.
+  const body = text.trimStart()
+  const end = body.indexOf('\n')
+  const first = end === -1 ? body : body.slice(0, end)
+  const start = first.trimEnd().replaceAll('\t', ' ') === note.title ? first.length : 0
+  const preview = body.slice(start, start + 600)
     .replace(/^[ \t]*(?:[ \t:|-]*\|[ \t:|-]*|[-=]{3,})[ \t]*$/gm, ' ')
     .replace(/^\s*(?:#{1,6}|[-*+>]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, '')
     .replace(/!?\[([^\]]*)\]\([^)]*(?:\)|$)/g, '$1')

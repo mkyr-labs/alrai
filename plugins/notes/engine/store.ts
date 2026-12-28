@@ -119,7 +119,7 @@ export function list(home: string, db: DB | undefined, filters: Filters, query?:
     try {
       const stat = lstatSync(join(path, entry.name), { bigint: true })
       if (!stat.isFile()) continue
-      const stamp = ['3', stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
+      const stamp = ['4', stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
       const row = old.get(file)
       old.delete(file)
       if (row?.stamp === stamp) {

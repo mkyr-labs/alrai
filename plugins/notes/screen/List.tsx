@@ -73,7 +73,7 @@ export function List({ items, selected, choose, today }: {
               ? shortDate.format(new Date(item.created!)) : fullDate.format(new Date(item.created!))}</time>}
           </div>
           <small className={item.problem ? "notes-alert" : ""}>{item.unreadable ? "Couldn’t read this file" : item.problem ? "Check the top of the file" :
-            item.preview || "No text"}</small>
+            item.preview}</small>
         </div>;
       })}
     </div>
