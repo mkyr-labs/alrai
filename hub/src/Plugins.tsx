@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
+import { Component, lazy, Suspense, useLayoutEffect, useMemo, type ComponentType, type ReactNode } from "react";
 import type { Snapshot } from "../shared";
 import type { Hub } from "./model";
 import { Editor } from "./Review";
@@ -19,14 +19,16 @@ function usePlugin(hub: Hub, id: string) {
     mode: hub.planView, switchMode: hub.setPlanView, focus: hub.planFocus,
     open: hub.setPlanFocus, close: () => hub.setPlanFocus(undefined),
   } : undefined;
-  return { run, open: hub.open, openLink: bridge.openLink, reveal, at: data.at, busy, change, refresh, setNotice, Editor, calendar };
+  return { run, open: hub.open, openLink: bridge.openLink, reveal, at: data.at, refreshCount: hub.refreshCount,
+    busy, change, refresh, setNotice, Editor, calendar };
 }
 
 type Module<T> = { default: ComponentType<T> };
 function components<T>(files: Record<string, () => Promise<Module<T>>>) {
   return new Map(Object.entries(files).map(([file, load]) => [file.split("/").at(-3), lazy(load)]));
 }
-const screens = components(import.meta.glob<Module<Props>>("../../plugins/*/screen/index.tsx"));
+type View = { setView(label: string): void };
+const screens = components(import.meta.glob<Module<Props & View>>("../../plugins/*/screen/index.tsx"));
 const reviews = components(import.meta.glob<Module<Props & { item: Pending["item"] }>>("../../plugins/*/screen/Review.tsx"));
 
 // A failed lazy import or screen render must leave the rest of the hub usable.
@@ -44,15 +46,16 @@ class PluginBoundary extends Component<{ name: string; children: ReactNode }> {
   }
 }
 
-export function PluginScreen({ hub, plugin }: { hub: Hub; plugin: Plugin }) {
+export function PluginScreen({ hub, plugin, setView }: { hub: Hub; plugin: Plugin } & View) {
   const props = usePlugin(hub, plugin.id);
+  useLayoutEffect(() => () => setView(""), [setView]);
   const Screen = screens.get(plugin.id);
   if (!Screen) return <section className="card placeholder">Couldn’t open {plugin.name}.</section>;
   if (props.calendar && hub.data.planError) return <section className="card placeholder">
     <p>{hub.data.planError}</p><button className="btn" onClick={hub.refresh}>Try again</button>
   </section>;
   return <PluginBoundary name={plugin.name}>
-    <Screen key={hub.pluginTarget?.key} {...props} target={hub.pluginTarget?.id} />
+    <Screen key={hub.pluginTarget?.key} {...props} target={hub.pluginTarget?.id} setView={setView} />
   </PluginBoundary>;
 }
 
@@ -61,13 +64,14 @@ export function PluginReview({ hub, request }: { hub: Hub; request: Pending }) {
   const props = usePlugin(hub, plugin);
   const custom = hub.data.plugins.find(p => p.id === plugin)?.review;
   const Card = custom === "@alrai/" + plugin + "/screen/Review" && reviews.get(plugin);
-  if (Card) return <PluginBoundary name={name}><Card {...props} item={item} /></PluginBoundary>;
+  if (Card && !item.stale) return <PluginBoundary name={name}><Card {...props} item={item} /></PluginBoundary>;
   const { run, busy, change } = props;
   return <section className="card approval plan-review">
     <h3 className="caption">Needs your OK · {name}</h3>
     <p className="plugin-summary">{item.summary || "This change has no preview. Cancel it and try again."}</p>
+    {item.stale && <p>Out of date: {item.stale.replace(/\.$/, "")}. Cancel it and ask again in chat.</p>}
     <div>
-      {item.summary && <button className="btn primary" disabled={busy}
+      {item.summary && !item.stale && <button className="btn primary" disabled={busy}
         onClick={() => change(() => run("approve", { id: item.id }), name + " updated.")}>Approve</button>}
       <button className="btn" disabled={busy}
         onClick={() => change(() => run("cancel", { id: item.id }), "Cancelled. Nothing changed.")}>Cancel</button>
