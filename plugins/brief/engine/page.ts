@@ -83,12 +83,14 @@ function schedule(home: string, at: string) {
   for (const item of items) {
     if (item.done) continue
     const title = plain(item.title)
-    if (item.kind === 'event' && item.day === day) lines.push(`${item.time} · ${title}`)
-    if (item.reminder === null) continue
-    const due = Date.parse(item.day + 'T' + item.time) - item.reminder * 60_000
-    if (localDay(due) !== day) continue
-    const when = item.day === day ? '' : ` (${displayDate(item.day, day)} at ${item.time})`
-    lines.push(`${new Date(due).toTimeString().slice(0, 5)} · Reminder · ${title}${when}`)
+    const due = item.reminder === null ? null : Date.parse(item.day + 'T' + item.time) - item.reminder * 60_000
+    const reminder = due !== null && localDay(due) === day ? new Date(due).toTimeString().slice(0, 5) : ''
+    if (item.kind === 'event' && item.day === day) {
+      lines.push(`${item.time} · ${title}` + (reminder ? ` · Reminder at ${reminder}` : ''))
+    } else if (reminder) {
+      const when = item.day === day ? '' : ` (${displayDate(item.day, day)} at ${item.time})`
+      lines.push(`${reminder} · Reminder · ${title}${when}`)
+    }
   }
   return bullets(lines.sort(), 'Planner has nothing yet for today.', 'Planner')
 }
