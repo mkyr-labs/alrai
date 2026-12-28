@@ -1,4 +1,7 @@
-import { localDay } from '@alrai/kit/day'
+import { displayDate, localDay } from '@alrai/kit/day'
+
+export const commonPlatforms = ['YouTube', 'TikTok', 'Instagram', 'LinkedIn', 'X', 'Threads', 'Facebook',
+  'Instagram Reels', 'YouTube Shorts', 'Pinterest', 'Twitch', 'Bluesky', 'Substack']
 
 export type Format = 'post' | 'short-video' | 'long-video' | 'thread'
 export type Stage = 'idea' | 'scripting' | 'ready' | 'scheduled' | 'posted'
@@ -31,7 +34,7 @@ export type Change =
     | { command: 'posted', link?: string, day?: string }
     | { command: 'delete' | 'restore' }
   ))
-export type Request = { id: string, summary: string, change: Change }
+export type Request = { id: string, summary: string, change: Change, requestedDay?: string }
 
 export function date(day: string) {
   const d = new Date(day + 'T12:00:00')
@@ -64,10 +67,11 @@ export function describe(piece: Piece) {
     piece.postedDay ?? piece.plannedDay, piece.link].filter(Boolean).join(' · ')
 }
 
-export function summary(change: Change, before: Piece | undefined, after: Piece) {
+export function summary(change: Change, before: Piece | undefined, after: Piece, requestedDay?: string) {
   if (change.command === 'idea') return 'Save idea · ' + after.title + (after.tag && ' · #' + after.tag)
   if (!before) throw new Error('Choose an idea or piece first.')
   const piece = [after.title, after.platform].filter(Boolean).join(' · ')
+  const day = (value: string | null) => value && displayDate(value, requestedDay)
   const fromTo = (was: string | null, next: string | null) => was && was !== next ? was + ' → ' + next : next
   switch (change.command) {
     case 'develop':
@@ -86,24 +90,24 @@ export function summary(change: Change, before: Piece | undefined, after: Piece)
     case 'stage': {
       const back = 'Move back to ' + after.stage
       if (before.postedDay) {
-        const planned = before.plannedDay ? `, planned day (${before.plannedDay})` : ''
-        return `${back} and remove the posted day (${before.postedDay})${planned} and link · ${piece} · ${before.link}`
+        const planned = before.plannedDay ? `, planned day (${day(before.plannedDay)})` : ''
+        return `${back} and remove the posted day (${day(before.postedDay)})${planned} and link · ${piece} · ${before.link}`
       }
-      if (before.plannedDay) return `${back} and remove the planned day (${before.plannedDay}) · ${piece}`
+      if (before.plannedDay) return `${back} and remove the planned day (${day(before.plannedDay)}) · ${piece}`
       return (after.stage === 'ready' ? 'Mark as ready' : back) + ' · ' + piece
     }
     case 'schedule':
       return [before.plannedDay ? 'Reschedule' : 'Schedule', after.title,
-        fromTo(before.platform, after.platform), fromTo(before.plannedDay, after.plannedDay)].join(' · ')
+        fromTo(before.platform, after.platform), fromTo(day(before.plannedDay), day(after.plannedDay))].join(' · ')
     case 'posted':
       return [before.postedDay ? 'Correct posting details' : 'Mark as posted', piece,
-        fromTo(before.postedDay, after.postedDay), fromTo(before.link, after.link)].join(' · ')
+        fromTo(day(before.postedDay), day(after.postedDay)), fromTo(before.link, after.link)].join(' · ')
     case 'delete':
     case 'restore': {
       const action = change.command === 'restore' ? 'Restore from trash'
         : after.scriptPath ? 'Move to trash and keep the script' : 'Move to trash'
       return [action, piece, after.tag && '#' + after.tag, after.format?.replace('-', ' '), after.stage,
-        after.postedDay ?? after.plannedDay, after.link].filter(Boolean).join(' · ')
+        day(after.postedDay ?? after.plannedDay), after.link].filter(Boolean).join(' · ')
     }
   }
 }

@@ -1,14 +1,34 @@
 import { useState } from "react";
 import { displayDate } from "@alrai/kit/day";
-import type { Change, Format } from "../content";
-import { formats, type Action, type ScreenProps } from "./ui";
+import { commonPlatforms, type Change, type Format } from "../content";
+import { formats, useRead, type Action, type ScreenProps } from "./ui";
 
 type Props = {
-  action: Action; today: string; Editor: ScreenProps["Editor"]; busy: boolean;
+  action: Action; today: string; Editor: ScreenProps["Editor"]; busy: boolean; run: ScreenProps["run"];
   save(change: Change): Promise<void>; close(): void; pipeline(): void;
 };
 
-export function Form({ action, today, Editor, busy, save, close, pipeline }: Props) {
+function Suggestions({ run, select, value }: { run: ScreenProps["run"]; select(v: string): void; value: string }) {
+  const { data = commonPlatforms } = useRead<string[]>(run, "platforms", {}, "");
+  const custom = data.filter(v => !commonPlatforms.includes(v));
+  const choices = [...custom.slice(-3), ...commonPlatforms].slice(0, 7);
+  return <>
+    <datalist id="cs-platforms">{data.map(v => <option key={v} value={v} />)}</datalist>
+    <div className="cs-suggestions">{choices.map(v => <button key={v} type="button"
+      aria-pressed={value.trim().toLowerCase() === v.toLowerCase()} onClick={() => select(v)}>{v}</button>)}</div>
+  </>;
+}
+
+function publishedLink(input: string) {
+  const link = input.trim();
+  if (!link) throw new Error("Add the link to your post.");
+  if (/^https?:\/\//i.test(link)) return link;
+  if (!/^[\w-]+(?:\.[\w-]+)+(?:[/?#]|$)/.test(link))
+    throw new Error("Paste the full link, starting with https://");
+  return "https://" + link;
+}
+
+export function Form({ action, today, Editor, busy, save, close, pipeline, run }: Props) {
   const [selected, select] = useState("");
   const piece = action.kind === "plan" ? action.ready.find(p => p.id === selected)
     : action.kind === "idea" ? undefined : action.piece;
@@ -21,13 +41,16 @@ export function Form({ action, today, Editor, busy, save, close, pipeline }: Pro
     (action.kind === "posted" ? piece?.postedDay : piece?.plannedDay) ?? today);
   const [text, setText] = useState(action.kind === "script" ? action.text : "");
   const details = <>
-    <label>Title<input required maxLength={200} value={title} onChange={e => setTitle(e.target.value)}
+    <label>Title<input required pattern=".*\S.*" data-error={piece?.format ? "Give your piece a title." : "Give your idea a title."}
+      maxLength={200} value={title} onChange={e => setTitle(e.target.value)}
       placeholder="What’s the idea?" /></label>
     <label>Tag (optional)<input maxLength={50} value={tag} onChange={e => setTag(e.target.value)}
       placeholder="For example, tutorials" /></label>
   </>;
-  const channel = <label>Platform<input required maxLength={50} placeholder="For example, YouTube"
+  const channel = <label>Platform<input required pattern=".*\S.*" data-error="Choose a platform or type its name."
+    list="cs-platforms" maxLength={50} placeholder="Choose or type a platform"
     value={platform} onChange={e => setPlatform(e.target.value)} /></label>;
+  const suggestions = <Suggestions run={run} select={setPlatform} value={platform} />;
   const production = <div className="cs-fields">
     <label>Format<select value={format} onChange={e => setFormat(e.target.value as Format)}>
       {Object.entries(formats).map(([v, name]) => <option key={v} value={v}>{name}</option>)}
@@ -55,13 +78,13 @@ export function Form({ action, today, Editor, busy, save, close, pipeline }: Pro
       return <Editor {...editor} title={idea ? "Edit idea" : "Edit details"} submit="Save changes"
         dirty={changed} disabled={busy || !changed}
         save={() => save({ command: "edit", ...target, title, tag, ...(!idea && { format, platform }) })}>
-        {details}{!idea && production}
+        {details}{!idea && production}{!idea && suggestions}
       </Editor>;
     }
     case "develop":
       return <Editor {...editor} title="Develop idea" submit="Start piece" dirty={!!platform || format !== "post"}
         save={() => save({ command: "develop", ...target, platform, format })}>
-        {heading}{production}
+        {heading}{production}{suggestions}
       </Editor>;
     case "script": {
       const restoring = !!action.previous;
@@ -98,7 +121,7 @@ export function Form({ action, today, Editor, busy, save, close, pipeline }: Pro
       return <Editor {...editor} title={action.piece.plannedDay ? "Edit schedule" : "Schedule piece"} submit="Save schedule"
         dirty={changed} disabled={busy || (!!action.piece.plannedDay && !changed)}
         save={() => save({ command: "schedule", ...target, day, platform })}>
-        {heading}<div className="cs-fields">{date}{channel}</div>
+        {heading}<div className="cs-fields">{date}{channel}</div>{suggestions}
         <p className="cs-hint">This adds the piece to your calendar. You’ll publish it yourself.</p>
       </Editor>;
     }
@@ -108,9 +131,9 @@ export function Form({ action, today, Editor, busy, save, close, pipeline }: Pro
       return <Editor {...editor} title={posted ? "Edit posted details" : "Mark as posted"}
         submit={posted ? "Save changes" : "Mark as posted"}
         dirty={changed} disabled={busy || (posted && !changed)}
-        save={() => save({ command: "posted", ...target, link, day })}>
+        save={() => save({ command: "posted", ...target, link: publishedLink(link), day })}>
         {heading}
-        <label>Published link<input required type="url" maxLength={2048} placeholder="https://"
+        <label>Published link<input required inputMode="url" data-error="Add the link to your post." maxLength={2048} placeholder="https://"
           value={link} onChange={e => setLink(e.target.value)} /></label>
         {date}
       </Editor>;

@@ -21,6 +21,11 @@
       "arguments": { "tag": { "type": "string" } },
       "required": []
     },
+    "platforms": {
+      "description": "Suggest common platforms and those used on other pieces.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
     "pieces": {
       "description": "List developed pieces and their current versions. Filter by platform or stage.",
       "tool": true, "requiresApproval": false, "readOnly": true,

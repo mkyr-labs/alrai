@@ -1,15 +1,16 @@
 import { localDay, now } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
-import { calendar, type Calendar, type CalendarQuery, type Change, type ChangeResult, type List, type Piece, type Request, type Script, type ScriptHistory } from './content.ts'
+import { calendar, commonPlatforms, type Calendar, type CalendarQuery, type Change, type ChangeResult, type List, type Piece, type Request, type Script, type ScriptHistory } from './content.ts'
 import { list, readContent, withContent } from './engine/store.ts'
 
 export type * from './content.ts'
 export { manifest }
 type Input = Change | List | CalendarQuery | { command: 'script' | 'approve' | 'cancel', id: string }
   | { command: 'script-history', id: string, version?: number }
-  | { command: 'pending' } | { command: 'propose', change: Change }
+  | { command: 'pending' | 'platforms' } | { command: 'propose', change: Change }
 
 export function content(home: string, input: List): Piece[]
+export function content(home: string, input: { command: 'platforms' }): string[]
 export function content(home: string, input: CalendarQuery): Calendar
 export function content(home: string, input: { command: 'script', id: string }): Script
 export function content(home: string, input: { command: 'script-history', id: string, version?: number }): ScriptHistory
@@ -20,6 +21,7 @@ export function content(home: string, input: { command: 'propose', change: Chang
 export function content(home: string, input: Input) {
   if (!Object.hasOwn(manifest.commands, input.command)) throw new Error('Unknown Content Studio command.')
   switch (input.command) {
+    case 'platforms': return readContent(home, store => store ? [...store.platforms().values()] : commonPlatforms)
     case 'ideas':
     case 'pieces':
     case 'trash': return readContent(home, store => list(input, store))
@@ -39,7 +41,7 @@ export function content(home: string, input: Input) {
     })
     case 'approve': return withContent(home, store => {
       const request = store.take(input.id)
-      return store.apply(request.change, request.summary)
+      return store.apply(request.change, request)
     })
     default: return withContent(home, store => store.apply(input))
   }

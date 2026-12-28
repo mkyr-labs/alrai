@@ -137,7 +137,7 @@ export default function ContentStudio({ run, at, refresh, setNotice, busy, chang
           p.format ? "Restored to Pipeline." : "Restored to Ideas.",
           item => ({ command: "delete", id: item.id, version: item.version }))} />}
     </>}
-    {action && <Form action={action} Editor={Editor} busy={busy} today={today} save={save}
+    {action && <Form action={action} Editor={Editor} busy={busy} today={today} save={save} run={run}
       pipeline={() => navigate("Pipeline")} close={() => open(undefined)} />}
   </section>;
 }

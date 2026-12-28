@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
-import { date, summary, type Change, type Format, type List, type Piece, type Request, type Script } from '../content.ts'
+import { commonPlatforms, date, summary, type Change, type Format, type List, type Piece, type Request, type Script } from '../content.ts'
 
 const file = 'content/content.sqlite'
 const missing = 'That idea or piece is missing. Check the ID and try again.'
@@ -98,10 +98,30 @@ export function list(input: List, store?: Store) {
 class Store {
   private db
   private home
+  private names?: Map<string, string>
 
   constructor(db: DatabaseSync, home: string) {
     this.db = db
     this.home = home
+  }
+
+  // Use one spelling even for older pieces. Custom platforms keep their first spelling.
+  platforms() {
+    if (!this.names) {
+      const names = new Map(commonPlatforms.map(name => [name.toLowerCase(), name]))
+      const rows = this.db.prepare('SELECT platform FROM pieces WHERE platform IS NOT NULL GROUP BY platform ORDER BY min(rowid)').all()
+      for (const { platform } of rows) {
+        const name = String(platform)
+        if (!names.has(name.toLowerCase())) names.set(name.toLowerCase(), name)
+      }
+      this.names = names
+    }
+    return this.names
+  }
+
+  private platform(value: string) {
+    const name = label(value, 'platform')
+    return this.platforms().get(name.toLowerCase()) ?? name
   }
 
   rows(command: List['command']) {
@@ -109,13 +129,14 @@ class Store {
       ? this.db.prepare('SELECT * FROM pieces WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC').all()
       : this.db.prepare("SELECT * FROM pieces WHERE deletedAt IS NULL AND (stage='idea')=? ORDER BY rowid DESC")
         .all(Number(command === 'ideas'))
-    return rows.map(row => ({ ...row }) as Piece)
+    return rows.map(row => ({ ...row, platform: row.platform ? this.platform(String(row.platform)) : null }) as Piece)
   }
 
   get(key: string, deleted = false) {
     if (typeof key !== 'string' || !key) throw new Error(missing)
     const item = this.db.prepare('SELECT * FROM pieces WHERE id=?').get(key) as Piece | undefined
     if (!item || !!item.deletedAt !== deleted) throw new Error(deleted ? 'That item is not in the trash.' : missing)
+    if (item.platform) item.platform = this.platform(item.platform)
     return item
   }
 
@@ -180,7 +201,7 @@ class Store {
         if (change.title !== undefined) after.title = label(change.title, 'title', 200)
         if (change.tag !== undefined) after.tag = change.tag === '' ? '' : label(change.tag, 'tag')
         if (change.format !== undefined) after.format = format(change.format)
-        if (change.platform !== undefined) after.platform = label(change.platform, 'platform')
+        if (change.platform !== undefined) after.platform = this.platform(change.platform)
         if (after.title === before.title && after.tag === before.tag && after.format === before.format && after.platform === before.platform)
           throw new Error('Choose at least one detail to change.')
         break
@@ -188,7 +209,7 @@ class Store {
         if (before.stage !== 'idea') throw new Error('This idea is already a piece. Use pieces to find it.')
         after.stage = 'scripting'
         after.format = format(change.format)
-        after.platform = label(change.platform, 'platform')
+        after.platform = this.platform(change.platform)
         after.scriptPath = scriptName(after)
         if (existsSync(scriptFile(this.home, after)))
           throw new Error('A script with this name already exists. Move it before developing this idea.')
@@ -210,7 +231,7 @@ class Store {
           date(change.day)
           after.stage = 'scheduled'
           after.plannedDay = change.day
-          if (change.platform !== undefined) after.platform = label(change.platform, 'platform')
+          if (change.platform !== undefined) after.platform = this.platform(change.platform)
         } else {
           const link = change.link === undefined ? before.link : label(change.link, 'link', 2048)
           if (!link) throw new Error('Provide the full link to the published piece.')
@@ -235,9 +256,9 @@ class Store {
     return { change: { ...change, version: before.version }, before, after }
   }
 
-  apply(change: Change, approvedSummary?: string) {
+  apply(change: Change, approved?: Request) {
     const { before, after, previous } = this.preview(change)
-    if (approvedSummary !== undefined && approvedSummary !== summary(change, before, after))
+    if (approved && approved.summary !== summary(change, before, after, approved.requestedDay))
       throw new Error('The details have changed. Review a new request before approving it.')
     if (!before) {
       this.db.prepare("INSERT INTO pieces (id, version, title, tag, stage) VALUES (?,1,?,?,'idea')")
@@ -261,10 +282,11 @@ class Store {
   propose(input: Change): Request & { reused?: boolean } {
     const { change, before, after } = this.preview(input)
     const normalized = JSON.parse(JSON.stringify(change))
-    const description = summary(change, before, after)
+    const requestedDay = localDay(now(this.home))
+    const description = summary(change, before, after, requestedDay)
     const existing = this.pending().find(r => r.summary === description && isDeepStrictEqual(r.change, normalized))
     if (existing) return { ...existing, reused: true }
-    const request = { id: id('r').slice(0, 13), change, summary: description }
+    const request = { id: id('r').slice(0, 13), change, summary: description, requestedDay }
     this.db.prepare('INSERT INTO requests VALUES (?,?)').run(request.id, JSON.stringify(request))
     return request
   }
