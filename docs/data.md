@@ -34,6 +34,10 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 - **Plugin tables** belong in one SQLite file per data owner. A row has a stable address, a type, a Map area and optional links. CSV is the interchange format for spreadsheet exports. Each plugin supplies its own records through its commands. It never opens another plugin's database. Adding structure to existing pages is a later member-approved operation.
 - **The shared lookup** in `.index/lookup.sqlite` can be removed while Alrai is closed. It contains searchable copies of titles, text, addresses, relative source paths and edges, including previous facts marked as replaced. It is never the only copy. Back up the source folders together while Alrai is closed.
 
+## Daily brief
+
+`alrai brief today` saves one local-day snapshot in `brief/YYYY-MM-DD.md`. The plugin keeps settings, pending requests, saved dates and linked memory fact IDs in `brief/brief.sqlite`. It reads other plugins through declared read-only commands. Memory supplies yesterday's facts and its pending count without refreshing the Map or index. Opening a brief removes forgotten facts from its Markdown. Later corrections or expiry leave the historical record intact. `alrai brief history` checks all saved pages. See [Daily brief](../plugins/brief/README.md).
+
 ## Notes
 
 Notes keeps working documents separate from memory and the Map. Each UTF-8 file in `notes/*.md` holds its title, tags, creation time, pin and archive settings, and Markdown text. The filename without the extension is its ID. A hand edit changes the version. Run `alrai notes read ID` for the latest version before editing or appending. Delete moves the original file to `notes/.trash/`. Use `alrai notes list --trash` and `alrai notes restore ID` to recover it.
