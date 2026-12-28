@@ -143,6 +143,7 @@ function connect() {
         const worker = new Worker(join(import.meta.dirname, "schedule.js"), { workerData: { home: memory.home } });
         worker.on("message", (notice: string) => {
           for (const window of BrowserWindow.getAllWindows()) window.webContents.send("alrai:notice", notice);
+          refreshWindows();
         });
         worker.on("error", () => console.warn("Plugin schedules stopped."));
         app.once("will-quit", () => { void worker.terminate(); });

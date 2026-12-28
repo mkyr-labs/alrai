@@ -111,7 +111,9 @@ export function discover(home: string, manifests: Record<string, Manifest>,
   }
   const catalog = installed.flatMap(({ id, commands }) =>
     Object.entries(commands).filter(([command, spec]) => spec.tool === true && !decisions.has(command))
-      .map(([command, spec]) => ({ ...spec, plugin: id, command })));
+      .map(([command, { description, arguments: fields, required, requiresApproval }]) => ({
+        plugin: id, command, description, arguments: fields, required, requiresApproval,
+      })));
   const list = installed.map(({ id, name, version, icon, screen, calendar, review }) => ({
     id, name, version, icon, screen, calendar, review, chat: catalog.some(tool => tool.plugin === id),
   }));
