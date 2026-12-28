@@ -2,6 +2,8 @@
   "name": "Notes",
   "id": "notes",
   "version": "0.1.0",
+  "screen": "@alrai/notes/screen",
+  "icon": "M4 3h16v13l-5 5H4z M15 21v-5h5 M8 8h8 M8 12h5",
   "reads": [],
   "commands": {
     "list": {

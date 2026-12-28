@@ -2,6 +2,14 @@
 
 Keep quick notes, meeting minutes, ideas and longer documents as Markdown. Notes never puts anything in memory or the Map. The command line and connector use the same local files and work without the hub.
 
+## In Alrai
+
+Open **Notes** and choose **New note**. Give it a title, type any tags separated by commas and write your note. Choose **Save** or press Ctrl+S. The reading view shows common Markdown formatting such as headings, lists, emphasis and code. Edit opens the original text. If someone saved a newer version while you were writing, you can save your draft as a separate note.
+
+Use **Active**, **Pinned**, **Archived** or **Trash** to choose a list. Press Ctrl+F to search that list by title, text or tag. Use **All tags** to narrow the results or click a tag under a note’s title. **Undo** reverses the last change while the confirmation is visible. You can also restore a deleted note from **Trash** later.
+
+Chat can read notes on request. Changes proposed by chat or the connector appear under **Needs your OK**. Review the change and choose **Approve** or **Cancel**.
+
 ## Command line
 
 With the workspace installed, run `alrai notes help` or `npm run alrai -- notes help` from the repository root. Add `--json` for structured results. Replace `ID` and `VERSION` with the values shown by the last command.
