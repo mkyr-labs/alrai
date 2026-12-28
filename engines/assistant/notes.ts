@@ -37,6 +37,9 @@ export function sensitive(text: string) {
 }
 
 interface Input {
+  amounts?: ReadonlySet<string>
+  money?: boolean
+  deal?: boolean
   trace?: { labels?: Record<string, unknown> }
   confirmations?: Pick<import('@alrai/memory').Suggestion, 'id' | 'status' | 'afterText'>[]
   social?: boolean
@@ -635,6 +638,7 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
   const direction = context.facts.some(needsDirection) ?
     'For an explicit answer about who paid, return income or expense with the unconfirmed event ID in replaces.\n' : ''
   const prompt = instruction +
+    (input.money || input.deal ? 'Label each payment and open amount separately. Extract the person, job, prices and rules as independent facts without repeating a payment or debt in their text or quotes.\n' : '') +
     'For a promised payout use unpaid on Income, never Spending. Refile an estimate on correction and select its ID when it lands. A refund with an explanation is one receipt. A currency-only follow-up refers to the last transfer unless another is named. Give a future price its next effective date.\n' +
     'Use kind currency for an explicit main currency including money mostly in one currency, never preference. Quote the main clause, set its ISO code and omit exceptions. For a payment with no stated unit or default, include an explicit Map currency preference as kind currency, action keep, with its exact page and quote. Never infer a preference from prices or transfers.\n' +
     (pending.length ? 'For each possible duplicate in payments use same or new only for an explicit answer about that payment, otherwise unclear. Keep separate facts and corrections in facts.\n' : '')
@@ -643,7 +647,22 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
     : { confirmations: { type: 'array', items: object({ id: string, decision }) } }) })
   const labels = JSON.parse(await ai.complete('memory', prompt + direction + JSON.stringify(data), shape, signal))
   if (input.trace) input.trace.labels = structuredClone(labels)
+  // The plugins own these observations. Remove them before the memory
+  // payment parser can turn them into cards, corrections or follow-ups.
+  const handled = (f: Record<string, unknown>) => {
+    if (input.money && ['income', 'expense', 'refund', 'return', 'sale'].includes(line(f?.kind))) return true
+    if (input.deal && f?.kind === 'unpaid') return true
+    // A provider can also repeat the same receipt as a plain event or detail.
+    // Keep distinct facts (including prices for the very same amount).
+    return input.amounts?.size && ['detail', 'event', 'person'].includes(line(f?.kind)) &&
+      numbers(line(f.text)).some(n => n.amount && input.amounts!.has(n.amount))
+  }
+  const separate = (input.money || input.deal) && Array.isArray(labels?.facts) && labels.facts.some(handled)
+  if (separate) labels.facts = labels.facts.filter((f: Record<string, unknown>) => !handled(f))
   const notes = parseNotes(labels, input)
+  // The default summary includes the whole statement, even clauses whose
+  // receipt is waiting for review or may be declined later.
+  if (separate) notes.summary = [...new Set(notes.facts.map(f => f.quote))].join(' ').slice(0, 360)
   if (pending.length && !notes.secret) {
     // Bind decisions to the exact candidates shown, even if a different
     // window accepts a card while the provider is working.

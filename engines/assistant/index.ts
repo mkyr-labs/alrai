@@ -1,7 +1,8 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { answerFromMemory, asksForPresent, currencies, currencyFor, currencyReply, financeNotice, itemWords, lookupText, Memory, needsDirection, period, possibleTotal, quoted, sameAmount, traceTurn, unknownPrice, verifyAmount, withoutParty,
+import { answerFromMemory, asksForPresent, currencies, currencyFor, currencyReply, financeNotice, itemWords, lookupText, Memory, needsDirection, numbers, period, possibleTotal, quoted, sameAmount, traceTurn, unknownPrice, verifyAmount, withoutParty,
   type Context, type Notes, type Query, type Turn } from '@alrai/memory'
+import { isPayment, paymentQuestion, moneyLookup, missingClient, proposeMissed } from './finance.ts'
 import { extract, sensitive } from './notes.ts'
 import { forChat, paymentDraft, safeReply } from './replies.ts'
 import { reply, type PluginTools } from './tools.ts'
@@ -126,7 +127,14 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   let snapshot = memory.snapshot()
   const context = memory.recall(message, 2000, undefined, recent, undefined, snapshot)
   const ai = provider ?? selectedProvider()
-  const facts = memory.facts()
+  const tools = privateInput ? undefined : options?.tools
+  const money = tools?.catalog.some(t => t.plugin === 'money') ? tools : undefined
+  const deals = tools?.catalog.some(t => t.plugin === 'deals')
+  // An old memory receipt can still be viewed on the Map. It must not be
+  // selected as a payment source, correction target or duplicate in chat.
+  const available = (f: Context['facts'][number]) => !money || !isPayment(f)
+  if (money) context.facts = context.facts.filter(available)
+  const facts = memory.facts().filter(available)
   const currency = currencyFor(facts, snapshot.map)
   const pending = facts.filter(f => f.flow && f.turn === history.at(-1)?.id ||
     needsDirection(f) && history.some(t => t.id === f.turn && t.user === history.at(-1)?.user))
@@ -154,12 +162,12 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   } : undefined
   const beforeReply = performance.now()
   const chatCount = context.facts.length
-  const { draft, ran } = await reply(ai, prompt, name, turnId, signal, privateInput ? undefined : options?.tools, partial)
+  const { draft, ran, attempted, unknownClient, amounts } = await reply(ai, prompt, name, turnId, signal, tools, partial)
   const replied = performance.now()
   const privateTurn = privateInput || sensitive(draft)
   const marker = draft.includes('[STATUS]') ? '[STATUS]' : draft.trim()
   const input = { at, today, context, recent, message, currency, pending, unpaid: facts.filter(f => f.kind === 'unpaid'), knownCurrencies, currencyTarget, unit, trace,
-    confirmations: memory.confirmations(name),
+    confirmations: money ? [] : memory.confirmations(name),
     social: draft.includes('[SOCIAL]') }
   const prose = input.social || marker.startsWith('[DRAFT]')
   const command = !privateTurn && !prose ? lookupCommand(marker, message, context) : undefined
@@ -182,14 +190,17 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const checkFigure = !command && !ran && !privateTurn && !prose &&
     /\d/.test(draft) && currencies(draft).length
   if (lookup || checkFigure) snapshot = memory.snapshot(snapshot)
-  const { map, versions } = snapshot
+  const { map } = snapshot
+  const versions = money && (lookup || checkFigure) ? snapshot.versions.filter(available) : snapshot.versions
   const pages = lookup?.operation === 'rate' || checkFigure ? memory.pricePages(map, period(withoutParty(message, lookup?.subject), at)?.until) : []
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
     marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[(?:SOCIAL|DRAFT)\]\s*/g, ''), prose ? 'draft' : 'reply')
   if (!privateTurn && marker.startsWith('[DRAFT]')) answer = paymentDraft(message, answer, facts)
   let lookupIds: string[] | undefined
   if (statement) answer = 'Understood.'
-  else if (lookup) {
+  else if (lookup && money && paymentQuestion(lookup)) {
+    answer = prepareQuery(lookup, facts, recent, at) ?? await moneyLookup(money, lookup, name, turnId)
+  } else if (lookup) {
     const clarification = prepareQuery(lookup, facts, recent, at)
     const result = clarification ? undefined : answerFromMemory(lookup, versions, at, message, currency, pages, memory.openPayments())
     if (result && lookup.operation === 'rate' && lookup.from && lookup.from > today && asksForPresent(message)) {
@@ -209,21 +220,47 @@ export async function chat(memory: Memory, message: string, session?: string, pr
       (possibleTotal(message, draft, context.facts, at) ? financeNotice : answer)
   }
   signal?.throwIfAborted()
-  options?.onReply?.(answer)
+  // Don't preview an unverified figure before the second call can route a missed lookup.
+  const mayPropose = tools && (money || deals) && !attempted && !privateTurn && !prose && !lookup &&
+    numbers(message).some(n => n.amount && !n.unit)
+  const waitForCheck = mayPropose || money && !command && !ran && !prose && /\d/.test(draft)
+  if (!waitForCheck) options?.onReply?.(answer)
 
   const beforeExtraction = performance.now()
   let notes: Notes
   let warning: string | undefined
   try {
-    notes = await extract(ai, input, signal)
+    notes = await extract(ai, { ...input, amounts, money: !!money && !mayPropose,
+      deal: deals && !mayPropose && !unknownClient }, signal)
   } catch {
     notes = { facts: [], summary: '' }
     if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }
   const extracted = performance.now()
+  let offered = false
+  if (money || deals) {
+    let keepDebt = unknownClient
+    const owned = notes.facts.filter(f => money && isPayment(f) || deals && f.kind === 'unpaid')
+    if (mayPropose && !signal?.aborted && owned.length === 1 && !notes.paymentIssue) {
+      const offer = await proposeMissed(tools, owned[0]!, currency, name, turnId)
+      if (offer) {
+        offered = true
+        keepDebt = offer === missingClient
+        answer = offer
+        delete notes.query
+      }
+    }
+    // A client missing from Deals can still have an unpaid fact. Money
+    // receipts, including incomplete ones, never get a second home.
+    if (owned.length) {
+      notes.facts = notes.facts.filter(f => !owned.includes(f) || f.kind === 'unpaid' && keepDebt)
+      notes.summary = [...new Set(notes.facts.map(f => f.quote))].join(' ').slice(0, 360)
+    }
+    if (money) delete notes.paymentIssue
+  }
   // A number can be a name, filter or date. If there was no statement
   // to record, honor the first call's lookup even under a recall label.
-  if (statement && !warning && !notes.facts.length && !notes.paymentIssue && !notes.missingFact) {
+  if (statement && !offered && !warning && !notes.facts.length && !notes.paymentIssue && !notes.missingFact) {
     // A bare marker leaves the actual scope and IDs to extraction.
     if (command?.scope || !notes.query || notes.query.operation === 'recall') notes.query = command
     // Unknown prices normally leave a provider's prose intact. A bare
@@ -231,7 +268,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     if (command?.operation === 'rate') answer = unknownPrice
   }
   // Keep the member's new facts, but don't replace a plugin answer with a memory lookup.
-  if (ran || prose || lookup?.operation === 'rate' || notes.query?.operation === 'rate' && checkFigure ||
+  if (ran || attempted || prose || money && paymentQuestion(lookup) || lookup?.operation === 'rate' || notes.query?.operation === 'rate' && checkFigure ||
       notes.query?.operation === 'remember') delete notes.query
   const query = notes.query
   if (query && lookup && (!notes.facts.length || query.request === message)) {
@@ -248,6 +285,9 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     if (marker === '[STATUS]') answer = notes.facts.length || notes.paymentIssue || notes.missingFact
       ? 'Understood.' : approval(memory, context.facts, message, query?.subject)
     delete notes.query
+  } else if (query && money && paymentQuestion(query)) {
+    if (!signal?.aborted) answer = prepareQuery(query, facts, recent, at) ?? await moneyLookup(money, query, name, turnId)
+    delete notes.query
   } else if (query) {
     const clarification = prepareQuery(query, facts, recent, at)
     if (clarification) {
@@ -255,6 +295,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
       delete notes.query
     }
   }
+  if (waitForCheck && !signal?.aborted) options?.onReply?.(answer)
   const turn: Turn = {
     id: turnId, session: name, at, user: message, answer,
     links: [...new Set([...context.facts.map(f => 'memory:' + f.id),
