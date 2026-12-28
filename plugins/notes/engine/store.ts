@@ -27,9 +27,25 @@ export function withNotes<T>(home: string, run: (db: DB) => T) {
 }
 
 type Comparison = { title: string, before: string, after: string }
+function comparison({ title, before, after }: Comparison) {
+  return [title, 'Before\n' + before, 'After\n' + after].join('\n\n')
+}
+
 export type Request = {
-  id: string, summary: string, reused?: boolean, session?: string, turn?: string,
+  id: string, summary: string, reused?: boolean, session?: string, turn?: string, stale?: string,
   preview?: Comparison & { shortened: boolean }
+}
+
+// Only these changes depend on the exact contents the member reviewed.
+// Pin, tag and archive intentionally apply to the latest file.
+function staleReason(home: string, change: Change) {
+  if (change.command !== 'edit' && change.command !== 'append' && change.command !== 'delete' && change.command !== 'restore') return
+  try {
+    const { note } = open(home, change.id, change.command === 'restore')
+    if (note.version !== change.version) return 'This note changed after the request.'
+  } catch {
+    return 'This note is no longer available.'
+  }
 }
 
 export function pending(home: string): Request[] {
@@ -38,9 +54,12 @@ export function pending(home: string): Request[] {
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='requests'").get()) return []
     return db.prepare('SELECT id, summary, proposal FROM requests ORDER BY rowid').all().map(row => {
-      const { session, turn, preview } = JSON.parse(String(row.proposal))
-      return { id: String(row.id), summary: String(row.summary),
-        ...(session && turn && { session, turn }), ...(preview && { preview }) }
+      const { session, turn, preview, ...change } = JSON.parse(String(row.proposal))
+      const stale = staleReason(home, change)
+      // Stale requests use the hub's plain Cancel card. Keep its reason visible.
+      const summary = stale && preview ? comparison(preview) : String(row.summary)
+      return { id: String(row.id), summary,
+        ...(session && turn && { session, turn }), ...(preview && { preview }), ...(stale && { stale }) }
     })
   } finally { db.close() }
 }
@@ -71,8 +90,7 @@ function previewEdit(full: Comparison) {
 }
 
 export function propose(db: DB, change: Change, detail: string | Comparison, session?: string, turn?: string): Request {
-  const description = typeof detail === 'string' ? detail
-    : [detail.title, 'Before\n' + detail.before, 'After\n' + detail.after].join('\n\n')
+  const description = typeof detail === 'string' ? detail : comparison(detail)
   const preview = typeof detail === 'string' ? undefined : previewEdit(detail)
   const proposal = JSON.stringify({ ...change, session, turn, preview })
   const normalized = JSON.parse(proposal)

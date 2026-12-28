@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayDate, localDay } from "@alrai/kit/day";
 import type { Note, Summary } from "../index";
 import { Edit, type EditorComponent, type Fields } from "./Edit";
@@ -11,7 +11,7 @@ export type ScreenProps = {
   openLink(url: string): Promise<void>;
   reveal(path: string): Promise<void>;
   run(command: string, args?: Record<string, unknown>): Promise<unknown>;
-  at: string; busy: boolean; Editor: EditorComponent;
+  at: string; refreshCount: number; busy: boolean; Editor: EditorComponent;
   refresh(): Promise<void>;
   setNotice(text: string): void;
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
@@ -25,8 +25,10 @@ const empty = {
   Trash: ["Trash is empty", "Notes you delete can be restored here."],
 };
 
-export default function Notes({ run, target, openLink, reveal: revealFile, at, refresh, change, busy, setNotice, Editor }: ScreenProps) {
+export default function Notes({ run, target, openLink, reveal: revealFile, at, refreshCount, refresh, change, busy,
+  setNotice, setView: setCrumb, Editor }: ScreenProps & { setView(label: string): void }) {
   const [view, setView] = useState<View>("Active");
+  useLayoutEffect(() => setCrumb(view), [view, setCrumb]);
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState("");
   const [rows, setRows] = useState<Summary[]>([]);
@@ -74,7 +76,6 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
   }, [run, target]);
 
   useEffect(() => {
-    const refetch = () => reload(n => n + 1);
     function shortcut(event: KeyboardEvent) {
       const key = event.key.toLowerCase();
       if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || !["f", "n"].includes(key) ||
@@ -87,12 +88,8 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
       showDetail(false);
       requestAnimationFrame(() => search.current?.select());
     }
-    window.addEventListener("focus", refetch);
     window.addEventListener("keydown", shortcut);
-    return () => {
-      window.removeEventListener("focus", refetch);
-      window.removeEventListener("keydown", shortcut);
-    };
+    return () => window.removeEventListener("keydown", shortcut);
   }, [busy]);
 
   useEffect(() => {
@@ -115,7 +112,7 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
     };
     const timer = setTimeout(load, words ? 95 : 0);
     return () => { active = false; clearTimeout(timer); };
-  }, [run, at, revision, view, words, trash, busy]);
+  }, [run, refreshCount, revision, view, words, trash, busy]);
 
   const tags = useMemo(() => {
     const names = new Map<string, string>();

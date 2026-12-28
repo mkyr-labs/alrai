@@ -94,7 +94,9 @@ export function runNotes(home: string, args: string[], json: boolean) {
     case 'pending': {
       parse({}, 0)
       const rows = notes(home, { command })
-      return json ? JSON.stringify(rows) : rows.map(r => r.id + '  ' + r.summary).join('\n') || 'No changes waiting.'
+      return json ? JSON.stringify(rows) : rows.map(r =>
+        r.id + '  ' + r.summary + (r.stale ? '\nOut of date. ' + r.stale + ' Cancel it and ask again.' : '')
+      ).join('\n') || 'No changes waiting.'
     }
     case 'approve':
     case 'cancel': {
