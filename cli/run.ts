@@ -14,6 +14,8 @@ const help = `alrai chat "message" [--session name]
 alrai login chatgpt | openrouter
 alrai logout chatgpt | openrouter
 alrai memory suggestions | show | profile | episodes | reflect
+“Waiting for your OK” means Map changes are ready to review.
+Run alrai memory suggestions to see the cards and their IDs.
 alrai memory accept ID ["edited line"] | reject ID | forget ID
 alrai map list | show address | set address "page body" [links...]
 Use links like map:business/finance/income or finance/income. Bare names won't work.
@@ -118,7 +120,7 @@ export async function run(args: string[], provider?: Provider, onReply?: (reply:
         if (sub === 'set' && value !== undefined) {
           const page = writePage(home, required(arg, 'an address'), value, other.length ? other.map(link) : undefined)
           memory.refresh()
-          return output(page, 'Saved ' + label(page.address))
+          return output(page, 'Saved ' + [...label(page.address).split(' → ').slice(0, -1), page.title].join(' → '))
         }
         if (sub === 'show') {
           const page = readPage(home, required(arg, 'an address'))

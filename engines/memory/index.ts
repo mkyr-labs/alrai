@@ -13,7 +13,7 @@ import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } f
 export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
-export { ground, quoted } from './details.ts'
+export { ground, quoted, statedAmount } from './details.ts'
 export { hasSchedule } from './statements.ts'
 export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
 export { period, lookupText, dayReply } from './dates.ts'
@@ -244,9 +244,9 @@ export class Memory {
       for (const ref of notes.usedFacts ?? []) {
         if (mention.run(turn.id, ref).changes) this.db.prepare('UPDATE facts SET lastUsed=? WHERE id=?').run(turn.at, ref)
       }
-      const created = this.suggestions().filter(s => s.turn === turn.id)
-      if (created.length) {
-        turn.notice = approvalNotice(created)
+      const pending = this.suggestions()
+      if (pending.length && pending.every(s => s.turn === turn.id)) {
+        turn.notice = approvalNotice(pending)
         this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE turn=?').run(turn.id)
       }
       const uncertain = this.facts().find(f => f.turn === turn.id && f.kind === 'undated' &&

@@ -39,7 +39,7 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
     f.id === query.matches![0] && f.kind === 'payment' && f.amount &&
     (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund'))) return
   const descriptions = facts.filter(f => f.flow || f.kind === 'event').map(f => f.text)
-  const item = withoutParty(question, query)
+  const item = withoutParty(question, query.scope === 'party' ? query.subject : '')
   const calendar = payments ? lookupText(item, descriptions, query.scope === 'topic' ? query.subject : '') : item
   const range = period(calendar, at, payments)
   if (calendar !== item && !range) query.period = ''
@@ -88,7 +88,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const ai = provider ?? selectedProvider()
   const facts = memory.facts()
   const currency = currencyFor(facts)
-  const pending = facts.filter(f => f.kind === 'undated' && f.turn === history.at(-1)?.id)
+  const pending = facts.filter(f => f.flow && f.turn === history.at(-1)?.id)
   for (const f of pending) {
     if (!context.facts.some(known => known.id === f.id)) context.facts.push(f)
   }
@@ -120,7 +120,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const command = !privateTurn && !prose ? lookupCommand(marker, message, context) : undefined
   // Don't preview yesterday's receipts when a provider sends a lookup
   // for a new amount. The second call can still classify a mixed request.
-  const unclassified = command && withoutParty(message, command).replace(command.period || '', '')
+  const unclassified = command && withoutParty(message, command.scope === 'party' ? command.subject : '').replace(command.period || '', '')
   const statement = unclassified && /\d/.test(unclassified) && (!/[?？]/.test(message) ||
     currencies(unclassified).length > 0 && /[,.;!]\s+[^?？]+[?？]/.test(unclassified))
   const lookup = statement ? undefined : command

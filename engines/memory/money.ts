@@ -117,10 +117,10 @@ function qualifier(text: string) {
   return terms(text).find(w => w.endsWith('ly') && durations.includes(w.slice(0, -2)))
 }
 
-export function withoutParty(message: string, query: Query) {
-  if (query.scope !== 'party' || !query.subject) return message
-  const index = message.toLowerCase().indexOf(query.subject.toLowerCase())
-  return index < 0 ? message : message.slice(0, index) + message.slice(index + query.subject.length)
+export function withoutParty(message: string, party?: string | null) {
+  if (!party) return message
+  const index = message.toLowerCase().indexOf(party.toLowerCase())
+  return index < 0 ? message : message.slice(0, index) + message.slice(index + party.length)
 }
 
 function isRefund(f: Fact) {
@@ -222,7 +222,7 @@ function prices(query: Query, facts: Fact[], lines: string[], message: string, c
   const result = (selected: typeof entries) => {
     if (!selected.length) return { answer: unknownPrice, ids: [] }
     const text = [...new Set(selected.map(e => e.text))].join('\n')
-    return { answer: (query.from ? query.from + ' — ' : '') + text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
+    return { answer: text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
   }
   const compatible = (entry: typeof entries[number]) => !unit || (duration(entry.text) ?? unit) === unit
   if (query.scope !== 'all' && matched.length === 1) return result(matched.filter(compatible))
@@ -297,7 +297,7 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const narrow = query.scope === 'party' || !query.scope && !query.from
   // An item named for a season or weekday is not interchangeable with
   // the same client's unrelated receipts.
-  const item = withoutParty(message, query)
+  const item = withoutParty(message, query.scope === 'party' ? query.subject : '')
   const named = narrow && lookupText(item, versions.filter(f => f.flow).map(f => f.text)) !== item
   const items = topic ? (ids.length ? ids : direct) : narrow && (direct.length || named) ? direct : candidates
   const overview = !refunds && query.operation === 'income' && query.from && query.until && query.from !== query.until &&

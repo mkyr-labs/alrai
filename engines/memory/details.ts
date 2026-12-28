@@ -2,7 +2,7 @@ import { localDay, terms } from '@alrai/kit'
 import { paymentDay, period, supportedDay } from './dates.ts'
 import { itemWords } from './items.ts'
 import { correctedTime, selectedTime } from './statements.ts'
-import { currencies, display, minor, numbers } from './money.ts'
+import { currencies, display, minor, numbers, withoutParty } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
@@ -35,6 +35,20 @@ function quantityIn(quote: string, label: string) {
   const spelled = count < 20 ? small[count]! : count < 100
     ? [tens[Math.floor(count / 10)], count % 10 && small[count % 10]].filter(Boolean).join(' ') : ''
   if (quoted(quote, spelled) || count === 1 && /\ban?\b/i.test(quote)) return count
+}
+
+// A provider may split the order and "paid today" into separate observations.
+// Only bind the amount on a single transfer. Never invent a total from a
+// quantity and a price: the third number must itself be in the member's text.
+export function statedAmount(text: string, label: string) {
+  const amounts = numbers(text).filter(n => n.amount && !n.unit)
+  const [count, unit, total] = amounts
+  if (amounts.length === 3 && count && unit?.amount && total?.amount && /^\d+$/.test(count.raw) &&
+      BigInt(count.raw) * BigInt(unit.amount) === BigInt(total.amount)) {
+    return total.raw
+  }
+  if (amounts.length === 1 && count && !label && currencies(text).length === 1) return count.raw
+  if (label && amounts.some(v => v.amount === minor(label))) return label
 }
 
 // An incomplete transfer is evidence only for the same item. A receipt
@@ -196,7 +210,10 @@ export function ground(item: Observation, input: Source) {
     const receipt = sentences.length === 1 ? item.quote :
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
-    const day = completing ? oldDay : outside ? '' : paymentDay(when, receipt, at, item.amount ? fallback : '')
+    const datedText = withoutParty(receipt, item.person || transfer?.person)
+    const day = completing ? oldDay : outside ? '' : paymentDay(when, datedText, at, item.amount ? fallback : '')
+    if (transfer && correcting && !when && day === oldDay && item.amount === transfer.amount &&
+        item.currency === transfer.currency && transfer.kind === 'payment' && item.person === transfer.person) item.action = 'none'
     if (!item.amount) {
       // Keep the dated statement in memory while waiting for the amount.
       // No payment or Map edit can be made from an incomplete receipt.

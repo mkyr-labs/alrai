@@ -605,3 +605,117 @@ replay('review n14–n18 (send while scrolled up in hub)', 79, async (t, check) 
     ['How much is a logo design?', 'logo design', '350'], ['How much is a brand kit?', 'brand kit', '750']
   ])
 })
+
+// The diary retained transcripts and resulting rows, not raw model output.
+// Reconstruct the observed split between the order and its payment clause.
+replay('shop diary: orders, clarifications and the May list', 23, async (t, check) => {
+  const { page, send, memory, home, accept } = trial(t)
+  const client = 'June & Co'
+  const firstRate = 'june & co buys belts at 42 each'
+  const shop = 'map:wholesale'
+  const wholesale = 'wholesale: boutiques buy at a set price per piece. ' + firstRate +
+    '. no wholesale orders under 20 pieces ok? ships orders tuesdays and fridays'
+  const detail = (text: string, key: string, about = 'map:wholesale/orders', person = '') =>
+    fact(text, '', person, 'detail', '', { key, about })
+  const first = await send('2027-04-26', wholesale, [
+    fact(firstRate, '42', client, 'rate', '', { about: shop, key: 'belt' }),
+    detail('no wholesale orders under 20 pieces', 'minimum'),
+    detail('ships orders tuesdays and fridays', 'shipping')
+  ], { type: 'mixed', request: 'ok?' }, 'Got it.', 'wholesale')
+  const proposed = (part: string) => memory.suggestions().some(s => s.afterText.includes(part))
+  check('minimum', proposed('20 pieces'))
+  check('shipping days', proposed('tuesdays and fridays'))
+  const rules = 'the workshop closes at 18:00 on weekdays. podcast records wednesdays 15:00 with my cohost Jonas Weiss, Lena Roth does the photos. no work emails on sundays pls'
+  const next = await send('2027-04-26', rules, [
+    detail('the workshop closes at 18:00 on weekdays', 'hours', 'map:schedule'),
+    detail('podcast records wednesdays 15:00 with my cohost Jonas Weiss', 'host', 'map:podcast', 'Jonas Weiss'),
+    detail('Lena Roth does the photos', 'photographer', 'map:podcast', 'Lena Roth'),
+    detail('no work emails on sundays', 'email', 'map:schedule')
+  ], {}, 'Got it.', 'rules')
+  check('recording', proposed('15:00'))
+  check('team', proposed('Lena Roth') && proposed('Jonas Weiss'))
+  check('Sunday rule', proposed('sundays'))
+  check('one prompt while cards wait', first.answer.includes('Waiting for your OK') && !next.answer.includes('Waiting for your OK'))
+  const lopez = 'Maria Lopez is my part time workshop helper, about 20 hours a week'
+  const becker = 'Maria Becker is my tax advisor (Steuerberaterin)'
+  await send('2027-04-26', 'Team: ' + lopez + '. ' + becker + '. not the same Maria lol', [
+    detail(lopez, 'hours', 'map:team/maria-lopez', 'Maria Lopez'), detail(becker, 'role', 'map:team/maria-becker', 'Maria Becker')
+  ], {}, 'OK', 'team')
+  check('tax advisor', proposed('Maria Becker'))
+  accept()
+  check('page title from a name', readPage(home, 'map:team/maria-becker')?.title === 'Maria Becker')
+  page('team/ana-mendes', 'Ana Mendes: orders.')
+  check('page title from the member', readPage(home, 'map:team/ana-mendes')?.title === 'Ana Mendes')
+
+  const stock = [
+    ['2027-04-30', 'June & Co ordered 25 belts at 42 each, 1050 EUR', 'they paid today', '1050',
+      'the 1050 for june & co, i already said that lol. they paid it in full'],
+    [7, 'June & Co ordered 30 belts at 38, 1140 total', 'paid today', '1140',
+      'yes, the 1140 from june & co, i said that already']
+  ] as const
+  const receipts = (amount: string) => memory.facts().filter(f => f.kind === 'payment' && f.amount === amount + '00')
+  const price = async (date: string | number, amount: string) => {
+    const r = await send(date, 'What do I charge boutiques this month?', [], { operation: 'rate' },
+      marker('PRICE', '', 'all', { period: 'this month' }), 'wholesale')
+    both(check, 'price ' + amount, r, s => s.includes(amount) && !/2027-0[45]-01/.test(s))
+  }
+  for (const [day, order, paid, amount, repeat] of stock) {
+    if (day === 7) {
+      const rate = 'new price for june & co: belts go down to 38 per piece from today, they were 42'
+      await send(6, rate, k => [fact(rate, '38', client, 'rate', '', { key: 'belt', about: shop,
+        replaces: k.find(f => f.text === firstRate)?.id, action: 'change' })], { type: 'correction' }, 'OK', 'wholesale')
+      accept()
+    }
+    await price(day, day === 7 ? '38' : '42')
+    const r = await send(day, order + '. ' + paid, [
+      fact(order, '', client, 'event', '', { about: 'map:wholesale/orders', key: 'order' }),
+      fact(paid, '', client, 'income', 'today')
+    ], {}, 'OK', 'wholesale')
+    const [payment] = receipts(amount)
+    check(order, payment?.person === client && localDay(payment.validFrom) === (day === 7 ? '2027-05-07' : day) &&
+      memory.suggestions().some(s => s.fact === payment.id) && !r.answer.includes('?'), r)
+    accept()
+    const again = await send(day === 7 ? 7 : 1, repeat, [
+      fact(repeat, amount, client, 'income', '', { action: 'change' })
+    ], { type: 'correction' }, 'OK', 'wholesale')
+    check(repeat, receipts(amount).length === 1 && !again.answer.includes('?') && !memory.suggestions().length, again)
+  }
+
+  const customer = 'Lindqvist Store'
+  const open = 'Lindqvist Store paid me today for the last order'
+  await send('2027-04-30', open, [fact(open, '', customer, 'income', 'today')], {}, 'OK', 'money')
+  const late = 'Lindqvist paid 860 for the March order'
+  await send(5, late, [fact(late, '860', customer, 'income', 'March')], {}, 'OK', 'lindqvist-late')
+  const day = 'april 30, the day they paid me for the last order'
+  const reply = await send(5, day, [fact(day, '860', customer, 'income', 'april 30', { action: 'change' })],
+    { type: 'correction' }, 'OK', 'lindqvist-late')
+  const [paid] = receipts('860')
+  check('day with explanation', paid?.person === customer && localDay(paid.validFrom) === '2027-04-30' &&
+    memory.suggestions().some(s => s.fact === paid.id) && !reply.answer.includes('?'), reply)
+  accept()
+  const machine = 'bought a new sewing machine, 2350 EUR, paid today'
+  const charge = await send(8, machine, [fact('paid today', '2350', '', 'expense', 'today', { text: '' })], {}, 'OK', 'money')
+  check(machine, receipts('2350')[0]?.flow === 'expense' && proposed('2350') && !charge.answer.includes('?'), charge)
+  accept()
+
+  for (const [question, operation, subject, scope, period, expected] of [
+    ['list the payments from June & Co', 'income', client, 'party', '', ['04-30', '1,050', '05-07', '1,140']],
+    ['When did Lindqvist Store pay me, and how much?', 'income', customer, 'party', '', ['04-30', '860']],
+    ['What came in on April 30?', 'income', '', 'all', 'April 30', ['1,050', '860']],
+    ['How much was the sewing machine and what day did I pay?', 'expense', 'sewing machine', 'topic', '', ['05-08', '2,350']],
+    ['how much did I make in May?', 'income', '', 'all', 'May', ['05-07', '1,140', '05-08', '2,350', 'Money plugin']]
+  ] as const) {
+    const result = await send(10, question, [], { operation, scope, subject, period },
+      marker(operation.toUpperCase(), subject, scope, { period, total: period === 'May' }), 'exam')
+    both(check, question, result, includes(...expected))
+  }
+
+  const partial = trial(t)
+  const message = 'Taro Studio paid today for a print'
+  await partial.send(4, message, [fact(message, '', 'Taro Studio', 'income', 'today')])
+  const amount = '340 EUR'
+  await partial.send(5, amount, [fact(amount, '340', '', 'income', '', { action: 'change' })], { type: 'correction' })
+  const row = partial.memory.facts()[0]
+  check('answer with just the amount', row?.kind === 'payment' && row.amount === '34000' && row.person === 'Taro Studio' &&
+    localDay(row.validFrom) === '2027-05-04')
+})
