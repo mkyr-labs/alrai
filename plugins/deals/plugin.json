@@ -34,7 +34,7 @@
       "arguments": {}, "required": []
     },
     "overview": {
-      "description": "Read client IDs, versions, deal amounts in minor units, stages and dates. Filter by client ID or unambiguous name. Free text and contact details stay private.",
+      "description": "Read client IDs, versions, stages, amounts by currency, dates and IDs of due deals. Filter by client ID or unambiguous name. Free text and contact details stay private.",
       "tool": true, "requiresApproval": false, "readOnly": true,
       "arguments": {
         "client": {"type": "string"}

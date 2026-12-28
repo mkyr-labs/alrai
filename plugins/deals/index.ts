@@ -63,6 +63,8 @@ function execute(home: string, input: Input, cli: boolean) {
   })
 }
 
+export function deals(home: string, input: { command: 'propose', change: Change }): { id: string, reused?: boolean }
+export function deals(home: string, input: Input): ReturnType<typeof execute>
 export function deals(home: string, input: Input) {
   return execute(home, input, false)
 }

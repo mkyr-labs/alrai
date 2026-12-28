@@ -83,7 +83,7 @@ export function runDeals(home: string, args: string[], json: boolean) {
   const [command, ...rest] = args
   if (!command || command === '--help' || command === 'help') return json ? JSON.stringify({ help }) : help
   const result = cliCommand(home, parse(command, rest))
-  if (json || command === 'overview') return JSON.stringify(result)
+  if (json) return JSON.stringify(result)
   if (Array.isArray(result)) {
     if (command === 'clients') return (result as ClientRow[]).map(clientLine).join('\n') || 'No clients found.'
     if (command === 'pipeline') return groupLines(result as Group[])
@@ -91,9 +91,15 @@ export function runDeals(home: string, args: string[], json: boolean) {
     return (result as Entry[]).map(line).join('\n') || 'The trash is empty.'
   }
   if (command === 'client') return detail(result as ClientDetail)
+  if ('pipeline' in result && result.pipeline) {
+    const groups = result.pipeline.filter(g => g.deals.length)
+    return ['Today  ' + result.today, 'Follow-ups due  ' + (result.due.join(', ') || 'None'),
+      ...groups.map(g => g.stage + '  ' + g.totals.map(t => t.amount).join(' · ')),
+      !groups.length && 'No deals yet.'].filter(Boolean).join('\n')
+  }
   if ('deals' in result && result.deals) return result.deals.map(d =>
     (d.followUp < result.today ? 'Overdue  ' : 'Today  ') + dealLine(d)).join('\n') || 'No follow-ups due.'
-  if ('file' in result) return 'Saved ' + result.count + ' deals to ' + result.file
+  if ('file' in result) return 'Saved ' + result.count + (result.count === 1 ? ' deal' : ' deals') + ' to ' + result.file
   if ('cancelled' in result) return 'Cancelled.'
   if ('version' in result) return (result.deletedAt ? 'Moved to trash  ' : '') + line(result)
   return JSON.stringify(result)

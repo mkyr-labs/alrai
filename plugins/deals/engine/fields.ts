@@ -1,3 +1,5 @@
+import { localDay } from '@alrai/kit/day'
+
 export type RecordInfo = {
   id: string, version: number, createdAt: string, updatedAt: string, deletedAt: string | null
 }
@@ -56,7 +58,7 @@ export function clientFields(input: Partial<ClientFields>): ClientFields {
 export function date(day: string) {
   if (day === '') return ''
   if (typeof day !== 'string' || !/^[12]\d{3}-\d\d-\d\d$/.test(day)
-      || !Number.isFinite(Date.parse(day)) || new Date(day).toISOString().slice(0, 10) !== day)
+      || localDay(day + 'T12:00:00') !== day)
     throw new DealsError('Choose a valid date from 1000 to 2999 (YYYY-MM-DD).')
   return day
 }
@@ -71,15 +73,20 @@ export function stage(value: Stage) {
 const currencies = [
   'BIF CLP DJF GNF ISK JPY KMF KRW PYG RWF UGX UYI VND VUV XAF XOF XPF',
   '',
-  'AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF CHW CNY COP COU CRC CUP CVE CZK DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GTQ GYD HKD HNL HTG HUF IDR ILS INR IRR JMD KES KGS KHR KPW KYD KZT LAK LBP LKR LRD LSL MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PKR PLN QAR RON RSD RUB SAR SBD SCR SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TOP TRY TTD TWD TZS UAH USD USN UYU UZS VED VES WST XAD XCD XCG YER ZAR ZMW ZWG',
+  'AED AFN ALL AMD AOA ARS AUD AWG AZN BAM BBD BDT BMD BND BOB BOV BRL BSD BTN BWP BYN BZD CAD CDF CHE CHF ' +
+  'CHW CNY COP COU CRC CUP CVE CZK DKK DOP DZD EGP ERN ETB EUR FJD FKP GBP GEL GHS GIP GMD GTQ GYD HKD HNL ' +
+  'HTG HUF IDR ILS INR IRR JMD KES KGS KHR KPW KYD KZT LAK LBP LKR LRD LSL MAD MDL MGA MKD MMK MNT MOP MRU ' +
+  'MUR MVR MWK MXN MXV MYR MZN NAD NGN NIO NOK NPR NZD PAB PEN PGK PHP PKR PLN QAR RON RSD RUB SAR SBD SCR ' +
+  'SDG SEK SGD SHP SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TOP TRY TTD TWD TZS UAH USD USN UYU UZS VED ' +
+  'VES WST XAD XCD XCG YER ZAR ZMW ZWG',
   'BHD IQD JOD KWD LYD OMR TND',
   'CLF UYW',
-].map(list => list.split(' '))
+].map(list => new Set(list.split(' ')))
 
 export function price(value: string, code: string): Money {
   if (typeof code !== 'string' || !/^[a-zA-Z]{3}$/.test(code)) throw new DealsError('Use a currency code such as USD.')
   const currency = code.toUpperCase()
-  const scale = currencies.findIndex(list => list.includes(currency))
+  const scale = currencies.findIndex(list => list.has(currency))
   if (scale === -1) throw new DealsError('Choose a currency with defined minor units, such as USD.')
   if (typeof value !== 'string' || !/^\d{1,30}(?:\.\d+)?$/.test(value))
     throw new DealsError('Use a non-negative amount with up to 30 whole digits, such as 1500.00.')
@@ -89,7 +96,7 @@ export function price(value: string, code: string): Money {
 }
 
 export function amount({ valueMinor, currency }: Money) {
-  const scale = currencies.findIndex(list => list.includes(currency))
+  const scale = currencies.findIndex(list => list.has(currency))
   const digits = valueMinor.padStart(scale + 1, '0')
   return (scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits) + ' ' + currency
 }

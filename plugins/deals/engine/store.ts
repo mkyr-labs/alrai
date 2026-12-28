@@ -21,9 +21,10 @@ export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store
       }
       return run(new Store(home, db, at))
     }
-    db = database(home, file)
-    return transaction(db, () => {
-      db!.exec(`CREATE TABLE IF NOT EXISTS clients(
+    const writer = database(home, file)
+    db = writer
+    return transaction(writer, () => {
+      writer.exec(`CREATE TABLE IF NOT EXISTS clients(
         id TEXT PRIMARY KEY, version INTEGER NOT NULL, createdAt TEXT NOT NULL, updatedAt TEXT NOT NULL, deletedAt TEXT,
         name TEXT NOT NULL, kind TEXT NOT NULL, email TEXT NOT NULL, phone TEXT NOT NULL, notes TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS deals(
@@ -36,7 +37,7 @@ export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store
         CREATE INDEX IF NOT EXISTS byClient ON deals(client);
         CREATE INDEX IF NOT EXISTS timeline ON interactions(client,createdAt);
         CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, proposal TEXT NOT NULL);`)
-      return run(new Store(home, db, at))
+      return run(new Store(home, writer, at))
     })
   } catch (error) {
     if (error instanceof DealsError) throw error
@@ -122,8 +123,8 @@ class Store {
       WHERE d.deletedAt IS NULL AND c.deletedAt IS NULL AND (?='' OR d.client=?) ORDER BY d.rowid`, client ?? '', client ?? '')
   }
 
-  due() {
-    return this.deals().filter(d => d.followUp && d.followUp <= this.today)
+  due(rows = this.deals()) {
+    return rows.filter(d => d.followUp && d.followUp <= this.today)
       .sort((a, b) => a.followUp.localeCompare(b.followUp))
   }
 
@@ -131,13 +132,18 @@ class Store {
   // since even a title or a timeline entry can contain a phone number.
   overview(client?: string) {
     const key = client === undefined ? undefined : this.client(client).id
-    const groups = pipeline(this.deals(key))
-    return { today: this.today, clients: this.clients().filter(c => !key || c.id === key)
-      .map(({ id, kind, version }) => ({ id, kind, version })),
-      pipeline: groups.map(group => ({ ...group, deals: group.deals.map(
-        ({ id, client, version, stage, valueMinor, currency, deliverBy, paymentDue, followUp }) =>
-          ({ id, client, version, stage, valueMinor, currency, deliverBy, paymentDue, followUp }),
-      ) })) }
+    const rows = this.deals(key)
+    const clients = this.clients().filter(c => !key || c.id === key)
+      .map(({ id, kind, version }) => ({ id, kind, version }))
+    const groups = pipeline(rows).map(group => ({
+      stage: group.stage,
+      totals: group.totals.map(total => ({ ...total, amount: amount(total) })),
+      deals: group.deals.map(deal => {
+        const { id, client, version, stage, valueMinor, currency, deliverBy, paymentDue, followUp } = deal
+        return { id, client, version, stage, valueMinor, currency, amount: amount(deal), deliverBy, paymentDue, followUp }
+      }),
+    }))
+    return { today: this.today, due: this.due(rows).map(d => d.id), clients, pipeline: groups }
   }
 
   trash() {
@@ -173,7 +179,7 @@ class Store {
     const rows = this.deals()
     const keys = ['id','client','stage','valueMinor','currency','deliverBy','paymentDue','followUp','stageSince','createdAt','updatedAt'] as const
     const csv = [keys.join(','), ...rows.map(row => keys.map(k => row[k]).join(','))].join('\r\n') + '\r\n'
-    const file = 'deals/deals-' + this.today + '-' + id('').slice(0, 8) + '.csv'
+    const file = 'deals/deals-' + this.today + '-' + id('') + '.csv'
     save(pathIn(this.home, file), csv)
     return { file, count: rows.length }
   }
