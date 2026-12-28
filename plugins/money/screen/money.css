@@ -43,7 +43,7 @@
   font-variant-numeric: tabular-nums; align-items: center; display: grid; gap: 14px; font-size: 13px;
 }
 .money-grid { grid-template-columns: 90px minmax(0, 1fr) minmax(0, 18%) minmax(136px, 22%) 12px; }
-.money-trash .money-grid { grid-template-columns: 90px minmax(0, 1fr) minmax(0, 14%) minmax(150px, 17%) 196px; }
+.money-trash .money-grid { grid-template-columns: 90px minmax(0, 1fr) minmax(0, 12%) minmax(150px, 17%) 196px; gap: 8px; }
 .money-head {
   min-height: 36px; border-top: 1px solid var(--line); color: var(--muted); font-weight: 600;
   font-size: 11px; letter-spacing: .065em; text-transform: uppercase; background: var(--chip);
