@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { decimal, fields, validDay, type Add, type Entry, type Fields } from './ledger.ts'
+import { fields, validDay, type Add, type Entry, type Fields } from './ledger.ts'
 
 type Order = 'ymd' | 'mdy' | 'dmy'
 type Decimal = 'dot' | 'comma'
@@ -69,7 +69,7 @@ function hash(data: string[]) {
   return createHash('sha256').update(JSON.stringify(data)).digest('hex')
 }
 
-export function fingerprint(item: Fields) {
+function fingerprint(item: Omit<Fields, 'amount'>) {
   return hash([item.day, item.direction, item.amountMinor, item.currency, item.party, item.note])
 }
 
@@ -130,7 +130,7 @@ export function parseCsv(input: Csv) {
 export type Batch = ReturnType<typeof parseCsv>
 
 // Only saved entries can match. One entry may have several keys but can cover only one CSV row.
-export function preview(batch: Batch, existing: (Fields & { id: string, source: string | null })[]) {
+export function preview(batch: Batch, existing: (Omit<Fields, 'amount'> & { id: string, source: string | null })[]) {
   const saved = new Map<string, string[]>()
   const matched = new Set<string>()
   function index(key: string, id: string) {
@@ -177,6 +177,6 @@ function quote(cell: string) {
 
 export function asCsv(rows: Entry[]) {
   const header = 'day,amount,currency,direction,kind,category,party,note,status,money_id'
-  return [header, ...rows.map(item => [item.day, decimal(item.amountMinor, item.currency), item.currency,
+  return [header, ...rows.map(item => [item.day, item.amount, item.currency,
     item.direction, item.kind, item.category, item.party, item.note, item.status, item.id].map(quote).join(',')), ''].join('\r\n')
 }

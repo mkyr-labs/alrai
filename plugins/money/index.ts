@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto'
 import { id, localDay, now, pathIn, save } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
 import { asCsv, parseCsv, preview, type Batch, type Csv } from './engine/csv.ts'
-import { decimal, period, totals, type Entry, type Fields, type Group, type Period } from './engine/ledger.ts'
+import { period, totals, type Entry, type Fields, type Group, type Period } from './engine/ledger.ts'
 import { readLedger, withLedger, type Change, type Export, type Import, type Request, type Store, type Write } from './engine/store.ts'
 
 export { manifest }
@@ -37,7 +37,7 @@ function check(input: Input) {
 }
 
 export function describe(item: Fields) {
-  return [item.day, item.direction, decimal(item.amountMinor, item.currency), item.currency, item.kind, item.status,
+  return [item.day, item.direction, item.amount, item.currency, item.kind, item.status,
     item.category && 'category ' + JSON.stringify(item.category), item.party && 'party ' + JSON.stringify(item.party),
     item.note && 'note ' + JSON.stringify(item.note)].filter(Boolean).join('  ')
 }

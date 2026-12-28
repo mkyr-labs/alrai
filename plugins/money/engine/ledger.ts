@@ -2,13 +2,13 @@ import { localDay } from '@alrai/kit'
 import { scale } from './currencies.ts'
 
 export type Fields = {
-  day: string, amountMinor: string, currency: string, direction: 'in' | 'out',
+  day: string, amountMinor: string, amount: string, currency: string, direction: 'in' | 'out',
   kind: 'income' | 'spending' | 'refund' | 'transfer', status: 'planned' | 'done',
   category: string, party: string, note: string
 }
 export type Entry = Fields & { id: string, version: number, trashed: boolean }
-export type Add = Pick<Fields, 'currency' | 'direction'> & { amount: string } &
-  Partial<Omit<Fields, 'currency' | 'direction' | 'amountMinor'>>
+export type Add = Pick<Fields, 'currency' | 'direction' | 'amount'> &
+  Partial<Omit<Fields, 'currency' | 'direction' | 'amount' | 'amountMinor'>>
 export type Period = { month?: string, year?: string, from?: string, to?: string, soFar?: boolean }
 export type Group = 'category' | 'party'
 export type Total = {
@@ -82,7 +82,8 @@ export function fields(input: Partial<Add>, today: string, before?: Entry): Fiel
   if (before && currency !== before.currency && input.amount === undefined)
     throw new Error('Enter the amount in the new currency. Money does not convert it.')
   const amountMinor = before && input.amount === undefined ? before.amountMinor : units(input.amount ?? '', currency)
-  return { day: day(input.day ?? before?.day ?? today), amountMinor, currency, direction, kind, status,
+  return { day: day(input.day ?? before?.day ?? today), amountMinor, amount: decimal(amountMinor, currency),
+    currency, direction, kind, status,
     category: text(input.category ?? before?.category), party: text(input.party ?? before?.party),
     note: text(input.note ?? before?.note) }
 }

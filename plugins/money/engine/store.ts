@@ -1,6 +1,6 @@
 import { existsSync } from 'node:fs'
 import { database, id, pathIn, transaction } from '@alrai/kit'
-import { fields, type Add, type Entry, type Fields, type Period } from './ledger.ts'
+import { decimal, fields, type Add, type Entry, type Fields, type Period } from './ledger.ts'
 import type { Csv } from './csv.ts'
 
 export type Change = ({ command: 'add' } & Add)
@@ -41,7 +41,8 @@ export function withLedger<T>(home: string, today: string, run: (store: Store) =
 const columns = `id,version,trashed,day,CAST(amountMinor AS TEXT) AS amountMinor,
   currency,direction,kind,status,category,party,note`
 function entry(row: Record<string, unknown>) {
-  return { ...row, trashed: Boolean(row.trashed) } as Entry
+  const amount = decimal(String(row.amountMinor), String(row.currency))
+  return { ...row, amount, trashed: Boolean(row.trashed) } as Entry
 }
 
 export class Store {
@@ -58,7 +59,8 @@ export class Store {
   }
 
   sources() {
-    return this.db.prepare(`SELECT ${columns},source FROM entries`).all() as unknown as (Entry & { source: string | null })[]
+    return this.db.prepare(`SELECT ${columns},source FROM entries`).all() as unknown as
+      (Omit<Entry, 'amount' | 'trashed'> & { source: string | null })[]
   }
 
   preview(change: Change) {

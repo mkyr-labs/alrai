@@ -3,7 +3,6 @@ import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { CallToolRequestSchema, ListToolsRequestSchema, type Tool } from '@modelcontextprotocol/sdk/types.js'
 import { dataHome } from '@alrai/kit'
 import { manifest, money, type Csv, type Write } from '../index.ts'
-import { decimal } from '../engine/ledger.ts'
 
 const home = dataHome()
 const server = new Server({ name: manifest.id, version: manifest.version }, { capabilities: { tools: {} } })
@@ -41,8 +40,7 @@ server.setRequestHandler(CallToolRequestSchema, async ({ params }) => {
     const tool = tools.find(t => t.name === name)
     if (!tool || Object.hasOwn(args, 'command')) throw new Error('Check the Money command and its fields.')
     switch (name) {
-      case 'list': return text(money(home, { ...args, command: name }).map(row =>
-        ({ ...row, amount: decimal(row.amountMinor, row.currency) })))
+      case 'list': return text(money(home, { ...args, command: name }))
       case 'totals': return text(money(home, { ...args, command: name }))
       case 'preview': return text(money(home, { ...args as Csv, command: name }))
       default: return await propose({ ...args, command: name } as Write)
