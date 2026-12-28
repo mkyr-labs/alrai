@@ -136,7 +136,13 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   // for a new amount. The second call can still classify a mixed request.
   const original = trace && command ? { ...command } : undefined
   const unclassified = command && withoutParty(message, command.scope === 'party' ? command.subject : '').replace(command.period || '', '')
-  const statement = unclassified && /\d/.test(unclassified) && (!/[?？]/.test(message) ||
+  // A selected receipt's date or hyphenated product size is not
+  // evidence that the member is reporting another payment.
+  const digits = unclassified?.replace(/\b\d+[-‑]\p{L}+/gu, '').match(/\d+/g)
+  const day = unclassified && command?.matches?.length && digits?.length === 1 && !currencies(unclassified).length
+    ? period(unclassified, at, true)?.from : undefined
+  const statedDay = day && Number(day.slice(-2)) === Number(digits?.[0])
+  const statement = unclassified && digits?.length && !statedDay && (!/[?？]/.test(message) ||
     currencies(unclassified).length > 0 && /[,.;!]\s+[^?？]+[?？]/.test(unclassified))
   const lookup = statement ? undefined : command
   const checkFigure = !command && !ran && !privateTurn && !prose &&

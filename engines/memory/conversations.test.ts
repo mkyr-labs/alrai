@@ -1725,3 +1725,201 @@ replay('review trace boundaries', 11, async (t, check) => {
   await send(23, 'hello')
   check('fresh after forget', log().trim().split('\n').length === count + 1)
 })
+
+// The first surviving trace turn follows Forget on day 11. Earlier
+// ingestion cases use the transcript + persisted records and exercise
+// the new sale/tentative contract. No original labels survive for these.
+const incomePage = 'map:business/finance/income'
+const seatSale = 'sold two course seats three days ago, 249 each'
+const packageSale = 'Lina Okafor took the 3-call package last Monday, 400 total'
+const jointCall = 'May Jansen paid me 150 for a strategy call today'
+const jointNotes = '150 for the follow-up notes'
+const sponsor = 'Sunday Capital paid 900 euro for the sponsor video, the transfer came in today'
+const correctionUSD = 'that 900 from Sunday Capital was dollars, not euros'
+const ruben = 'Ruben Dekker booked 3 strategy calls at 150 each and paid 450 today'
+
+function business(t: TestContext) {
+  const x = trial(t)
+  x.page('business/finance/income', 'Income: agent commissions, course sales, strategy calls, channel sponsor. Some in EUR, some in USD.')
+  x.page('business/course', 'Online property investing course. Price: course 249.')
+  x.page('business/strategy-calls', 'Paid 1:1 strategy calls. Strategy call: €150 per call. 3-call package 400.')
+  return x
+}
+const sale = (text: string, amount: string, person: string, when: string, quantity = '') =>
+  fact(text, amount, person, 'sale', when, { quantity, about: person ? 'map:business/strategy-calls' : 'map:business/course' })
+const received = (text: string, amount: string, person: string, when = 'today', extra = {}) =>
+  fact(text, amount, person, 'income', when, { about: incomePage, ...extra })
+const twoCalls = [received(jointCall, '150', 'May Jansen'), received(jointNotes, '150', '', '')]
+const usd = received(correctionUSD, '900', 'Sunday Capital', '', { currency: 'USD' })
+
+replay('business diary before trace reset', 20, async (t, check) => {
+  const { memory, send, accept } = business(t)
+  await send('2027-06-29', ruben, [received(ruben, '450', 'Ruben Dekker')])
+  const edited = '2027-06-28: Ruben Dekker booked 3 strategy calls at 150 each and paid 450'
+  memory.decide(memory.suggestions()[0]!.id, 'accept', 'add to Business → Finance → Income: ' + edited)
+  check('edited date and CLI heading', memory.facts()[0]?.text === edited && localDay(memory.facts()[0]!.validFrom) === '2027-06-28')
+  const open = 'the agency paid my commission for the Jordaan flat today'
+  const later = "I'll send the amount later"
+  const first = await send('2027-06-30', open + ', ' + later, [received(open, '', 'the agency', 'today', { action: 'keep' }),
+    fact(later, '', '', 'detail', '', { action: 'keep' })])
+  check('deferred amount', !first.answer.includes('?') && !memory.suggestions().length, first)
+  await send('2027-06-30', seatSale, [sale(seatSale, '249', '', 'three days ago', '2')])
+  const card = memory.suggestions()[0]
+  check('two seats, one receipt', memory.facts().some(f => f.amount === '49800' && f.flow === 'income') &&
+    card?.about === incomePage && card.afterText.startsWith('2027-06-27:') && !card.afterText.includes('days ago'), card)
+  accept()
+  await send('2027-07-01', sponsor, [received(sponsor, '900', 'Sunday Capital', 'today', { currency: 'EUR' })])
+  accept()
+  await send('2027-07-01', jointCall + ' and ' + jointNotes, twoCalls)
+  check('shared payer on both cards', memory.suggestions().length === 2 &&
+    memory.suggestions().every(c => c.afterText.includes('May Jansen')), memory.suggestions())
+  accept()
+  const might = 'she might pay 300 next time, not sure yet'
+  const lead = 'Lina asked about the package'
+  await send('2027-07-02', lead + ', ' + might, [fact(lead, '', 'Lina Okafor', 'event', '', { action: 'keep' }),
+    fact(might, '300', 'Lina Okafor', 'tentative')])
+  check('tentative', !memory.facts().some(f => f.text.includes('300')) && !memory.suggestions().length)
+  await send('2027-07-03', correctionUSD, [usd])
+  const prior = memory.facts().filter(f => f.person === 'Sunday Capital')
+  check('two currencies, one earlier receipt', prior.length === 1 && prior[0]?.currency === 'USD' &&
+    localDay(prior[0].validFrom) === '2027-07-01' && memory.suggestions()[0]?.action === 'change', prior)
+  accept()
+  const amount = 'the Jordaan commission came to 4850 euro'
+  await send('2027-07-04', amount, k => [received(amount, '4850', '', '', {
+    action: 'change', replaces: k.find(x => x.text.includes('Jordaan'))?.id, oldLine: open
+  })], { type: 'correction' }, 'OK', 'late')
+  const proposal = memory.suggestions()[0]
+  check('late commission', proposal?.afterText.startsWith('2027-06-30:') === true &&
+    !proposal.reason.includes('separate note') && memory.facts().some(f => f.amount === '485000'), proposal)
+  accept()
+  for (const q of ['whats the course price', "what's the course price?"]) {
+    both(check, q, await send('2027-07-06', q, [], { operation: 'rate' }, marker('PRICE', 'course')),
+      s => includes('course', '249')(s) && !s.includes('Online property'))
+  }
+  both(check, 'Dutch receipt', await send('2027-07-04', 'hoeveel heb ik van Ruben Dekker gekregen?', [],
+    { operation: 'recall' }, marker('INCOME', 'Ruben Dekker', 'party', { language: 'nl' })),
+  includes('Ontvangen van', '450', 'valuta onbekend'))
+  await send('2027-07-08', packageSale, [sale(packageSale, '400', 'Lina Okafor', 'last Monday')])
+  check('package total', memory.suggestions()[0]?.about === incomePage &&
+    memory.suggestions()[0]?.afterText.startsWith('2027-07-05:') === true &&
+    memory.facts().some(f => f.amount === '40000'), memory.suggestions())
+  accept()
+  const thanks = 'dank je Ruben, je 150 is binnen, top'
+  await send('2027-07-08', thanks, [received(thanks, '150', 'Ruben Dekker', '')], { language: 'nl' })
+  check('receipt without greeting', memory.suggestions()[0]?.afterText.includes('Ruben Dekker') === true &&
+    !/dank|top/.test(memory.suggestions()[0]!.afterText), memory.suggestions())
+
+  const different = business(t)
+  await different.send('2027-07-01', jointCall + '. ' + jointNotes, twoCalls)
+  check('no party across sentences', different.memory.facts().some(f => !f.person))
+  const unrelated = 'Lina Okafor asked about 3 calls at 400'
+  await different.send('2027-07-03', unrelated, [fact(unrelated, '400', 'Lina Okafor', 'event')])
+  check('inquiry is not a payment', !different.memory.facts().some(f => f.amount === '40000'))
+  await different.send('2027-07-03', seatSale, [sale(seatSale, '249', '', 'three days ago', '3')])
+  check('the date is not a quantity', !different.memory.facts().some(f => f.amount === '74700'))
+  const other = business(t)
+  await other.send('2027-07-01', sponsor, [received(sponsor, '900', 'Sunday Capital', 'today', { currency: 'EUR' })])
+  const next = 'Sunday Capital paid 900 dollars today'
+  await other.send('2027-07-03', next, [received(next, '900', 'Sunday Capital', 'today', { currency: 'USD' })])
+  check('new payment in another currency', other.memory.facts().length === 2)
+  const another = 'the third client bought two prints yesterday, 80 each'
+  await other.send('2027-07-03', another, [sale(another, '80', '', 'yesterday', '2')])
+  check('different unit sale', other.memory.facts().some(f => f.amount === '16000' && localDay(f.validFrom) === '2027-07-02'))
+  check('no extra cards on a price lookup', !memory.suggestions().some(s => s.about.endsWith('/course')))
+  // The earlier app stored this exact second clause without a name.
+  const legacy = business(t)
+  await legacy.send('2027-07-01', jointCall + ' and ' + jointNotes, twoCalls)
+  const tail = legacy.memory.facts().find(f => f.text.includes('follow-up'))!
+  const original = '2027-07-01: ' + jointNotes
+  legacy.memory.db.prepare('UPDATE facts SET text=?,person=NULL WHERE id=?').run(original, tail.id)
+  legacy.memory.db.prepare('UPDATE suggestions SET afterText=? WHERE fact=?').run(original, tail.id)
+  legacy.accept()
+  const list = await legacy.send('2027-07-03', 'list the payments from May Jansen', [], { type: 'request', operation: 'recall' },
+    marker('INCOME', 'May Jansen', 'party'))
+  both(check, '26 and 35 legacy unnamed second clause', list, includes('strategy call', 'follow-up notes'))
+  check('legacy read never rewrites data', legacy.memory.facts().find(f => f.id === tail.id)?.person === null)
+})
+
+// Line numbers refer to the surviving local trace. Replay its structured
+// fields with picks remapped by receipt, since IDs are fresh in each home.
+// Free text and offer selections aren't in the trace and come from the Map,
+// stored receipts and transcript. Seed earlier payments through chat.
+replay('business diary surviving labels and exam', 16, async (t, check) => {
+  const { page, send, accept, memory } = business(t)
+  const commission = 'Commission per sale: a percentage of the sale price, paid by the agency after closing.'
+  const channel = 'Income from ads and channel sponsors.'
+  page('business/real-estate/commissions', commission + ' The agency pays me, not the buyer.')
+  page('business/youtube', 'Property investing YouTube channel. ' + channel + ' Editing by Daan de Vries.')
+  const record = async (date: string, text: string, items: object[]) => {
+    await send(date, text, items)
+    accept()
+  }
+  const may = 'May Jansen paid me 150 for a strategy call yesterday, the transfer came in'
+  await record('2027-06-28', may, [received(may, '150', 'May Jansen', 'yesterday')])
+  await send('2027-06-29', ruben, [received(ruben, '450', 'Ruben Dekker')])
+  memory.decide(memory.suggestions()[0]!.id, 'accept',
+    'add to Business → Finance → Income: 2027-06-28: Ruben Dekker booked 3 strategy calls at 150 each and paid 450')
+  const lina = 'Lina Okafor paid me 150 yesterday for the strategy call we did last week'
+  await record('2027-06-29', lina, [received(lina, '150', 'Lina Okafor', 'yesterday')])
+  await record('2027-06-30', seatSale, [sale(seatSale, '249', '', 'three days ago', '2')])
+  await record('2027-07-01', sponsor, [received(sponsor, '900', 'Sunday Capital', 'today', { currency: 'EUR' })])
+  await record('2027-07-01', jointCall + ' and ' + jointNotes, twoCalls)
+  const rate = 'from September a strategy call is 175'
+  await record('2027-07-02', rate, [fact(rate, '175', '', 'rate', '', { about: 'map:business/strategy-calls',
+    valid_from: '2027-09-01', action: 'change', key: 'strategy_call_rate', oldLine: 'Strategy call: €150 per call.' })])
+  await record('2027-07-03', correctionUSD, [usd])
+  const refund = 'refunded one course buyer, 249'
+  await record('2027-07-05', refund, [fact(refund, '249', '', 'return', '', { currency: 'EUR' })])
+  const call = 'Priya Raman paid me 150 for the call today'
+  await record('2027-07-06', call, [received(call, '150', 'Priya Raman')])
+  await record('2027-07-08', packageSale, [sale(packageSale, '400', 'Lina Okafor', 'last Monday')])
+  const paid = 'Priya Raman betaalde twee dagen geleden 300 voor twee calls'
+  const lens = 'gisteren een nieuwe lens gekocht, 1200 euro'
+  await send('2027-07-09', paid, [received(paid, '300', 'Priya Raman', 'twee dagen geleden',
+    { currency: 'EUR', text: 'Priya Raman betaalde €300 voor twee strategiegesprekken.' })],
+  { type: 'statement', scope: 'party', subject: 'Priya Raman', language: 'nl' }, 'OK', 'money')
+  check('2 Dutch incoming', memory.suggestions()[0]?.afterText.startsWith('2027-07-07:') === true)
+  accept()
+  await send('2027-07-09', lens, [fact(lens, '1200', '', 'expense', '',
+    { about: 'map:business/finance/spending', currency: 'EUR' })], { type: 'statement', scope: 'topic', language: 'nl' }, 'OK', 'money')
+  check('4 Dutch expense', memory.suggestions()[0]?.afterText.startsWith('2027-07-08:') === true)
+  accept()
+
+  const exam = (request: string, subject: string, picks: RegExp[], scope = 'party', chat = {}, extract = {}, op = 'INCOME') =>
+    send('2027-07-12', request, [], { type: 'question', operation: 'recall', scope, language: 'en', request,
+      matches: [], subject, ...extract }, k => marker(op, subject, scope, { language: 'en',
+      matches: picks.map(re => k.find(f => re.test(f.text))?.id).filter(Boolean), ...chat }), 'exam')
+  both(check, '24 seats, conflicting refund pick', await exam('what did the two course seats bring in, and what day did I sell them',
+    'two course seats', [/two course seats/], 'topic', { total: true }, { operation: 'income', subject: 'course seats', matches: ['2'] }),
+  s => includes('2027-06-27', '498')(s) && !s.includes('Refund'))
+  both(check, '25 currency', await exam('what currency did Sunday Capital pay the sponsor video in',
+    'Sunday Capital', [/Sunday Capital/], 'party', {}, { subject: '' }), s => includes('07-01', '$900')(s) && !s.includes('€900'))
+  both(check, '26 equal payments, one pick', await exam('which payments came in from May Jansen on 1 July',
+    'May Jansen', [/07-01.*strategy call/], 'party', {}, { matches: ['1'], period: '1 July' }),
+  s => s.match(/07-01/g)?.length === 2 && includes('strategy call', 'follow-up notes')(s) && !s.includes('06-27'))
+  both(check, '27 actual refund', await exam('how much was the refund to the course buyer and does it change the course price',
+    'course buyer', [/refunded/], 'topic', { refund: true }, { subject: '', matches: ['1'] }), includes('07-05', '249'))
+  both(check, '28 price today', await exam('whats my strategy call price now', 'strategy call', [], 'topic', {},
+    { operation: 'rate' }, 'PRICE'), s => s.includes('150') && !s.includes('175'))
+  both(check, '29 price later', await exam('what do I charge for a strategy call from September?', 'strategy call',
+    [], 'topic', {}, { subject: '' }, 'PRICE'), includes('175'))
+  both(check, '30 package', await exam('how much did Lina pay for her 3-call package, and when', '', [/3-call package/]),
+    includes('07-05', '400'))
+  both(check, '32 Dutch receipt picked in English', await exam('when did Priya Raman pay for her two calls',
+    'Priya Raman', [/strategiegesprekken/]), includes('07-07', '300', '07-06', '150'))
+  both(check, '33 lens', await exam('what did the new lens cost and when did I buy it', 'new lens', [/lens/],
+    'topic', {}, { matches: ['1'] }, 'EXPENSE'), s => includes('07-08', 'new lens', '1,200')(s) && !/gekocht|euro/.test(s))
+  both(check, '34 separate returns', await exam('how much did I make in July?', '', [], 'all', { total: true },
+    { operation: 'income', period: 'July' }), s => includes('Money plugin', 'Refund', '249')(s) &&
+    !s.split('Other payments')[0]!.includes('249'))
+  both(check, '35 all three payments', await exam('list the payments from May Jansen', 'May Jansen',
+    [/07-01.*strategy call/, /06-27.*May Jansen/], 'party', {}, { type: 'request', scope: 'party', operation: 'recall' }),
+  s => s.match(/150/g)?.length === 3 && includes('06-27', 'follow-up notes')(s))
+  both(check, '40 Dutch receipt', await exam('wanneer heeft Ruben Dekker zijn drie calls betaald', 'Ruben Dekker',
+    [/450/], 'party', { language: 'nl' }, { language: 'nl', matches: ['1'] }),
+  s => includes('Ontvangen van', '450', '06-28')(s) && !s.includes('Payments'))
+  for (const offers of [[], [commission, channel, 'Strategy call: €150 per call.', 'Price: course 249.', '3-call package 400.']]) {
+    both(check, '44 product list ' + offers.length, await exam('what are all my prices?', '', [], 'all',
+      { offers }, { subject: 'prices' }, 'PRICE'), s => includes('150', '400', '249')(s) && !/Commission|sponsors|175|1200/.test(s))
+  }
+})

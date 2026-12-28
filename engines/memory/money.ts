@@ -96,6 +96,12 @@ export const financeNotice = 'For totals, use the Money plugin.'
 export const unknownPrice = 'I don’t have a confirmed price for that.'
 
 const translations = {
+  nl: {
+    heading: 'Betalingen die ik onthouden heb', none: 'Ik heb geen bijpassende betalingen gevonden.', unknown: 'valuta onbekend',
+    income: 'Ontvangen van', expense: 'Betaald aan', refund: 'Teruggekregen van', returned: 'Terugbetaald aan',
+    other: 'Andere betalingen', total: 'Gebruik de Money-plugin voor totalen.',
+    price: 'Ik heb daar geen bevestigde prijs voor.'
+  },
   fr: {
     heading: 'Paiements mémorisés', none: 'Aucun paiement correspondant.', unknown: 'devise inconnue',
     income: 'Reçu de', expense: 'Payé à', refund: 'Remboursement de', returned: 'Remboursement à',
@@ -109,7 +115,7 @@ const translations = {
     price: 'Não tenho um preço confirmado.'
   }
 }
-const translation = (q: Query) => q.language === 'fr' || q.language === 'pt' ? translations[q.language] : undefined
+const translation = (q: Query) => q.language === 'nl' || q.language === 'fr' || q.language === 'pt' ? translations[q.language] : undefined
 
 function* figures(text: string) {
   for (const [raw] of text.matchAll(/(?:(?:[£€$]|\b[A-Z]{3})\s*)?\d+(?:[.,]\d+)*(?:\s*(?:[£€$]|[A-Z]{3}\b))?/gi)) {
@@ -277,12 +283,19 @@ function mapPrices(pages: Context['pages'], versions: Fact[], overview = false, 
     return statements(page.text).flatMap(({ source, line }) => {
       if (recorded.has(source)) return []
       const selected = picked.has(source.replace(/[.!;]$/, ''))
-      if (!selected && overview && !sheet) return []
+      const bare = plainOffer(source)
+      const own = source.includes(': ') && bare?.name.toLowerCase() === label(page.address).split(' → ').at(-1)?.toLowerCase()
+      if (!selected && overview && !sheet && !own) return []
       // A trailing abbreviated qualifier can look like a sentence break.
       const whole = overview && line.trim().startsWith(source) && /,\s*\p{L}{1,4}\.$/u.test(source)
       const entry = { text: whole ? line.trim() : source, about: page.address, selected }
       if (!figures(source).next().done || /\d/.test(source) && duration(source)) return [entry]
-      if (selected && overview && !/\d/.test(source)) return [{ ...entry, text: label(page.address) + ' — ' + source }]
+      if (bare && (sheet || selected || own || source.includes(': ') && !overview)) return [entry]
+      // An offer can describe a billing basis without quoting a figure.
+      // A selected page introduction alone is not a service or a price.
+      if (selected && overview && !/[:\d]/.test(source) && basis(source, { operation: 'rate' })) {
+        return [{ ...entry, text: label(page.address) + ' — ' + source }]
+      }
       return []
     })
   })
@@ -309,15 +322,30 @@ function rateLabel(f: Fact, query: Query, currency: string) {
   return { text: line, answer: subject + ' — ' + amount + basis(line, query) }
 }
 
+// Preserve the product in a short unmarked price line. A bare amount
+// needs support from a selected offer, a price sheet or its own heading.
+function plainOffer(line: string) {
+  const part = line.trim().replace(/[.!;]$/, '')
+  const match = part.match(/^(.{1,100}?)\s+(\d+(?:[.,]\d+)*)$/u)
+  if (!match || !/\p{L}/u.test(match[1]!) || /[£€$]/.test(match[1]!)) return
+  const name = match[1]!.split(/:\s+/).at(-1)!.trim()
+  const amount = minor(match[2]!)
+  if (!amount || !/\p{L}/u.test(name) || /\d{4}-\d\d-\d\d/.test(name)) return
+  return { name, amount }
+}
+
 // A price sheet may have an introductory heading and several services
 // in one paragraph. Preserve the service and its unit, omit trailing notes.
 function offerLabel(line: string, query: Query) {
   const part = line.replace(/[.!;]$/, '')
-  const [first, other] = [...figures(part)]
+  const amounts = [...figures(part)]
+  const first = amounts.at(0)
+  const bare = !first && plainOffer(line)
+  if (bare) return numbers(bare.name).length ? line : bare.name + ' — ' + display(bare.amount)
   const unit = duration(part)
   const plain = unit ? numbers(part).filter(n => !n.unit) : []
   const amount = first?.amount ?? (plain.length === 1 ? plain[0]?.amount : undefined)
-  if (!amount || other || query.scope === 'all' && numbers(part).length > 1) return line
+  if (!amount || amounts.length > 1 || query.scope === 'all' && numbers(part).length > 1) return line
   const value = part.split(/,\s+/).find(s => numbers(s).some(n => n.amount === amount)) ?? part
   const heading = part.split(/\s*[:,]\s*/).filter(x => x && !/\d/.test(x))
   const subject = heading.length ? heading.slice(heading.length > 2 ? 1 : 0).join(' · ') :
@@ -424,7 +452,7 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   })
   const refunds = query.refund ?? refundWord.test(message)
   const direction = dated.filter(f => refunds ? isRefund(f) :
-    f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund')
+    !(query.refund === false && isRefund(f)) && (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund'))
   const ids = direction.filter(f => matches.has(f.id))
   const candidates = topic ? direction : direction.filter(party)
   // Use direct evidence for named items even when a classifier missed
@@ -443,7 +471,8 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const best = Math.max(0, ...scores)
   // An incomplete receipt can be a better match than another payment
   // from the same party. Never substitute that other payment's amount.
-  if (subject && query.scope === 'party' && facts.some(f => f.kind === 'event' && f.flow === query.operation && !f.amount &&
+  if (subject && query.scope === 'party' && facts.some(f => f.kind === 'event' &&
+      (f.flow === query.operation || !f.flow && matches.has(f.id) && !ids.length) && !f.amount &&
       (party(f) || f.person && subject.startsWith(f.person.toLowerCase() + ' ')) &&
       score(f) > best)) return { answer: 'I don’t have a confirmed amount for that payment.', ids: [] }
   const direct = candidates.filter((_, i) => best && scores[i] === best)
@@ -457,10 +486,13 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const picked = ids.length === 1 && ids[0]
   const specific = query.scope === 'party' && picked && candidates.includes(picked) &&
     numbers(item.replace(query.period || '', '')).some(n => n.amount === picked.amount?.replace(/^-/, ''))
-  const items = specific ? ids : topic ? (ids.length ? ids : direct) : narrow && (direct.length || named) ? direct : candidates
+  // A picked same-party receipt can describe the item in another
+  // language. Keep it alongside direct matches, even with no shared words.
+  const relevant = candidates.filter((f, i) => best && scores[i] === best || matches.has(f.id))
+  const items = specific ? ids : topic ? (ids.length ? ids : direct) : narrow && (direct.length || named) ? relevant : candidates
   const overview = !refunds && query.operation === 'income' && query.from && query.until && query.from !== query.until &&
     !topic && query.scope !== 'party' && !subject
-  const other = overview ? dated.filter(f => f.flow !== 'income') : []
+  const other = overview ? dated.filter(f => f.flow !== 'income' || query.refund === false && isRefund(f)) : []
   // Keep the item visible when two lines would otherwise look identical.
   const receipts = [...items, ...other]
   const signature = (f: Fact) => [localDay(f.validFrom), f.flow, f.currency, f.amount, f.person].join('|')
@@ -468,7 +500,7 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   for (const f of receipts) counts.set(signature(f), (counts.get(signature(f)) ?? 0) + 1)
   const wordsFor = translation(query)
   const lines = items.length || other.length ?
-    [wordsFor?.heading ?? (overview && items.length ? 'Incoming payments and refunds issued' : 'Payments I remember')] :
+    [wordsFor?.heading ?? (overview && items.length ? 'Incoming payments' : 'Payments I remember')] :
     [wordsFor?.none ?? 'I don’t remember any matching payments.']
   for (const f of receipts) {
     if (items.length && f === other[0]) lines.push(wordsFor?.other ?? 'Other payments in this period')
@@ -490,7 +522,11 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     if (wordsFor && !showItem && (person || topic && query.subject)) {
       const direction = f.amount!.startsWith('-') ? 'returned' : f.flow ?? query.operation
       const what = person ? wordsFor[direction] + ' ' + person : query.subject
-      lines.push('• ' + day + ' — ' + what + ' — ' + amount)
+      lines.push('• ' + day + ' — ' + what + ' — ' + amount + quantity)
+      continue
+    }
+    if (!showItem && !refunds && !isRefund(f) && !person && topic && query.subject && numbers(query.subject).length === 0) {
+      lines.push('• ' + day + ' — ' + query.subject + ' — ' + amount + quantity)
       continue
     }
     const label = person ? action + ' ' + person : f.flow === 'refund' ? 'Refund received' :
@@ -499,7 +535,8 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     const text = receiptDescription(f.text, day, f.created)
     const line = !label || refunds || showItem ? text.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g, raw =>
       (!/[A-Z]/.test(raw) || currencies(raw)[0] === code) &&
-      numbers(raw)[0]?.amount === f.amount!.replace(/^-/, '') ? amount : raw) : ''
+      numbers(raw)[0]?.amount === f.amount!.replace(/^-/, '') ? amount : raw).replace(/(\d)\s+(\p{L}+)\b/gu,
+        (phrase, digit, word) => code && namedCurrency(word) === code ? digit : phrase) : ''
     const detail = line.includes(amount) ? line : amount + ' — ' + (refunds ? text : label || text)
     lines.push('• ' + day + ' — ' + detail + (line ? '' : quantity))
   }

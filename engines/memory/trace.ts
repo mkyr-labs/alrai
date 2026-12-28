@@ -51,7 +51,7 @@ const currency = (value: unknown) => typeof value === 'string' && /^[A-Z]{3}$/.t
 const pick = (value: unknown) => safeId(value) ?? (/^\d{1,5}$/.test(String(value)) ? Number(value) : undefined)
 const picks = (values: unknown) => Array.isArray(values) ? values.slice(0, 100).map(pick) : []
 const operations = 'remember recall rate income expense percent status'
-const kinds = 'payment undated income expense return refund detail person rate unpaid ending percent currency event preference decision pattern'
+const kinds = 'sale tentative payment undated income expense return refund detail person rate unpaid ending percent currency event preference decision pattern'
 const actions = 'add change remove repeat none keep'
 
 function append(home: string, entry: object) {

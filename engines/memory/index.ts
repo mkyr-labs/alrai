@@ -10,13 +10,13 @@ import { changedDay, changedTime, hasSchedule, matchStatement, ruleOnPage, sameR
 import { datedLine, midnight, receiptDescription, validDay } from './dates.ts'
 import { answerFromMemory, currencies, currencyFor, display, editedAmount, measureText, numbers, priceChange, sameAmount, unknownPrice, withoutParty } from './money.ts'
 import { itemWords } from './items.ts'
-import { quoted } from './details.ts'
+import { continuesReceipt, quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
 export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
-export { ground, quoted, statedAmount } from './details.ts'
+export { continuesReceipt, ground, quoted, statedAmount } from './details.ts'
 export { hasSchedule } from './statements.ts'
 export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, minor, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
 export { period, lookupText, dayReply, addedDay } from './dates.ts'
@@ -236,7 +236,33 @@ export class Memory {
       }
       return true
     }).map(s => s.fact))
-    return facts.filter(f => f.replacedBy || !stale.has(f.id))
+    const available = facts.filter(f => f.replacedBy || !stale.has(f.id))
+    // Earlier split receipts sometimes kept only the amount clause.
+    // Read the original sentence to check that both parts share a payer.
+    // This is a lookup only. Never rewrite a member's approved wording.
+    const fragments = available.filter(f => !f.person && f.kind === 'payment' && !f.validUntil &&
+      /^\d{4}-\d\d-\d\d: [£€$]?\d/.test(f.text))
+    if (fragments.length) {
+      const byTurn = new Map<string, Fact[]>()
+      for (const f of available) if (f.kind === 'payment' && !f.validUntil && f.person) {
+        const group = byTurn.get(f.turn) ?? []
+        group.push(f)
+        byTurn.set(f.turn, group)
+      }
+      for (const fragment of fragments) {
+        const siblings = byTurn.get(fragment.turn)
+        if (siblings?.length !== 1 || !fragment.source.startsWith('chat:')) continue
+        const first = siblings[0]!
+        if (first.flow !== fragment.flow || first.currency !== fragment.currency ||
+            localDay(first.validFrom) !== localDay(fragment.validFrom)) continue
+        if (this.db.prepare("SELECT 1 FROM state WHERE name='forgotten:' || ?").get(fragment.turn)) continue
+        const message = turns(this.home, fragment.source.slice(5), this.warn).find(t => t.id === fragment.turn)?.user
+        if (!message) continue
+        const lead = receiptDescription(first.text, localDay(first.validFrom), first.created)
+        if (continuesReceipt(message, lead, fragment.text.slice(12), first.created)) fragment.person = first.person
+      }
+    }
+    return available
   }
 
   suggestions(): Suggestion[] {
@@ -622,7 +648,7 @@ export class Memory {
       // A pending addition was never written, even if the page already has other notes.
       const waitingAdd = previous?.status === 'pending' && previous.action === 'add'
       if (!old) {
-        const explanation = page && !waitingAdd && (item.oldLine.trim() || original)
+        const explanation = page && prior?.kind !== 'event' && !waitingAdd && (item.oldLine.trim() || original)
           ? 'No unique line to replace. This adds a separate note and leaves the existing text intact.' : reason
         this.propose(next, 'add', '', explanation, true, dated)
       } else {
@@ -701,7 +727,11 @@ export class Memory {
       }
       const page = readPage(this.home, s.about)
       const old = page?.text ?? ''
-      const after = edited?.trim() ?? s.afterText
+      // A member can paste the CLI's entire display line into an edit.
+      // Remove only this card's own label before validating the payload.
+      const prefix = 'add to ' + label(s.about) + ': '
+      const line = edited?.trim() ?? s.afterText
+      const after = s.action === 'add' && line.startsWith(prefix) ? line.slice(prefix.length).trim() : line
       if ((!after && s.action !== 'remove') || /[\r\n]/.test(after)) throw new Error('Use one nonempty line.')
       let text: string
       if (s.action === 'add') {

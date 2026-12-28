@@ -11,6 +11,17 @@ export function quoted(message: string, quote: string) {
   return !!phrase && (' ' + words(message) + ' ').includes(' ' + phrase + ' ')
 }
 
+// Verify the connection between a named payment and its continuation
+// on both new messages and older receipts whose payer was omitted.
+export function continuesReceipt(message: string, lead: string, tail: string, at: string) {
+  if (!lead || /[.!?;]$/.test(lead) || !/^[£€$]?\d/.test(tail)) return false
+  const start = message.indexOf(lead)
+  const end = message.indexOf(tail, start + lead.length)
+  if (start < 0 || end <= start) return false
+  const gap = message.slice(start + lead.length, end)
+  return !/[.!?;\n\d]/.test(gap) && terms(receiptDescription(gap, localDay(at), at)).length <= 1
+}
+
 interface Source {
   message: string
   language?: string
@@ -22,6 +33,7 @@ interface Source {
   singlePayment: boolean
   oneParty?: boolean
   singleFact: boolean
+  sale?: boolean
   quantity: string
   price: string
   returned: boolean
@@ -116,6 +128,21 @@ export function ground(item: Observation, input: Source) {
     item.quote = item.text = message
   }
   if (!quoted(message, item.quote)) return
+  // A currency correction sometimes arrives as an addition. Require
+  // the old AND new units, one amount and one matching payer/receipt.
+  if (item.kind === 'payment' && amount && item.currency && item.person && !item.when &&
+      item.action !== 'remove' && numbers(item.quote).length === 1 && quoted(item.quote, item.person)) {
+    const units = new Set(item.quote.match(/[£€$]|\p{L}+/gu)?.map(w => currencyReply(w, input.knownCurrencies)).filter(Boolean))
+    const code = item.currency.toUpperCase()
+    const matches = units.size === 2 && units.has(code) ? context.facts.filter(f =>
+      f.kind === 'payment' && f.amount === amount && f.flow === item.flow && f.currency && f.currency !== code &&
+      units.has(f.currency) && f.person && quoted(item.quote, f.person)) : []
+    if (matches.length === 1 && (!item.replaces || item.replaces === matches[0]!.id)) {
+      item.replaces = matches[0]!.id
+      item.action = 'change'
+      input = { ...input, correction: true }
+    }
+  }
   // A suggested ID is evidence for a correction only when it points
   // to a compatible transfer. A rate and a refund are separate events.
   let transfer = item.action === 'add' ? undefined : context.facts.find(f =>
@@ -176,7 +203,7 @@ export function ground(item: Observation, input: Source) {
   // A quantity and unit price describe sales, not a payment amount.
   // Keep the member's words even for older labels that called this income.
   const rate = input.price && context.facts.find(f => f.id === input.price && f.kind === 'rate' && f.amount)
-  if (isPayment && input.quantity && (!item.amount || rate && rate.amount === item.amount)) {
+  if (isPayment && !input.sale && input.quantity && (!item.amount || rate && rate.amount === item.amount)) {
     if (!quantityIn(item.quote, input.quantity)) return
     return { ...item, kind: 'event' as const, text: item.quote, amount: null, currency: null, flow: null,
       person: null, role: null, validFrom: '', validUntil: '', action: 'add' as const, replaces: '', oldLine: '' }
@@ -375,7 +402,28 @@ export function ground(item: Observation, input: Source) {
     if (transfer?.kind === 'event' && (quoted(item.text, item.quote) || !itemWords(item.text, item.person ?? '').length)) {
       item.text = transfer.text
     }
+    // A provider can echo a whole greeting around an amount. For a
+    // named party keep the amount clause, omitting surrounding chatter.
+    if (item.person && !quoted(item.quote, item.person) && quoted(item.text, item.quote) && original.length === 1) {
+      const parts = item.quote.split(/,\s+/)
+      const middle = parts.findIndex(part => numbers(part).some(n => n.amount === item.amount))
+      if (middle > 0 && middle < parts.length - 1 && terms(item.person).some(w => quoted(parts[0]!, w))) {
+        item.text = item.person + ' — ' + unit
+      }
+    }
     if (!numbers(item.text).some(n => n.amount === item.amount)) item.text += ' — ' + unit
+    if (input.sale && input.quantity) {
+      // Only a completed unit sale has a quantity and a per-unit amount.
+      // Validate both against the same clause, excluding the calendar.
+      const body = receiptDescription(item.quote, item.validFrom || '', at)
+      const count = quantityIn(body.replace(/\b\d+[-‑]\p{L}+/gu, ''), input.quantity)
+      const amounts = numbers(body).filter(n => n.amount && !n.unit)
+      if (!count || !amounts.some(n => n.amount === item.amount) ||
+          amounts.length === 1 && amounts[0]?.raw === String(count) ||
+          amounts.some(n => n.amount !== item.amount && n.raw !== String(count))) return
+      item.amount = String(BigInt(count) * BigInt(item.amount))
+      item.text = body + ' — ' + display(item.amount, item.currency ?? '')
+    }
     if (input.returned) item.amount = String(-BigInt(item.amount))
   }
   return item
