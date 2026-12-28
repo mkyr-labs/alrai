@@ -108,6 +108,26 @@ function* figures(text: string) {
   }
 }
 
+// Approval is an explicit correction. Prefer one currency-marked amount.
+// Without a currency, allow the original quantity alongside the payment
+// (e.g. "180 for 3 sessions"). Never guess between competing amounts.
+export function editedAmount(fact: Fact, line: string) {
+  const stripDates = (text: string) => text.replace(/\b\d{4}-\d\d-\d\d\b/g, '')
+  const text = stripDates(line)
+  const codes = currencies(text)
+  const marked = [...figures(text)]
+  const values = numbers(text).filter(v => !v.unit && v.amount)
+  const original = fact.amount?.replace(/^-/, '')
+  const previous = numbers(stripDates(fact.text)).filter(v => v.amount !== original)
+  const candidates = values.filter(v => !previous.some(other => other.amount === v.amount))
+  const possible = marked.length ? marked : values.length === 1 ? values : candidates
+  const amount = possible[0]?.amount
+  if (codes.length > 1 || possible.length !== 1 || !amount) {
+    throw new Error('Enter one clear payment amount and currency before accepting.')
+  }
+  return { amount: fact.amount?.startsWith('-') ? '-' + amount : amount, currency: codes[0] ?? fact.currency ?? null }
+}
+
 // Learn the local spelling of "/hour" and "per hour" from the same
 // locales as the calendar. A bare calendar noun isn't a billing unit.
 const durations = ['hour', 'day', 'week', 'month', 'year']
@@ -364,11 +384,16 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const overview = !refunds && query.operation === 'income' && query.from && query.until && query.from !== query.until &&
     !topic && query.scope !== 'party' && !subject
   const other = overview ? dated.filter(f => f.flow !== 'income') : []
+  // Keep the item visible when two lines would otherwise look identical.
+  const receipts = [...items, ...other]
+  const signature = (f: Fact) => [localDay(f.validFrom), f.flow, f.currency, f.amount, f.person].join('|')
+  const counts = new Map<string, number>()
+  for (const f of receipts) counts.set(signature(f), (counts.get(signature(f)) ?? 0) + 1)
   const wordsFor = translation(query)
   const lines = items.length || other.length ?
     [wordsFor?.heading ?? (overview && items.length ? 'Incoming payments and refunds issued' : 'Payments I remember')] :
     [wordsFor?.none ?? 'I don’t remember any matching payments.']
-  for (const f of [...items, ...other]) {
+  for (const f of receipts) {
     if (items.length && f === other[0]) lines.push(wordsFor?.other ?? 'Other payments in this period')
     const day = f.key.match(/^\S+ (\d{4}-\d{2}) /)?.[1] ?? localDay(f.validFrom)
     const units = currencies(f.text)
@@ -377,7 +402,8 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     const action = f.flow === 'refund' ? 'Refund from' : f.amount!.startsWith('-') ? 'Refund to' :
       f.flow === 'income' ? 'From' : 'To'
     const person = f.person || (query.scope === 'party' && query.subject)
-    if (wordsFor && (person || topic && query.subject)) {
+    const showItem = counts.get(signature(f))! > 1
+    if (wordsFor && !showItem && (person || topic && query.subject)) {
       const direction = f.amount!.startsWith('-') ? 'returned' : f.flow ?? query.operation
       const what = person ? wordsFor[direction] + ' ' + person : query.subject
       lines.push('• ' + day + ' — ' + what + ' — ' + amount)
@@ -387,7 +413,7 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
       f.amount!.startsWith('-') ? 'Refund issued' : ''
     // Keep the purchase description when the payee is unknown.
     const text = receiptDescription(f.text, day, f.created)
-    const line = !label || refunds ? text.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g, raw =>
+    const line = !label || refunds || showItem ? text.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g, raw =>
       (!/[A-Z]/.test(raw) || currencies(raw)[0] === code) &&
       numbers(raw)[0]?.amount === f.amount!.replace(/^-/, '') ? amount : raw) : ''
     const detail = line.includes(amount) ? line : amount + ' — ' + (refunds ? text : label || text)
@@ -396,5 +422,5 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const total = query.total ?? (/\b(?:totals?|sum)\b/i.test(message) ||
     !refunds && !subject && !topic && query.from && /\bhow much\b/i.test(message))
   if (total) lines.push(wordsFor?.total ?? financeNotice)
-  return { answer: lines.join('\n'), ids: [...items, ...other].map(f => f.id) }
+  return { answer: lines.join('\n'), ids: receipts.map(f => f.id) }
 }

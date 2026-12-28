@@ -865,3 +865,144 @@ replay('coaching diary', 27, async (t, check) => {
     check(message, active(message) && !memory.suggestions().length)
   }
 })
+
+replay('approval safety', 28, async (t, check) => {
+  const about = 'map:work/calls'
+  const rule = (text: string, extra = {}) => fact(text, '', '', 'detail', '', { about, key: 'calls', ...extra })
+  const before = 'Team calls at 9:00'
+  for (const message of ['From next month team calls are at 10:00', 'Starting 1 June team calls are at 10:00']) {
+    const { send, memory, home, accept } = trial(t)
+    await send(4, before, [rule(before)])
+    accept()
+    await send(5, message, known => [rule('Team calls at 10:00', {
+      quote: message, action: 'change', replaces: known[0]?.id, valid_from: '2027-06-01', oldLine: before
+    })], { type: 'correction' })
+    const card = memory.suggestions()[0]!
+    accept()
+    const active = () => memory.recall('When are team calls?').facts.map(f => f.text)
+    const may = active()
+    process.env.ALRAI_NOW = '2027-06-01T00:00'
+    const june = active()
+    check(message, /9:00.*May 2027.*10:00.*June 2027/.test(card.afterText) &&
+      !!readPage(home, about)?.text.includes(card.afterText) && may.length === 1 && may[0] === before &&
+      june.length === 1 && !!june[0]?.includes('10:00'), { card, may, june })
+  }
+  for (const generic of [false, true]) {
+    const { page, send, memory, accept } = trial(t)
+    const old = 'Calls at 9:00', named = 'Calls with Anna at 9:00'
+    page('work/calls', old + '.')
+    if (generic) await send(4, old, [rule(old, { action: 'keep' })])
+    await send(4, named, [rule(named, { key: 'anna calls', action: 'keep' })])
+    const quote = 'Calls move from 9:00 to 10:00'
+    await send(5, quote, k => [rule('Calls at 10:00', {
+      quote, action: 'change', oldLine: old + '.', replaces: k.find(f => f.text === old)?.id
+    })], { type: 'correction' })
+    accept()
+    const rows = memory.facts().map(f => f.text)
+    check(generic ? 'only the exact rule retires' : 'named rule survives', rows.includes(named) &&
+      !rows.includes(old) && rows.includes('Calls at 10:00'), rows)
+  }
+
+  for (const [language, phrase, when = phrase] of [
+    ['it', "l'altro ieri"], ['it', 'l’altro ieri', ''], ['es', 'antes de ayer'], ['pt', 'antes de ontem'],
+    ['en', 'the day before yesterday'], ['en', 'the day before yesterday', ''], ['fr', 'avant-hier']
+  ] as const) {
+    const { send, memory } = trial(t)
+    const message = 'Alex 200 EUR ' + phrase
+    await send(20, message, [fact(message, '200', 'Alex', 'income', when)], { language })
+    const row = memory.facts()[0]
+    check(phrase + ' / ' + when, row?.kind === 'payment' && localDay(row.validFrom) === '2027-05-18' &&
+      memory.suggestions()[0]?.afterText === '2027-05-18: Alex 200 EUR', row?.text)
+  }
+
+  const original = 'Anna paid me 200 EUR today'
+  const payment = () => fact(original, '200', 'Anna', 'income', 'today')
+  for (const [change, amount, code, name, expected] of [
+    ['Anna paid 250 EUR', '25000', 'EUR', 'Anna', '€250'],
+    ['Anna paid 200 USD', '20000', 'USD', 'Anna', '$200'],
+    ['Hanna paid 200 EUR', '20000', 'EUR', 'Hanna', '€200'],
+    ['Anna paid 245,50 EUR for 3 sessions', '24550', 'EUR', 'Anna', '€245.50']
+  ] as const) {
+    const { send, memory, ask } = trial(t)
+    await send(20, original, [payment()])
+    memory.decide(memory.suggestions()[0]!.id, 'accept', '2027-05-20: ' + change)
+    const row = memory.facts()[0]!
+    const reply = await ask('What did ' + name + ' pay me?', marker('INCOME', name, 'party'))
+    check(change, row.flow === 'income' && row.amount === amount && row.currency === code &&
+      row.person === (name === 'Anna' ? name : null) && includes(expected, name)(reply.answer), [row, reply.answer])
+    await send(20, original, [payment()])
+    check('old key free after ' + change, memory.facts().length === 2 && memory.suggestions().length === 1)
+  }
+
+  const pending = trial(t)
+  await pending.send(20, original, [payment()])
+  const card = pending.memory.suggestions()[0]!
+  let refused = false
+  try { pending.memory.decide(card.id, 'accept', 'Anna paid 240 EUR or 260 EUR') } catch { refused = true }
+  check('ambiguous edit stays pending', refused && pending.memory.suggestions()[0]?.id === card.id &&
+    pending.memory.facts()[0]?.amount === '20000' && !readPage(pending.home, card.about))
+  const refund = trial(t)
+  const returned = 'Refunded Anna 200 EUR today'
+  await refund.send(20, returned, [fact(returned, '200', 'Anna', 'return', 'today')])
+  refund.memory.decide(refund.memory.suggestions()[0]!.id, 'accept', '2027-05-19: Refunded Anna £75')
+  const corrected = refund.memory.facts()[0]!
+  check('edited refund keeps sign', corrected.flow === 'income' && corrected.amount === '-7500' &&
+    corrected.currency === 'GBP' && localDay(corrected.validFrom) === '2027-05-19', corrected)
+
+  const old = trial(t)
+  await old.send(20, original, [payment()])
+  old.memory.decide(old.memory.suggestions()[0]!.id, 'accept', '2027-05-18: Anna paid 200 EUR')
+  old.memory.db.exec("UPDATE facts SET validFrom=created, key=replace(key, '05-18', '05-20')")
+  let error
+  try { await old.send(20, original, [payment()]) } catch (e) { error = String(e) }
+  check('legacy key collision', !error && old.memory.facts().map(f => localDay(f.validFrom)).sort().join() ===
+    '2027-05-18,2027-05-20', error)
+
+  for (const mode of ['one turn', 'two turns', 'expenses']) {
+    const { send, memory, accept } = trial(t)
+    const party = mode === 'expenses' ? '' : 'Anna'
+    const items = ['logo', 'banner'].map((item, i) => {
+      const prefix = i && mode === 'one turn' ? '' : party ? 'Anna paid me ' : 'Paid '
+      const quote = prefix + '200 EUR for the ' + item
+      return fact(quote, '200', party, party ? 'income' : 'expense', '', { key: 'order' })
+    })
+    if (mode === 'one turn') await send(20, items.map(f => f.quote).join(' and '), items)
+    else for (const f of items) await send(20, f.quote, [f])
+    const count = memory.suggestions().length
+    accept()
+    const repeat = mode === 'one turn' ? 'Anna paid me ' + items[1]!.quote : items[1]!.quote
+    await send(20, repeat, [{ ...items[1]!, quote: repeat, text: repeat }])
+    memory.reflect()
+    const rows = memory.facts().map(f => f.text)
+    const list = await send(21, party ? 'What did Anna pay me?' : 'What did I spend?', [], { operation: 'recall' },
+      marker(party ? 'INCOME' : 'EXPENSE', party, party ? 'party' : 'all'))
+    check(mode, count === 2 && rows.length === 2 && includes('logo', 'banner')(rows.join()) &&
+      !memory.suggestions().length && list.answer.match(/€200/g)?.length === 2 &&
+      includes('logo', 'banner')(list.answer), [rows, list.answer])
+  }
+
+  const orders = trial(t)
+  for (const number of [21, 22]) {
+    const text = 'Anna paid 200 EUR for order ' + number
+    await orders.send(20, text, [fact(text, '200', 'Anna')])
+  }
+  check('numbered orders', orders.memory.facts().length === 2)
+
+  const names = trial(t)
+  names.page('work/calls', 'Calls with Anna at 9:00.')
+  const privateRule = 'Calls with Annabelle at 9:00'
+  await names.send(4, privateRule, [rule(privateRule, { key: 'other', action: 'keep' })])
+  const moved = 'Calls with Anna at 10:00'
+  await names.send(5, moved, [rule(moved, { action: 'change', oldLine: 'Calls with Anna at 9:00.' })])
+  names.accept()
+  check('similar names are distinct subjects', names.memory.facts().some(f => f.text === privateRule))
+
+  const lookup = trial(t)
+  await lookup.send(20, original, [payment()])
+  lookup.accept()
+  const evidence = lookup.memory.evidence.bind(lookup.memory)
+  let calls = 0
+  lookup.memory.evidence = pages => { calls++; return evidence(pages) }
+  const answer = await lookup.ask('What did Anna pay me?', marker('INCOME', 'Anna', 'party'), { operation: 'income' })
+  check('one evidence pass per lookup', calls === 1 && answer.answer.includes('€200'), calls)
+})

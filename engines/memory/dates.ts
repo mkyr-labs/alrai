@@ -26,6 +26,14 @@ for (const locale of locales) {
   }
 }
 
+// Intl supplies one spelling per locale. Also accept these common
+// alternatives and resolve compound relative dates before their suffix.
+for (const label of ["l'altro ieri", 'antes de ayer', 'antes de ontem', 'the day before yesterday']) {
+  relative.set(calendarWords(label), { unit: 'day', delta: -2 })
+  dayLabels.add(label)
+}
+const relativePhrases = [...relative].sort(([a], [b]) => b.length - a.length)
+
 // Keep the receipt anchored to its own local day, including in an answer
 // weeks later. Longer labels such as "avant-hier" must match first.
 const relativeDays = new RegExp('(?<![\\p{L}-])(?:' +
@@ -44,7 +52,7 @@ export function addedDay(text: string, quote: string) {
 
 function relativeDate(text: string, dayOnly = false) {
   const phrase = calendarWords(text)
-  for (const [label, date] of relative) {
+  for (const [label, date] of relativePhrases) {
     if (dayOnly && date.unit !== 'day') continue
     // French yesterday is also German "here". Require an explicit date phrase.
     if (phrase === label || label !== 'hier' && (' ' + phrase + ' ').includes(' ' + label + ' ')) return date
@@ -160,7 +168,7 @@ function interval(text: string, at: string, payment: boolean): Period | undefine
     return { from: left.from, until: right.until }
   }
   if (/\b(?:between|until|half of|week of|quarter of|zwischen)\b/i.test(text)) return one('')
-  const bound = text.match(/\b(?:before|after)\s+(.+)/i)
+  const bound = text.replace(/\bthe day before yesterday\b/i, '').match(/\b(?:before|after)\s+(.+)/i)
   if (bound && single(bound[1]!, at, payment)) return one('')
   return result
 }
@@ -247,8 +255,8 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
 export function paymentDay(when: string, quote: string, at: string, fallback: string, inferred = '', language = '') {
   // With no quoted date field, require both the ambiguous word and
   // independent confirmation of the French reading from extraction.
-  if (!when && (language === 'fr' || !language && inferred === localDay(at, -1)) &&
-      calendarWords(quote).split(' ').includes('hier') && !period(quote, at, true)) when = 'hier'
+  if ((language === 'fr' || !language && inferred === localDay(at, -1)) &&
+      calendarWords(when || quote).split(' ').includes('hier') && !period(when || quote, at, true)) when = 'hier'
   const phrase = when || quote
   const range = period(phrase, at, true)
   // A receipt can also name the period or work it pays for. An

@@ -6,7 +6,8 @@ import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
 import { changedDay, changedTime, hasSchedule, matchStatement, ruleOnPage, sameRule, scheduled, selectedTime, statements, substitute } from './statements.ts'
 import { datedLine, midnight, receiptDescription, validDay } from './dates.ts'
-import { answerFromMemory, currencies, currencyFor, measureText, sameAmount, unknownPrice } from './money.ts'
+import { answerFromMemory, currencies, currencyFor, editedAmount, measureText, numbers, sameAmount, unknownPrice, withoutParty } from './money.ts'
+import { itemWords } from './items.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
@@ -48,6 +49,40 @@ const waiting = 'Waiting for your OK: '
 
 function datedKey(key: string, day: string) {
   return key.replace(/^(\S+ )\d{4}-\d\d-\d\d /, (_, flow) => flow + day + ' ')
+}
+
+type Receipt = Pick<Fact, 'text' | 'flow' | 'currency' | 'amount' | 'person'> & { when?: string }
+export interface Snapshot {
+  map: Page[]
+  versions: Fact[]
+  revision: string
+}
+
+function paymentKey(item: Receipt, day: string) {
+  return [item.flow, day, item.currency, item.amount, normalize(item.person || '')].join(' ').trimEnd()
+}
+
+function sameReceipt(f: Fact, item: Receipt, day: string) {
+  if (f.kind !== 'payment' || f.validUntil || f.flow !== item.flow || f.amount !== item.amount ||
+      f.currency !== item.currency || localDay(f.validFrom) !== day) return false
+  if (f.person && item.person && normalize(f.person) !== normalize(item.person)) return false
+  const person = item.person || f.person
+  if (person && (!quoted(f.person || f.text, person) || !quoted(item.person || item.text, person))) return false
+  const omit = [person, item.currency, item.when].join(' ')
+  const prior = itemWords(f.text, omit)
+  const next = itemWords(item.text, omit)
+  // Item words deliberately omit digits. Keep order numbers and
+  // quantities distinct after excluding the day and the payment itself.
+  const details = (text: string) => numbers(withoutParty(text.replace(/\b\d{4}-\d\d-\d\d\b/g, ''), item.when))
+    .filter(n => n.amount !== item.amount?.replace(/^-/, '')).map(n => n.raw).join(' ')
+  if (details(f.text) !== details(item.text)) return false
+  if (prior.join(' ') === next.join(' ')) return true
+  // A later confirmation of a completed receipt can include a preamble.
+  // Require its full item phrase after the preamble, plus the same party,
+  // date and amount. Two new purchases on the same day stay separate.
+  if (!person || !item.when || localDay(f.created) === day) return false
+  const description = itemWords(item.text.split(':').at(-1)!, omit)
+  return description.length >= 2 && prior.slice(-description.length).join(' ') === description.join(' ')
 }
 
 function approvalNotice(items: Suggestion[]) {
@@ -117,16 +152,32 @@ export class Memory {
 
   visibleFacts() { return this.facts(true) }
 
+  // Share one evidence pass within a turn. Chat can yield to the member
+  // or another process during either model call. Recheck Map contents
+  // and both local and external SQLite writes before reusing the result.
+  snapshot(previous?: Snapshot, map = this.mapPages()): Snapshot {
+    const revision = String(this.db.prepare("SELECT total_changes() || ':' || data_version AS revision FROM pragma_data_version").get()!.revision)
+    if (previous?.revision === revision && previous.map.length === map.length &&
+        map.every((p, i) => previous.map[i]!.address === p.address && previous.map[i]!.text === p.text)) return previous
+    return { map, revision, versions: this.evidence(map) }
+  }
+
   // A hand edit ends the previous approval or correction as evidence.
   // Removing the whole Map must not erase the independent memory.
   evidence(pages: Page[]) {
     const changes = this.db.prepare("SELECT * FROM suggestions WHERE status IN ('accepted','pending')").all()
     const facts = this.facts(true)
+    const byId = new Map(facts.map(f => [f.id, f]))
+    const byPage = new Map(pages.map(page => [page.address, page]))
+    const contents = new Map<string, Set<string>>()
     const stale = new Set(changes.filter(s => {
-      const page = pages.find(p => p.address === s.about)
+      const page = byPage.get(String(s.about))
       const line = String(s.status === 'accepted' ? s.afterText : s.action === 'add' ? '' : s.beforeText)
-      if (!page || !line || matchStatement(page.text, [line]) || lines(page.text).includes(line)) return false
-      const fact = facts.find(f => f.id === s.fact)
+      if (!page || !line) return false
+      let exact = contents.get(page.address)
+      if (!exact) contents.set(page.address, exact = new Set(lines(page.text)))
+      if (exact.has(line) || matchStatement(page.text, [line])) return false
+      const fact = byId.get(String(s.fact))
       // An approved edit may contain multiple sentences inside a
       // paragraph. Require the exact sequence at statement boundaries.
       if (s.status === 'accepted' && page.text.includes(line)) {
@@ -236,14 +287,17 @@ export class Memory {
     return recent.map(t => ({ id: t.id, at: t.at, day: localDay(t.at), user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
   }
 
-  recall(question: string, budget = 2000, related?: Related, recent: Pick<Turn, 'user' | 'answer'>[] = [], day?: string) {
-    return recall(this, question, budget, related, recent, day)
+  recall(question: string, budget = 2000, related?: Related, recent: Pick<Turn, 'user' | 'answer'>[] = [], day?: string, snapshot?: Snapshot) {
+    return recall(this, question, budget, related, recent, day, snapshot)
   }
 
   // A single, immutable log record contains both messages. Models cannot write files.
-  remember(turn: Turn, notes: Notes, context: Context) {
+  remember(turn: Turn, notes: Notes, context: Context, snapshot?: Snapshot) {
     const map = this.mapPages()
     transaction(this.db, () => {
+      const query = notes.query
+      const lookup = !notes.paymentIssue && query && query.operation !== 'remember' && query.operation !== 'recall'
+      const existing = lookup && !notes.facts.length ? this.snapshot(snapshot, map).versions : undefined
       this.db.prepare('INSERT INTO summaries VALUES (?,?,?,?)').run(turn.id, turn.session, turn.at, notes.summary)
       const mention = this.db.prepare('INSERT OR IGNORE INTO mentions SELECT ?,id FROM facts WHERE id=?')
       for (const item of notes.facts) {
@@ -254,9 +308,8 @@ export class Memory {
       }
       // Select payments after recording new facts in the same turn.
       // The member, the transcript and Forget must see the same inputs.
-      const query = notes.query
-      if (!notes.paymentIssue && query && query.operation !== 'remember' && query.operation !== 'recall') {
-        const result = answerFromMemory(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()),
+      if (lookup && !notes.paymentIssue) {
+        const result = answerFromMemory(query, existing ?? this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()),
           query.operation === 'rate' ? this.pricePages(map) : [])
         if (result && result.answer !== unknownPrice) {
           turn.answer = result.answer
@@ -293,6 +346,7 @@ export class Memory {
     const end = item.validUntil ? midnight(item.validUntil) : null
     const all = this.facts(true)
     const payment = item.kind === 'payment' || item.kind === 'undated'
+    const day = localDay(start)
     // Schedule changes require a matching Map statement and approval.
     // A guessed ID/key must never retire another rule on its own.
     const schedule = !payment && ['detail', 'preference', 'pattern'].includes(item.kind) &&
@@ -309,20 +363,17 @@ export class Memory {
     if (payment) {
       // A receipt and a price can share a subject, currency and amount.
       // Repeated reports of the same event reinforce its own entry.
-      key = [item.flow, localDay(start), item.currency, item.amount, normalize(item.person || item.key)].join(' ')
       if (item.kind === 'payment' && item.action !== 'remove') {
-        const day = localDay(start)
         item.text = day + ': ' + receiptDescription(item.text, day, at)
       }
+      key = paymentKey(item, day)
     }
     const same = current.find(f => f.key === key && f.kind === item.kind &&
       !(f.person && item.person && normalize(f.person) !== normalize(item.person)))
-    const receipt = item.kind === 'payment' && !target ? all.find(f => f.kind === 'payment' && !f.validUntil &&
-      f.flow === item.flow && f.amount === item.amount && localDay(f.validFrom) === localDay(start) &&
-      f.currency === item.currency && f.person && item.person && normalize(f.person) === normalize(item.person)) : undefined
+    const receipt = item.kind === 'payment' && !target ? all.find(f => sameReceipt(f, item, day)) : undefined
     const prior = target ?? receipt ??
       current.find(f => !payment && f.kind === item.kind && normalize(f.text) === normalize(item.text)) ??
-      (change || payment || same?.kind === item.kind && same.amount && item.amount ? same : undefined)
+      (item.kind !== 'payment' && (change || payment || same?.kind === item.kind && same.amount && item.amount) ? same : undefined)
     if (prior && !(payment && change) && (normalize(prior.text) === normalize(item.text) || payment && additional ||
         item.action === 'none' || prior.amount && prior.amount === item.amount && (!prior.currency || prior.currency === item.currency))) {
       this.db.prepare(`UPDATE facts SET confidence=max(confidence,?), explicit=1,
@@ -330,8 +381,11 @@ export class Memory {
         .run(item.confidence, Number(localDay(prior.lastSeen) < localDay(at)), at, prior.id)
       return prior.id
     }
-    if ((!prior || payment) && current.some(f => f.key === key && f.id !== prior?.id)) {
-      key += ' ' + (prior?.id ?? normalize(item.text))
+    const next = id('f')
+    if (payment) {
+      key = this.availableKey(current, about, key, next, prior?.id)
+    } else if (!prior && current.some(f => f.key === key)) {
+      key += ' ' + normalize(item.text)
     }
     const effective = start
     if (prior && !payment && effective < prior.validFrom) return
@@ -342,7 +396,6 @@ export class Memory {
     while (source?.kind === 'undated') source = all.find(f => f.replacedBy === source!.id)
     const previous = source && this.db.prepare(`SELECT action, status, beforeText, afterText FROM suggestions
       WHERE fact=? AND status IN ('accepted','pending')`).get(source.id)
-    const next = id('f')
     // A transfer correction changes one event, possibly to an earlier
     // date. Close the old version now, independent of the corrected day.
     if (prior) this.replace(prior.id, next, payment ? at : effective)
@@ -368,14 +421,15 @@ export class Memory {
       // original value on the card and retire it only upon approval.
       const priorRule = before || (selected && selectedTime(selected, item.quote, item.text) &&
         current.some(f => f.id === item.replaces && f.text === selected) ? selected : '')
-      this.propose(next, before ? 'change' : 'add', priorRule, item.reason, false)
+      const dated = (old: string) => old && effective > at ? datedLine(old, item.text, effective) : undefined
+      this.propose(next, before ? 'change' : 'add', priorRule, item.reason, false, dated(priorRule))
       // A routine can be written on both a subject page and a schedule.
       // Each Map edit requires its own exact line and its own approval.
       if (priorRule) for (const other of map) {
         if (other.address === about) continue
         const source = selected && sameRule(priorRule, selected) ? selected : priorRule
         const duplicate = ruleOnPage(other.text, source, label(about))
-        if (duplicate) this.propose(next, 'change', duplicate, item.reason, false, undefined, other.address)
+        if (duplicate) this.propose(next, 'change', duplicate, item.reason, false, dated(duplicate), other.address)
       }
       return next
     }
@@ -404,6 +458,14 @@ export class Memory {
       this.propose(next, 'add', '', reason, false)
     }
     return next
+  }
+
+  // Two items may share the same party, amount and day. Check the
+  // persisted key too, since an older approval may override its day on read.
+  private availableKey(current: Fact[], about: string, key: string, id: string, replacing = id) {
+    const occupied = this.db.prepare('SELECT 1 FROM facts WHERE about=? AND key=? AND validUntil IS NULL AND id<>?')
+    const collision = current.some(f => f.about === about && f.key === key && f.id !== replacing)
+    return collision || occupied.get(about, key, replacing) ? key + ' ' + id : key
   }
 
   private replace(old: string, next: string, at: string) {
@@ -437,28 +499,32 @@ export class Memory {
         if (!s.beforeText) throw new Error('No matching line. Review the page and edit it by hand.')
         text = substitute(old, s.beforeText, after)
       }
+      const fact = this.db.prepare('SELECT * FROM facts WHERE id=?').get(s.fact) as unknown as Fact
       if (!s.correction && scheduled(s.beforeText)) {
-        const prior = this.facts().filter(f => f.about === s.about && f.id !== s.fact && !f.flow &&
-          sameRule(s.beforeText, f.text))
-        if (prior.length === 1) this.replace(prior[0]!.id, s.fact, now(this.home))
+        const rules = this.facts().filter(f => f.about === s.about && f.id !== s.fact && !f.flow && scheduled(f.text))
+        const exact = rules.filter(f => matchStatement(s.beforeText, [f.text]))
+        const prior = exact.length ? exact : rules.filter(f => sameRule(s.beforeText, f.text))
+        const at = now(this.home)
+        if (prior.length === 1) this.replace(prior[0]!.id, s.fact, fact.validFrom > at ? fact.validFrom : at)
       }
-      if (edited !== undefined && after) {
-        const fact = this.facts(true).find(f => f.id === s.fact)!
+      if (after && after !== s.afterText && fact.kind === 'payment') {
         const dates = after.match(/\b\d{4}-\d\d-\d\d\b/g) ?? []
-        if (fact.kind === 'payment' && dates.length) {
-          const day = dates[0]!
-          if (!validDay(day) || dates.length > 1 && !after.startsWith(day)) {
-            throw new Error('Start the payment line with one valid date (YYYY-MM-DD).')
-          }
-          if (localDay(fact.validFrom) !== day) {
-            const identity = datedKey(fact.key, day)
-            if (this.facts().some(f => f.id !== fact.id && f.about === fact.about && f.key === identity)) {
-              throw new Error('That payment already exists on this day. Check the date before accepting.')
-            }
-            this.db.prepare('UPDATE facts SET validFrom=?, key=? WHERE id=?').run(midnight(day), identity, s.fact)
-          }
+        const day = dates[0] ?? localDay(fact.validFrom)
+        if (!validDay(day) || dates.length > 1 && !after.startsWith(day)) {
+          throw new Error('Start the payment line with one valid date (YYYY-MM-DD).')
         }
-        const keep = (fact.kind === 'payment' || fact.kind === 'rate') && sameAmount(fact, after)
+        const person = fact.person && quoted(after, fact.person) ? fact.person : null
+        const corrected = { ...fact, ...editedAmount(fact, after), text: after, person }
+        const current = this.facts()
+        if (current.some(f => f.id !== fact.id && sameReceipt(f, corrected, day))) {
+          throw new Error('That payment already exists on this day. Check the payment before accepting.')
+        }
+        const identity = this.availableKey(current, s.about, paymentKey(corrected, day), fact.id)
+        const start = localDay(fact.validFrom) === day ? fact.validFrom : midnight(day)
+        this.db.prepare('UPDATE facts SET text=?, amount=?, currency=?, person=?, validFrom=?, key=? WHERE id=?')
+          .run(after, corrected.amount, corrected.currency, person, start, identity, s.fact)
+      } else if (after && after !== s.afterText) {
+        const keep = fact.kind === 'rate' && sameAmount(fact, after)
         const reset = keep ? '' : ', amount=NULL, currency=NULL, flow=NULL, person=NULL, role=NULL'
         this.db.prepare('UPDATE facts SET text=?' + reset + ' WHERE id=?').run(after, s.fact)
         if (keep && !fact.currency) {

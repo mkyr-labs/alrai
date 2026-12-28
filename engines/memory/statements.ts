@@ -77,14 +77,16 @@ export function sameRule(left: string, right: string, parent?: string) {
   const time = singleTime(left)
   if (time !== singleTime(right) || time === undefined && (!a.size || hasSchedule(left) || hasSchedule(right))) return false
   if (/\d/.test(left.replace(clock, '') + right.replace(clock, ''))) return false
-  const subject = (line: string) => itemWords(line.replace(clock, '')).filter(w => !weeklyScope(w).size)
-  const subset = (words: string[], other: string[]) => words.length > 0 && words.every(w =>
-    other.some(v => v === w || Math.min(w.length, v.length) >= 4 && (w.startsWith(v) || v.startsWith(w))))
+  // Allow a verb and its activity name (train/training), never an
+  // arbitrary prefix such as Anna/Annabelle.
+  const subject = (line: string) => itemWords(line.replace(clock, '')).filter(w => w !== 'day' && !weeklyScope(w).size)
+    .map(w => w.replace(/^(\p{L}{4,})ing$/u, '$1'))
+  const subset = (words: string[], other: string[]) => words.length > 0 && words.every(w => other.includes(w))
   const x = subject(left), y = subject(right)
   // On a second page the only extra qualifier allowed is the source
   // page itself. "Calls" on Coaching is not a match for "Team calls".
-  if (parent) return subset(x, [...y, ...itemWords(parent)]) && subset(y, x)
-  return subset(x, y) || subset(y, x)
+  if (parent) return subset(x, [...y, ...subject(parent)]) && subset(y, x)
+  return subset(x, y) && subset(y, x)
 }
 
 export function ruleOnPage(body: string, selected: string, parent?: string) {

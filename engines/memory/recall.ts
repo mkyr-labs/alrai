@@ -7,7 +7,8 @@ import { period, selectVersions } from './dates.ts'
 import { currencyFor, measureText } from './money.ts'
 import { filler } from './items.ts'
 
-export function recall(memory: Memory, question: string, budget: number, related?: Related, history: Pick<Turn, 'user' | 'answer'>[] = [], day?: string) {
+export function recall(memory: Memory, question: string, budget: number, related?: Related, history: Pick<Turn, 'user' | 'answer'>[] = [], day?: string,
+  snapshot = memory.snapshot()) {
   const result: Context = { profile: [], pages: [], facts: [], episodes: [], corrections: [] }
   // Estimate three UTF-8 bytes per token, including JSON and references.
   const fits = () => Buffer.byteLength(JSON.stringify(result)) <= budget * 3
@@ -43,9 +44,8 @@ export function recall(memory: Memory, question: string, budget: number, related
   day ??= period(question, at)?.until
   const freshness = (date: string) => 1 / (1 + Math.max(0, clock - Date.parse(date)) / (86400000 * 21))
   const score = (addr: string) => Number(hits.has(addr)) * 4 + Number(linked.has(addr)) * 2 + (recentHits.get(addr) ?? 0)
-  const map = memory.mapPages()
+  const { map, versions } = snapshot
   const pending = memory.suggestions().filter(s => s.correction)
-  const versions = memory.evidence(map)
   const facts = selectVersions(versions, at, day)
   const currency = currencyFor(facts)
   const suggestions = pending.filter(s => facts.some(f => f.id === s.fact))

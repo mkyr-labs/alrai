@@ -178,6 +178,7 @@ export function parseNotes(data: Partial<Query> & {
     return notes
   }
   const singlePayment = transfers.length === 1
+  const oneParty = transfers.length > 1 && transfers.every(f => f.person === transfers[0]!.person)
   const correction = data.type === 'correction'
   if (singlePayment && data.type !== 'mixed') completeTransfer(transfers[0]!, data.facts, input, correction)
   const breakdown = correction && transfers.length > 1 &&
@@ -247,7 +248,7 @@ export function parseNotes(data: Partial<Query> & {
     if (!flow && item.action === 'change' && !item.replaces && !item.oldLine && !hasSchedule(item.text)) item.action = 'add'
     const source = embedded && quoted(input.message, quote) ? quote : message
     const price = resolve(line(f.price))
-    const checked = ground(item, { ...input, message: source, language: query.language, singlePayment, singleFact: data.facts.length === 1,
+    const checked = ground(item, { ...input, message: source, language: query.language, singlePayment, oneParty, singleFact: data.facts.length === 1,
       correction: correction && !breakdown,
       quantity: line(f.quantity), returned: kind === 'return', price })
     if (!checked && flow && (correction || item.action === 'remove')) notes.paymentIssue = 'target'

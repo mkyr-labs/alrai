@@ -20,6 +20,7 @@ interface Source {
   context: Context
   correction: boolean
   singlePayment: boolean
+  oneParty?: boolean
   singleFact: boolean
   quantity: string
   price: string
@@ -277,7 +278,7 @@ export function ground(item: Observation, input: Source) {
     if (item.action === 'remove') return
     item.action = 'add'
   }
-  const sourceName = input.singlePayment || !isPayment ? message : item.quote
+  const sourceName = input.singlePayment || input.oneParty && person && quoted(message, person) || !isPayment ? message : item.quote
   const aliases = new Set(context.facts.map(f => f.person).filter((name): name is string =>
     !!name && words(name).split(' ').some(w => w.length >= 4 && quoted(sourceName, w)) &&
     (person ? quoted(name, person) || quoted(person, name) : item.kind === 'payment')))

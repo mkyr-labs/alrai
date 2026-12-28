@@ -88,7 +88,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const recent = history.map(({ id, ...turn }) => turn)
   const privateInput = sensitive(message)
   if (privateInput) message = '[Private credential omitted]'
-  const context = memory.recall(message, 2000, undefined, recent)
+  let snapshot = memory.snapshot()
+  const context = memory.recall(message, 2000, undefined, recent, undefined, snapshot)
   const ai = provider ?? selectedProvider()
   const facts = memory.facts()
   const currency = currencyFor(facts)
@@ -130,8 +131,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const lookup = statement ? undefined : command
   const checkFigure = !command && !ran && !privateTurn && !prose &&
     /\d/.test(draft) && currencies(draft).length
-  const map = lookup || checkFigure ? memory.mapPages() : []
-  const versions = lookup || checkFigure ? memory.evidence(map) : []
+  if (lookup || checkFigure) snapshot = memory.snapshot(snapshot)
+  const { map, versions } = snapshot
   const pages = lookup?.operation === 'rate' || checkFigure ? memory.pricePages(map) : []
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
     marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[(?:SOCIAL|DRAFT)\]\s*/g, ''))
@@ -199,6 +200,6 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     turn.answer = 'Please keep passwords, keys and card numbers private.'
     notes = { facts: [], summary: '' }
   }
-  memory.remember(turn, notes, context)
+  memory.remember(turn, notes, context, snapshot)
   return { ...turn, answer: turn.notice ? turn.answer + '\n' + turn.notice : turn.answer, warning }
 }
