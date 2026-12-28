@@ -122,6 +122,7 @@
 .money-warning[role=alert] { border-color: var(--cord); background: var(--cordsoft); }
 .money > .money-info:first-of-type, .money > .money-warning { margin-top: 12px; }
 .money-info span { user-select: text; }
+.money-info[role=status] span { flex: 1 1 190px; }
 .money-info button, .money-warning button { flex: none; }
 
 @container (max-width: 740px) {

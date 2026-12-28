@@ -26,7 +26,7 @@ function initialPeriod(today: string): Period {
   return { month: today.slice(0, 7) }
 }
 
-export default function Money({ run, refresh, setNotice, busy, change, Editor, at }: ScreenProps) {
+export default function Money({ run, refresh, setNotice, busy, change, Editor, at, reveal, setView }: ScreenProps) {
   const today = localDay(at)
   const [tab, select] = useState<Tab>("Entries")
   const [period, setPeriod] = useState(() => initialPeriod(today))
@@ -43,6 +43,13 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
   const [revision, update] = useState(0)
   const [ledgerKey, resetFilters] = useState(0)
   const reload = () => update(n => n + 1)
+  const filename = file?.path.split(/[\\/]/).at(-1)
+  useEffect(() => { setView?.(trash ? "Trash" : tab) }, [setView, tab, trash])
+  useEffect(() => {
+    if (!file) return
+    const timer = setTimeout(() => setFile(undefined), 10000)
+    return () => clearTimeout(timer)
+  }, [file])
 
   function choosePeriod(next: Period) {
     setPeriod(next)
@@ -78,6 +85,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
 
   function navigate(next: Tab) {
     if (next !== tab) {
+      setFile(undefined)
       select(next)
       setTrash(false)
       fail("")
@@ -136,7 +144,9 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
         <button disabled={busy} className="btn primary" onClick={add}>+ New entry</button>
       </div>}
     </header>
-    {file && <div className="money-info"><span>Saved {file.exported} {file.exported === 1 ? "entry" : "entries"} to {file.path}</span>
+    {file && filename && <div className="money-info" role="status">
+      <span title={file.path}>Saved {file.exported} {file.exported === 1 ? "entry" : "entries"} to {filename}</span>
+      {reveal && <button className="btn" onClick={() => reveal(filename).catch(e => setNotice(message(e)))}>Show in folder</button>}
       <button className="btn" onClick={() => setFile(undefined)}>Dismiss</button></div>}
     {error && <div className="money-warning" role="alert">{error}
       <button className="btn" onClick={reload}>Try again</button></div>}
@@ -153,7 +163,6 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
         const saved = await run("export", exporting) as Exported
         setFile(saved)
         await refresh()
-        setNotice("CSV saved.")
       }}>
       <p>Save every entry for this period in the Money folder, including notes and planned payments.
         Other filters won’t apply. Trash stays out.</p>

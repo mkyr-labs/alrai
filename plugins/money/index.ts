@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { id, localDay, now, pathIn, save } from '@alrai/kit'
+import { existsSync } from 'node:fs'
+import { localDay, now, pathIn, save } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
 import { asCsv, FormatQuestion, parseCsv, preview, type Batch, type Csv, type Question } from './engine/csv.ts'
 import { period, totals, type Entry, type Fields, type Group, type Period } from './engine/ledger.ts'
@@ -82,6 +83,19 @@ export function describePreview(result: Preview) {
     })].join('\n')
 }
 
+function exportPath(home: string, from: string, to: string) {
+  const month = from.slice(0, 7)
+  let label = from + '-to-' + to
+  if (from === '1000-01-01') label = to === '9999-12-31' ? 'all-dates' : 'through-' + to
+  else if (to === '9999-12-31') label = 'from-' + from
+  else if (from === to) label = from
+  else if (from.endsWith('-01-01') && to === from.slice(0, 4) + '-12-31') label = from.slice(0, 4)
+  else if (from.endsWith('-01') && period({ month }, from).to === to) label = month
+  let path = pathIn(home, `money/money-${label}.csv`)
+  for (let n = 2; existsSync(path); n++) path = pathIn(home, `money/money-${label}-${n}.csv`)
+  return path
+}
+
 // Build the member's review and the operation from the same data under a write lock.
 function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
   if (change.command === 'import') {
@@ -111,7 +125,7 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
       summary: `Save ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} ${dates}, including notes, in a new CSV in the Money folder.`,
       snapshot: createHash('sha256').update(JSON.stringify(rows)).digest('hex'),
       apply() {
-        const path = pathIn(home, `money/${id('entries-')}.csv`)
+        const path = exportPath(home, range.from, range.to)
         save(path, asCsv(rows))
         return { path, exported: rows.length }
       },

@@ -3,6 +3,8 @@ import type { Fields } from "../index"
 
 export type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>
+  reveal?(path: string): Promise<void>
+  setView?(label: string): void
   at: string
   busy: boolean
   refresh(): Promise<void>
