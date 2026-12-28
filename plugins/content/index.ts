@@ -1,6 +1,6 @@
 import { localDay, now } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
-import { calendar, type Calendar, type CalendarQuery, type Change, type List, type Piece, type Request, type Script } from './content.ts'
+import { calendar, type Calendar, type CalendarQuery, type Change, type ChangeResult, type List, type Piece, type Request, type Script } from './content.ts'
 import { list, readContent, withContent } from './engine/store.ts'
 
 export type * from './content.ts'
@@ -11,7 +11,7 @@ type Input = Change | List | CalendarQuery | { command: 'script' | 'approve' | '
 export function content(home: string, input: List): Piece[]
 export function content(home: string, input: CalendarQuery): Calendar
 export function content(home: string, input: { command: 'script', id: string }): Script
-export function content(home: string, input: Change | { command: 'approve', id: string }): Piece
+export function content(home: string, input: Change | { command: 'approve', id: string }): ChangeResult
 export function content(home: string, input: { command: 'cancel', id: string }): { cancelled: string }
 export function content(home: string, input: { command: 'pending' }): Request[]
 export function content(home: string, input: { command: 'propose', change: Change }): Request & { reused?: boolean }

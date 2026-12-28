@@ -9,6 +9,7 @@ export type Piece = {
 }
 
 export type Script = { id: string, title: string, scriptPath: string, text: string, version: string }
+export type ChangeResult = Piece & { previousScriptPath?: string }
 export type Period = 'week' | 'month'
 export type List =
   | { command: 'ideas', tag?: string }

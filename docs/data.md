@@ -36,7 +36,7 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 
 ### Content Studio
 
-`content/content.sqlite` holds ideas, pieces, tags, formats, platforms, stages, planned and posted local dates, published links, versions, trash and pending approvals. Each script lives in `content/scripts/<title>-<id>.md`. Editing the Markdown file changes its script version. Moving a piece to the trash leaves the file in place for recovery. Back up the whole `content/` folder together.
+`content/content.sqlite` holds ideas, pieces, tags, formats, platforms, stages, planned and posted local dates, published links, versions, trash and pending approvals. Each script lives in `content/scripts/<title>-<id>.md`. Editing the Markdown file changes its script version. Before replacing a non-empty script, Content Studio keeps a copy in `content/scripts/previous/`. Moving a piece to the trash leaves the file in place for recovery. Back up the whole `content/` folder together.
 
 ## Addresses and links
 

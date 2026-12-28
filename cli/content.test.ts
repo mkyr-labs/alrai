@@ -58,6 +58,11 @@ test('old CLI and approval versions cannot overwrite a newer script or an extern
   writeFileSync(draft, 'Old draft')
   await assert.rejects(run(['content', 'script-write', id, '--file', draft, '--version', version]), /changed/)
   assert.equal(read().text, 'First line\r\n')
+  const replacement = content(home, { command: 'script-write', id, version: read().version, text: 'Second line' })
+  const copy = join(home, 'content', 'scripts', 'previous', `opening-lines-${id}-v3.md`)
+  assert.equal(readFileSync(copy, 'utf8'), 'First line\r\n')
+  assert.equal(read().text, 'Second line')
+  assert.equal(join(home, replacement.previousScriptPath!), copy)
   const request = content(home, { command: 'propose', change: {
     command: 'script-write', id, version: read().version, text: 'Replace me',
   } })

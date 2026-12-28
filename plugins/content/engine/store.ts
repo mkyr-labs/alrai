@@ -1,5 +1,6 @@
 import { hash } from 'node:crypto'
 import { existsSync, readFileSync } from 'node:fs'
+import { basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
@@ -56,6 +57,17 @@ export function readDraft(path: string) {
   } catch {
     throw new Error('Save the Markdown file as UTF-8 and try again.')
   }
+}
+
+function keepDraft(home: string, previous: Script, version: number) {
+  const name = basename(previous.scriptPath, '.md')
+  const copy = `content/scripts/previous/${name}-v${version}.md`
+  const path = pathIn(home, copy)
+  // A retry after an interrupted save may already have this copy.
+  if (!existsSync(path)) save(path, previous.text)
+  else if (readDraft(path) !== previous.text)
+    throw new Error('A different draft already exists at ' + copy + '. Move it before saving again.')
+  return copy
 }
 
 export function list(input: List, store?: Store) {
@@ -118,11 +130,12 @@ class Store {
     const before = this.get(change.id, change.command === 'restore')
     const after = { ...before, version: before.version + 1 }
     if (change.command === 'script-write') {
-      if (this.script(before).version !== change.version)
+      const previous = this.script(before)
+      if (previous.version !== change.version)
         throw new Error('The script or piece changed. Read the latest script before saving again.')
       if (typeof change.text !== 'string' || !change.text.trim() || /[\p{Cs}\0]/u.test(change.text))
         throw new Error('Provide a non-empty Markdown draft.')
-      return { change, before, after }
+      return { change, before, after, previous }
     }
 
     if (change.version !== undefined && before.version !== change.version) throw new Error(stale)
@@ -177,7 +190,7 @@ class Store {
   }
 
   apply(change: Change, approvedSummary?: string) {
-    const { before, after } = this.preview(change)
+    const { before, after, previous } = this.preview(change)
     if (approvedSummary !== undefined && approvedSummary !== summary(change, before, after))
       throw new Error('The details have changed. Review a new request before approving it.')
     if (!before) {
@@ -187,8 +200,13 @@ class Store {
       this.db.prepare(`UPDATE pieces SET version=?, format=?, platform=?, stage=?, plannedDay=?, postedDay=?,
         link=?, scriptPath=?, deletedAt=? WHERE id=?`).run(after.version, after.format, after.platform, after.stage,
         after.plannedDay, after.postedDay, after.link, after.scriptPath, after.deletedAt, after.id)
-      if (change.command === 'develop' || change.command === 'script-write')
-        save(scriptFile(this.home, after), change.command === 'develop' ? '' : change.text)
+      if (change.command === 'develop') save(scriptFile(this.home, after), '')
+      if (change.command === 'script-write') {
+        const previousScriptPath = previous?.text ? keepDraft(this.home, previous, before.version) : undefined
+        if (this.script(before).version !== change.version) throw new Error(stale)
+        save(scriptFile(this.home, after), change.text)
+        return previousScriptPath ? { ...after, previousScriptPath } : after
+      }
     }
     return after
   }

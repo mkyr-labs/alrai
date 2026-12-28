@@ -31,6 +31,7 @@ The default folder is `Documents/Alrai/content/`. Set `ALRAI_HOME` to change the
 
 - `content.sqlite` holds titles, tags, formats, platforms, stages, planned days, posted days and links, versions, trash and pending proposals.
 - `scripts/<title>-<id>.md` holds each script in UTF-8. You can edit it in any text editor. Keep the filename and location. The ID lets two pieces share a title.
+- `scripts/previous/<title>-<id>-v<number>.md` keeps the old draft before Content Studio replaces any non-empty script. The save message gives the exact path. To recover a draft, use that file as the input to `script-write` with the current script version.
 
 For a first draft, give `script-write` a non-empty UTF-8 Markdown file. To **replace** a script, read it first with `alrai content script ID --json`. Pass the exact `version` from that response to `alrai content script-write ID --file draft.md --version SCRIPT_VERSION`. This checks the piece and the file contents, including edits from another editor. If either changed, reread the script and reconcile your draft before saving.
 

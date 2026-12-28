@@ -3,7 +3,7 @@ import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { describe } from '../content.ts'
 import { readDraft } from '../engine/store.ts'
-import { content, type Format, type Piece, type Stage } from '../index.ts'
+import { content, type ChangeResult, type Format, type Piece, type Stage } from '../index.ts'
 
 export const help = `alrai content idea "title" [--tag topic] | ideas [--tag topic]
 alrai content develop ID --format post|short-video|long-video|thread --platform name
@@ -56,7 +56,7 @@ export function runContent(home: string, args: string[], json: boolean) {
   const id = arg.replace(/^content:/, '')
   const version = values.version === undefined ? undefined : Number(values.version)
   const { platform, tag } = values
-  let result: Piece
+  let result: ChangeResult
   switch (command) {
     case 'ideas':
     case 'pieces':
@@ -139,5 +139,6 @@ export function runContent(home: string, args: string[], json: boolean) {
   }
   if (json) return JSON.stringify(result)
   if (result.deletedAt) return 'Moved to trash. Restore with alrai content restore ' + result.id
+  if (result.previousScriptPath) return 'Script saved. Previous draft kept at ' + result.previousScriptPath + '\n' + line(result)
   return (command === 'script-write' ? 'Script saved. ' : '') + line(result)
 }
