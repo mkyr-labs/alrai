@@ -23,6 +23,7 @@ export type Change =
   | { command: 'idea', title: string, tag?: string }
   | { command: 'script-write', id: string, version: string, text: string }
   | (Target & (
+    | { command: 'edit', title?: string, tag?: string, format?: Format, platform?: string }
     | { command: 'develop', format: Format, platform: string }
     | { command: 'stage', stage: 'scripting' | 'ready' }
     | { command: 'schedule', day: string, platform?: string }

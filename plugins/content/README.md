@@ -21,6 +21,8 @@ alrai content calendar --month --platform youtube
 
 Choose `post`, `short-video`, `long-video` or `thread`. Developing an idea starts a blank script at the **scripting** stage. Use `alrai content pieces` to find work in progress or published pieces. Filter with `--stage` or `--platform`. You can add `--version NUMBER` to an idea or piece change to check the version shown in the list.
 
+Use `alrai content edit ID --title "A better hook" --tag trading --version NUMBER` to correct an idea or piece. Include only the details you want to change. Use `--tag=` to clear the tag. A developed piece also accepts `--format` and `--platform`. Renaming a piece keeps the original script filename and its previous drafts.
+
 Use `stage ID scripting` to return to drafting or `stage ID ready` when you finish. Either removes a planned date. Use `schedule` to set or change the day. The current platform stays unless you specify another. Run `posted` after publishing to record today's local date and the link. Run it again to correct the link while keeping the original posting date.
 
 The calendar starts on Monday for a week and on the first day for a month. Use `--day YYYY-MM-DD` to see the period containing that date. A posted piece appears once on its actual posting day. Its original planned day stays in the record.

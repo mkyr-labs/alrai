@@ -28,6 +28,19 @@
       },
       "required": []
     },
+    "edit": {
+      "description": "Correct the title or tag of an idea or piece. For a developed piece you can also change the format or platform. Only include details to change.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tag": { "type": "string", "maxLength": 50, "description": "Use an empty string to remove the tag" },
+        "format": { "type": "string", "enum": ["post", "short-video", "long-video", "thread"] },
+        "platform": { "type": "string", "minLength": 1, "maxLength": 50 }
+      },
+      "required": ["id", "version"]
+    },
     "develop": {
       "description": "Turn an idea into a piece. Start a Markdown script for it.",
       "tool": true, "requiresApproval": true,

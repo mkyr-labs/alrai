@@ -6,6 +6,7 @@ import { readDraft } from '../engine/store.ts'
 import { content, type ChangeResult, type Format, type Piece, type Stage } from '../index.ts'
 
 export const help = `alrai content idea "title" [--tag topic] | ideas [--tag topic]
+alrai content edit ID [--title "new title"] [--tag topic] [--format format] [--platform name] [--version NUMBER]
 alrai content develop ID --format post|short-video|long-video|thread --platform name
 alrai content pieces [--stage stage] [--platform name]
 alrai content script ID [--json]
@@ -46,7 +47,7 @@ export function runContent(home: string, args: string[], json: boolean) {
   const string = { type: 'string' } as const
   const flag = { type: 'boolean' } as const
   const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
-    tag: string, platform: string, format: string, stage: string, version: string, file: string, link: string,
+    title: string, tag: string, platform: string, format: string, stage: string, version: string, file: string, link: string,
     day: string, week: flag, month: flag, confirm: flag,
   } })
   function check(count: number, ...flags: string[]) {
@@ -73,6 +74,10 @@ export function runContent(home: string, args: string[], json: boolean) {
     case 'idea':
       check(1, 'tag')
       result = content(home, { command, title: arg, tag })
+      break
+    case 'edit':
+      check(1, 'title', 'tag', 'format', 'platform', 'version')
+      result = content(home, { command, id, version, title: values.title, tag, format: values.format as Format | undefined, platform })
       break
     case 'develop':
       check(1, 'format', 'platform', 'version')

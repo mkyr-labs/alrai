@@ -4,7 +4,7 @@ import { basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
-import { date, summary, type Change, type List, type Piece, type Request, type Script } from '../content.ts'
+import { date, summary, type Change, type Format, type List, type Piece, type Request, type Script } from '../content.ts'
 
 const file = 'content/content.sqlite'
 const missing = 'That idea or piece is missing. Check the ID and try again.'
@@ -38,6 +38,12 @@ function label(value: string, field: string, limit = 50) {
   return value.trim()
 }
 
+function format(value: Format) {
+  if (!['post', 'short-video', 'long-video', 'thread'].includes(value))
+    throw new Error('Choose a format from post, short-video, long-video or thread.')
+  return value
+}
+
 function scriptName(piece: Piece) {
   const words = piece.title.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-')
   const slug = Array.from(words).slice(0, 60).join('').replace(/^-|-$/g, '')
@@ -46,7 +52,9 @@ function scriptName(piece: Piece) {
 
 function scriptFile(home: string, piece: Piece) {
   if (!piece.scriptPath) throw new Error('Develop this idea before writing a script.')
-  if (piece.scriptPath !== scriptName(piece)) throw new Error('Check the script filename for this piece.')
+  // The original title can change. Keep the saved filename tied to the same piece.
+  const match = /^content\/scripts\/[\p{L}\p{N}-]+-([a-z0-9]+)\.md$/u.exec(piece.scriptPath)
+  if (match?.[1] !== piece.id) throw new Error('Check the script filename for this piece.')
   return pathIn(home, piece.scriptPath)
 }
 
@@ -146,12 +154,20 @@ class Store {
       case 'restore':
         after.deletedAt = null
         break
+      case 'edit':
+        if (before.stage === 'idea' && (change.format !== undefined || change.platform !== undefined))
+          throw new Error('Develop this idea first to choose a format and platform.')
+        if (change.title !== undefined) after.title = label(change.title, 'title', 200)
+        if (change.tag !== undefined) after.tag = change.tag === '' ? '' : label(change.tag, 'tag')
+        if (change.format !== undefined) after.format = format(change.format)
+        if (change.platform !== undefined) after.platform = label(change.platform, 'platform')
+        if (after.title === before.title && after.tag === before.tag && after.format === before.format && after.platform === before.platform)
+          throw new Error('Choose at least one detail to change.')
+        break
       case 'develop':
         if (before.stage !== 'idea') throw new Error('This idea is already a piece. Use pieces to find it.')
-        if (!['post', 'short-video', 'long-video', 'thread'].includes(change.format))
-          throw new Error('Choose a format from post, short-video, long-video or thread.')
         after.stage = 'scripting'
-        after.format = change.format
+        after.format = format(change.format)
         after.platform = label(change.platform, 'platform')
         after.scriptPath = scriptName(after)
         if (existsSync(scriptFile(this.home, after)))
@@ -197,9 +213,10 @@ class Store {
       this.db.prepare("INSERT INTO pieces (id, version, title, tag, stage) VALUES (?,1,?,?,'idea')")
         .run(after.id, after.title, after.tag)
     } else {
-      this.db.prepare(`UPDATE pieces SET version=?, format=?, platform=?, stage=?, plannedDay=?, postedDay=?,
-        link=?, scriptPath=?, deletedAt=? WHERE id=?`).run(after.version, after.format, after.platform, after.stage,
-        after.plannedDay, after.postedDay, after.link, after.scriptPath, after.deletedAt, after.id)
+      this.db.prepare(`UPDATE pieces SET version=?, title=?, tag=?, format=?, platform=?, stage=?, plannedDay=?,
+        postedDay=?, link=?, scriptPath=?, deletedAt=? WHERE id=?`).run(after.version, after.title, after.tag,
+        after.format, after.platform, after.stage, after.plannedDay, after.postedDay, after.link, after.scriptPath,
+        after.deletedAt, after.id)
       if (change.command === 'develop') save(scriptFile(this.home, after), '')
       if (change.command === 'script-write') {
         const previousScriptPath = previous?.text ? keepDraft(this.home, previous, before.version) : undefined
