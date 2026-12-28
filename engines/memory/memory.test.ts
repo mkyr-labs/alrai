@@ -358,6 +358,21 @@ test('a different currency keeps both purchases even with a correction label and
   assert.equal(memory.facts().length, 2)
 })
 
+test('ordinary words next to numbers keep the member currency while a familiar lowercase code works', async t => {
+  const { memory } = fixture(t)
+  const seed = 'Nova paid me £100 today.'
+  await moneyChat(memory, seed, [payment(seed, '100')])
+  for (const [q, amount] of [['paid 45 for all 3 lights', '45'], ['bought the top 5 presets for 20', '20'],
+    ['try 2 of the lens cost me 60', '60']] as const) {
+    await moneyChat(memory, q, [payment(q, amount, '', 'expense')])
+  }
+  assert.deepEqual(memory.facts().map(f => f.currency), ['GBP', 'GBP', 'GBP', 'GBP'])
+  for (const text of ['Paid 12 CAD', 'Paid 18 cad']) {
+    await moneyChat(memory, text, [payment(text, text.slice(5, 7), '', 'expense')])
+    assert.equal(memory.facts()[0]!.currency, 'CAD')
+  }
+})
+
 test('an unambiguous later word of a company name resolves to the same contact', async t => {
   const { memory } = fixture(t)
   const text = 'Atlas School paid me £500 today.'

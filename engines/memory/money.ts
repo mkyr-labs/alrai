@@ -4,12 +4,14 @@ import type { Context, Fact, Query } from './types.ts'
 
 const units: Record<string, string> = { '£': 'GBP', '€': 'EUR', '$': 'USD' }
 const codes = new Set(Intl.supportedValuesOf('currency'))
+const common = new Set(['USD', 'EUR', 'GBP', 'CHF'])
 
-export function currencies(text: string) {
-  // Lowercase ISO codes occur in chat. Require a neighbouring number
-  // so ordinary words such as "all" do not turn into currency codes.
+export function currencies(text: string, known?: ReadonlySet<string>) {
+  // ALL, TOP and TRY are valid ISO codes. In lowercase only accept a
+  // familiar code next to a number, including the member's own currencies.
   const tokens = text.match(/[£€$]|\b[A-Z]{3}\b|(?<=\d\s*)[a-zA-Z]{3}\b|\b[a-zA-Z]{3}(?=\s*\d)/g) ?? []
-  return [...new Set(tokens.map(u => units[u] ?? u.toUpperCase()).filter(u => codes.has(u)))]
+  return [...new Set(tokens.filter(u => u === u.toUpperCase() || common.has(u.toUpperCase()) || known?.has(u.toUpperCase()))
+    .map(u => units[u] ?? u.toUpperCase()).filter(u => codes.has(u)))]
 }
 
 export function currencyFor(facts: Fact[]) {

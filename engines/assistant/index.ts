@@ -57,7 +57,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   for (const f of pending) {
     if (!context.facts.some(known => known.id === f.id)) context.facts.push(f)
   }
-  const input = { at, today, context, recent, message, currency, pending }
+  const knownCurrencies = new Set(facts.flatMap(f => f.currency ? [f.currency] : []))
+  const input = { at, today, context, recent, message, currency, pending, knownCurrencies }
   const signal = options?.signal
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const draft = await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal)

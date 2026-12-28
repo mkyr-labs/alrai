@@ -42,6 +42,7 @@ interface Input {
   at: string
   context: Context
   currency: string
+  knownCurrencies: ReadonlySet<string>
   message: string
 }
 
