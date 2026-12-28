@@ -64,7 +64,7 @@ export function database(home: string, file: string) {
   mkdirSync(dirname(path), { recursive: true })
   const db = new DatabaseSync(path)
   try {
-    db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON')
+    db.exec('PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON')
     return db
   } catch (error) {
     db.close()
