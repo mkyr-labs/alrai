@@ -100,6 +100,20 @@ test('a bank statement after manual entries does not double February income and 
   assert.equal(late.rows[0]?.match?.party, 'Foto Meyer')
 })
 
+test('equal payments to different shops need review while a longer bank name still matches', t => {
+  const home = fixture(t)
+  money(home, { command: 'add', day: '2027-02-10', direction: 'out', amount: '23.18', currency: 'EUR', party: 'Edeka' })
+  const statement = (name: string) => `Date,Amount,Currency,Payee\n2027-02-10,-23.18,EUR,${name}`
+  const preview = money(home, { command: 'preview', csv: statement('Rewe') })
+  assert.ok('rows' in preview)
+  assert.equal(preview.rows[0]?.match?.party, 'Edeka')
+  assert.equal(preview.rows[0]?.exact, false)
+  assert.equal(preview.skipped, 0)
+  assert.equal(money(home, { command: 'import', csv: statement('EDEKA Market') }).imported, 0)
+  assert.equal(money(home, { command: 'import', csv: statement('Rewe'), keep: '2' }).imported, 1)
+  assert.equal(money(home, { command: 'totals' })[0]?.spending, '46.36')
+})
+
 test('refunds reverse the correct side, transfers and plans do not affect completed totals', t => {
   const home = fixture(t)
   const add = { command: 'add', currency: 'EUR', category: 'work' } as const

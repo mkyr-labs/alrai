@@ -188,6 +188,11 @@ export type Batch = ReturnType<typeof parseCsv>
 
 type Saved = Entry & { source: string | null }
 
+function namesAgree(saved: string, incoming: string) {
+  const a = saved.toLowerCase(), b = incoming.toLowerCase()
+  return !a || (!!b && (a.includes(b) || b.includes(a)))
+}
+
 // Reserve stronger matches across the entire file before trying nearby days.
 // Buckets contain only previously saved payments. Each can be claimed once.
 function matches(batch: Batch, existing: Saved[]) {
@@ -208,26 +213,30 @@ function matches(batch: Batch, existing: Saved[]) {
     index(key(entry), entry)
   }
   const found = new Map<number, { match: Entry, exact: boolean }>()
-  function reserve(lookup: (row: Batch['rows'][number]) => string, exact: boolean) {
+  function reserve(lookup: (row: Batch['rows'][number]) => string, requireName = false) {
     for (const row of batch.rows) {
       if (found.has(row.record)) continue
       const candidates = buckets.get(lookup(row))
-      while (candidates?.length) {
-        const { source, ...match } = candidates.pop()!
-        if (used.has(match.id)) continue
-        used.add(match.id)
-        const differentIds = source?.startsWith('bank:') && row.source.startsWith('bank:') && source !== row.source
-        found.set(row.record, { match, exact: exact && !differentIds })
-        break
-      }
+      if (!candidates?.length) continue
+      while (candidates.length && used.has(candidates.at(-1)!.id)) candidates.pop()
+      const saved = requireName ? candidates.findLast(entry =>
+        !used.has(entry.id) && namesAgree(entry.party, row.item.party)) : candidates.pop()
+      if (!saved) continue
+      used.add(saved.id)
+      const { source, ...match } = saved
+      const differentIds = source?.startsWith('bank:') && row.source.startsWith('bank:') && source !== row.source
+      const exact = key(match) === key(row.item) && namesAgree(match.party, row.item.party) && !differentIds
+      found.set(row.record, { match, exact })
     }
   }
-  reserve(row => row.source, true)
-  reserve(row => 'all:' + fingerprint(row.item), true)
-  reserve(({ item }) => key(item) + ':' + item.party.toLowerCase(), true)
+  reserve(row => row.source)
+  reserve(row => 'all:' + fingerprint(row.item))
+  reserve(({ item }) => key(item) + ':' + item.party.toLowerCase())
+  // Match a longer merchant label before offering the payment to a different shop.
   reserve(({ item }) => key(item), true)
+  reserve(({ item }) => key(item))
   for (const offset of [-1, 1, -2, 2, -3, 3]) {
-    reserve(({ item }) => key(item, localDay(item.day + 'T12:00:00', offset)), false)
+    reserve(({ item }) => key(item, localDay(item.day + 'T12:00:00', offset)))
   }
   return found
 }
