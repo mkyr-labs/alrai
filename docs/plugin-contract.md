@@ -54,6 +54,17 @@ The target command must declare `readOnly: true` and `requiresApproval: false`.
 Reads never create folders, files or tables. Missing data gives an empty result.
 Only the plugin engine makes these calls. A screen can run only its own commands.
 
+Call `readPlugin<T>(home, manifest, "planner.list", { from: day })`
+from `@alrai/kit`. This interface is synchronous, so a command offered for
+cross-plugin reads must return its data synchronously. An unavailable target
+returns `undefined`. An undeclared read throws. Standalone clients resolve
+workspace packages. In the bundled hub the host first loads the caller and
+its permitted read targets, then supplies a reader through `withPluginReader`
+for the duration of that call. It uses the actual caller’s bundled `reads`,
+the target’s flags and argument schema, and the same data root. A nested
+read gets the new caller’s permissions. Bundled reads never load packages
+from disk as a fallback.
+
 ## Screens
 
 Omit `screen` for an engine-only plugin. All plugins appear in Settings →
@@ -99,6 +110,8 @@ prop carries the view, date, mode and focused item with their controls
 
 Publish only `tool: true` commands to the model. Validate the same fields
 in the connector. A command with `requiresApproval: false` runs directly.
+If a result exceeds 16,000 JSON characters, chat stops and asks for a
+narrower request. It never gives the model a partial record to edit.
 For a change, set `requiresApproval: true`. Both chat and the connector
 must use the plugin’s same persistent queue and four `tool: false` commands.
 

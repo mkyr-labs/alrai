@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
 import { chat } from "@alrai/assistant";
+import { readPlugin } from "@alrai/kit";
 import { Memory } from "@alrai/memory";
 import { discover } from "../electron/plugins.ts";
 import planner from "../../plugins/planner/plugin.json" with { type: "json" };
@@ -30,7 +31,7 @@ test("a bundled fixture appears and runs without starting other engines", async 
 });
 
 test("a bound screen cannot switch plugins, inject commands or skip the declared schema", async t => {
-  const { host, loaded } = setup(t);
+  const { home, host, loaded } = setup(t);
   const run = host.bind("echo");
   for (const command of ["planner.add", "add", "missing", "constructor", "__proto__"]) {
     await assert.rejects(run(command), /Unknown/);
@@ -45,6 +46,19 @@ test("a bound screen cannot switch plugins, inject commands or skip the declared
   await assert.rejects(host.tools.call("planner", "add", { command: "approve" }, "", ""), /fields/);
   await assert.rejects(host.tools.call("planner", "approve", { id: "x" }, "", ""), /chat/);
   assert.deepEqual(loaded, []);
+
+  // A plugin engine can request a declared read. The bundled caller's real
+  // permissions still apply if it passes kit a different list of reads.
+  const reader = { ...echo, id: "reader", screen: undefined, reads: ["echo.say", "planner.add"] };
+  const scoped = discover(home, { "reader/plugin.json": reader, "echo/plugin.json": echo, "planner/plugin.json": planner }, {
+    "reader/index.ts": async () => ({ reader: (_: string, { word }: { word: string }) =>
+      readPlugin(home, { reads: [word] }, word, word === "echo.say" ? { word: "Hello" } : {}) }),
+    "echo/index.ts": () => import("./fixtures/echo/index.ts"),
+    "planner/index.ts": () => { throw new Error("A forbidden target was loaded."); },
+  }).bind("reader");
+  assert.equal(await scoped("say", { word: "echo.say" }), "Hello");
+  assert.equal(await scoped("say", { word: "planner.add" }), undefined);
+  await assert.rejects(scoped("say", { word: "planner.list" }), /cannot read/);
 });
 
 test("chat proposes through the connector queue, Cancel leaves data alone and approval applies once", async t => {
@@ -65,6 +79,17 @@ test("chat proposes through the connector queue, Cancel leaves data alone and ap
     return { id: request.item.id };
   };
   try {
+    let calls = 0;
+    await chat(memory, "Find the trailer and edit its title", "demo", {
+      async complete(task) {
+        return task === "memory" ? '{"type":"request","facts":[]}' :
+          '[PLUGIN]{"plugin":"planner","command":"search","args":{"query":"trailer"}}';
+      },
+    }, { tools: { catalog: host.tools.catalog, async call() {
+      calls++;
+      return { result: { version: 1, text: "a".repeat(16000) } };
+    } } });
+    assert.equal(calls, 1, "an oversized record cannot feed a follow-up command");
     await run("cancel", await propose());
     assert.deepEqual(await host.pending(), []);
     const request = await propose();

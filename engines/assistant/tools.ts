@@ -29,7 +29,9 @@ export async function reply(ai: Provider, prompt: object, session: string, turn:
       if ('pending' in output) return 'I sent the change to Needs your OK for review.'
       const result = JSON.stringify(output.result ?? null)
       if (sensitive(result)) return 'Please keep passwords, keys and card numbers private.'
-      results.push({ plugin, command, args, result: result.slice(0, 16000), truncated: result.length > 16000 })
+      // Never give the model a partial record it could later submit as a full edit.
+      if (result.length > 16000) return 'That result is too long to use safely. Try a narrower search or open the plugin.'
+      results.push({ plugin, command, args, result })
     } catch {
       return 'I couldn’t use that plugin command. Check the details and try again.'
     }
