@@ -335,7 +335,12 @@ export function parseNotes(data: Partial<Query> & {
     // A statement can be embedded inside a request, even when the
     // provider copies the whole message into request. Only use its clause.
     const embedded = data.type === 'mixed' || /[?？]/.test(input.message)
-    if (embedded && quoted(quote, input.message) && (request || kind !== 'tentative')) continue
+    // A fully itemized sale can be labelled mixed with a discount
+    // instead of a task. Validate its figures together in ground().
+    const receipt = data.type === 'mixed' && !request && operation === 'remember' && order?.quote === quote &&
+      order.quantity && order.unit_price && order.total
+    if (receipt && kind === 'percent') continue
+    if (embedded && quoted(quote, input.message) && !(receipt && f === order) && (request || kind !== 'tentative')) continue
     if (!flow && request && quoted(quote, request) && data.type === 'mixed') continue
     let about: string
     // Providers sometimes express a new Map branch as a rooted path.

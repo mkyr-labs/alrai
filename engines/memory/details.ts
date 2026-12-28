@@ -191,9 +191,10 @@ export function ground(item: Observation, input: Source) {
     (item.replaces ? f.id === item.replaces : input.correction && f.text === item.oldLine))
   // An estimate and its settlement need not have the same value.
   // Never pick between several open agreements by name alone.
-  const outstanding = item.kind === 'payment' && item.flow === 'income' && !input.returned && !transfer &&
-    item.person && quoted(item.quote, item.person) ? (input.unpaid ?? context.facts).filter(f =>
-      f.kind === 'unpaid' && !f.validUntil && f.person && words(f.person) === words(item.person!)) : []
+  const outstanding = item.kind === 'payment' && item.flow === 'income' && !input.returned && !transfer
+    ? (input.unpaid ?? context.facts).filter(f => f.kind === 'unpaid' && !f.validUntil &&
+      (item.person ? f.person && quoted(item.quote, item.person) && words(f.person) === words(item.person) :
+        !f.person && item.replaces === f.id)) : []
   const request = item.replaces ? outstanding.find(f => f.id === item.replaces) :
     outstanding.length === 1 && item.intent !== 'same' ? outstanding[0] : undefined
   if (item.kind === 'payment' && input.correction && item.replaces && !transfer && !request) return

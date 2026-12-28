@@ -9,7 +9,7 @@ import { localDay, readPage, writePage } from '@alrai/kit'
 import { Memory } from '@alrai/memory'
 import { replayHome } from './replay-home.ts'
 
-type Known = { text: string, id: string, flow?: string, person?: string }
+type Known = { text: string, id: string, kind: string, flow?: string, person?: string }
 type Pick<T> = T | ((facts: Known[]) => T)
 type Check = (label: string, ok: boolean, actual?: unknown) => void
 
@@ -3637,4 +3637,99 @@ replay('r8-debt independent promises and changed due date', 5, async (t, check) 
   const body = readPage(home, about)?.text ?? ''
   check('date correction with unchanged amount', card?.action === 'change' && memory.facts().length === 1 &&
     body.includes(moved.text) && !body.includes(due.text), body)
+})
+
+// Block 12. Physical trace lines refer to the two calls' separate candidate lists.
+// Resolve the recorded picks by content in these smaller homes. Map prose and
+// offers are reconstructed from the approved pages (never present in a trace).
+const amaraIncome = 'map:business/finance/income'
+const seat = 'Sam Okafor paid 45 for his class seat'
+const priceRise = 'from November a class seat is 50'
+const seatRate = () => fact(priceRise, '50', '', 'rate', '', { action: 'change', key: 'class seat price',
+  about: 'map:business/classes', oldLine: 'class seat 45', valid_from: '2027-11-01' })
+const samSeat = () => fact(seat, '45', 'Sam Okafor', 'income', '', { action: 'new', about: amaraIncome,
+  text: 'Sam Okafor paid 45 for his cooking class seat.' })
+const hannahReturn = 'refunded one class seat, 45, to Hannah Brooks, she cancelled one seat'
+const returnedSeat = () => fact(hannahReturn, '45', 'Hannah Brooks', 'return', '', {
+  action: 'new', quantity: '1', about: 'map:business/finance/refunds', text: 'I refunded Hannah Brooks 45 for one cancelled class seat.' })
+
+replay('Amara repeats and unrelated confirmations', 6, async (t, check) => {
+  const { memory, page, send } = trial(t)
+  page('business/classes', 'Cooking classes. class seat 45. Kitchen in Peckham, max 8 seats.')
+  const party = { operation: 'income', scope: 'party', language: 'en' }
+  await send('2027-09-24', seat, [samSeat()], { ...party, subject: 'Sam Okafor' })
+  const original = memory.suggestions()[0]!
+  const echo = 'oh and Sam sent the 45 for the class, got it, thanks'
+  const repeat = await send('2027-09-24', echo, k => [fact(echo.slice(7, 36), '45', 'Sam Okafor', 'income', '',
+    { action: 'repeat', replaces: k[0]!.id, about: amaraIncome, text: samSeat().text })], { ...party, type: 'mixed' })
+  check('31/34 counted once', repeat.answer.includes('counted once') && memory.suggestions().length === 1, repeat)
+  memory.decide(original.id, 'accept')
+  const rows = () => memory.facts().filter(f => f.person === 'Sam Okafor' && f.flow === 'income')
+  await send('2027-09-25', priceRise, [seatRate()], { scope: 'topic', confirmation: 'new' })
+  const cards = memory.suggestions()
+  check('42 only a price card', cards.length === 1 && cards[0]!.afterText.includes('50') &&
+    rows().length === 1 && rows()[0]?.id === original.fact, cards.map(c => c.afterText))
+  memory.decide(cards.find(c => c.afterText.includes('50'))!.id, 'accept')
+  const same = "Sam Okafor's 45 class seat is already saved from Friday, same payment, don't add it again"
+  const once = await send('2027-09-25', same, k => [fact(same, '45', 'Sam Okafor', 'income', 'Friday',
+    { action: 'repeat', replaces: k.find(f => f.flow === 'income')!.id, currency: 'GBP', about: amaraIncome })], { scope: 'all' })
+  check('47 no new card or invented currency', rows().length === 1 && !rows()[0]?.currency &&
+    !memory.suggestions().length && once.answer.includes('counted once'), once)
+  await send('2027-09-28', hannahReturn, [returnedSeat()],
+    { ...party, operation: 'expense', subject: 'Hannah Brooks', confirmation: 'new' })
+  check('63 only Hannah refund waiting', memory.suggestions().length === 1 && memory.facts().some(f => f.amount === '-4500') &&
+    rows().length === 1 && !memory.suggestions().some(s => s.afterText.includes('Sam')), memory.suggestions().map(s => s.afterText))
+  const next = 'Sam Okafor paid another 45 for a second seat'
+  await send('2027-10-01', next, [fact(next, '45', 'Sam Okafor', 'income', '', { action: 'new', about: amaraIncome })],
+    { scope: 'party', subject: 'Sam Okafor' })
+  check('86 genuinely new seat', rows().length === 2, rows().map(f => f.text))
+  const card = memory.suggestions().find(s => s.afterText.includes('second seat'))!
+  memory.decide(card.id, 'accept')
+  const q = 'how many class seat payments did sam okafor make, and which days'
+  both(check, '98 approved income only', await send('2027-10-04', q, [], { ...party, operation: 'recall' },
+    k => marker('INCOME', 'Sam Okafor', 'party', { matches: k.filter(f => f.person === 'Sam Okafor').map(f => f.id) }), 'exam'),
+    s => includes('2027-09-24', '2027-10-01')(s) && !s.includes('pending') && s.match(/45/g)?.length === 2)
+})
+
+replay('Amara first sale and selected estimate', 7, async (t, check) => {
+  const { send, memory, accept, home } = trial(t)
+  const name = 'Tomasz Lewandowski'
+  const receipt = name + ' booked 4 seats at 45 with 10% off for students, 162 paid today'
+  const sale = (text: string, total: string) => [fact(text, total, name, 'sale', 'today',
+    { action: 'new', quantity: '4', unit_price: '45', total, about: amaraIncome }), fact(text, '10', '', 'percent')]
+  const mixed = { type: 'mixed', scope: 'party', subject: name, language: 'en' }
+  const first = await send('2027-09-28', receipt, sale(receipt, '162'), mixed)
+  check('66 one card on first mention', memory.suggestions().length === 1 && !/repeat|total/i.test(first.answer), first)
+  const [saved, extra] = memory.facts()
+  check('66 discount stays with the receipt', !extra && saved?.amount === '16200' &&
+    saved.text.includes('10%') && !saved.currency, memory.facts().map(f => f.text))
+  const bad = receipt.replace('162', '163')
+  const conflict = await send('2027-09-28', bad, sale(bad, '163'), mixed)
+  check('66 conflicting net still asks', /total/i.test(conflict.answer) && !memory.facts().some(f => f.amount === '16300'), conflict)
+  accept()
+  const estimate = 'blog affiliate payout estimated 320 GBP, not paid yet'
+  const note = fact(estimate, '320', '', 'unpaid', '', { about: amaraIncome, currency: 'GBP',
+    text: 'I am owed an estimated 320 GBP blog affiliate payout; it has not been paid yet.' })
+  const topic = { scope: 'topic', language: 'en' }
+  await send('2027-09-23', estimate, [note], { ...topic, subject: 'blog affiliate payout' }, 'OK', 'blog')
+  accept()
+  const payout = 'affiliate payout came in this morning, 296 GBP'
+  const pay = (text: string, replaces: string) => fact(text, '296', '', 'income', 'this morning',
+    { about: amaraIncome, currency: 'GBP', action: 'new', replaces })
+  const labels = { ...topic, operation: 'income', matches: ['1'] }
+  await send('2027-09-30', payout, k => [pay(payout, k.find(f => f.kind === 'unpaid')!.id)], labels, 'OK', 'blog')
+  const [card] = memory.suggestions()
+  check('26/79 linked payment', card?.action === 'change' && card.beforeText.includes('320'), card?.action)
+  accept()
+  const line = readPage(home, amaraIncome)?.text ?? ''
+  check('79 no stale estimate on page', line.includes('296') && !line.includes('320'), line)
+  check('79 only final payout active', !memory.facts().some(f => f.kind === 'unpaid') &&
+    memory.facts().some(f => f.amount === '29600' && f.currency === 'GBP'))
+  const other = trial(t)
+  await other.send('2027-09-23', estimate, [note], topic)
+  other.accept()
+  const unrelated = payout.replace('affiliate', 'campaign')
+  await other.send('2027-09-30', unrelated, k => [pay(unrelated, k[0]!.id)], labels)
+  check('a shared currency and one common word cannot settle a different debt',
+    other.memory.facts().some(f => f.kind === 'unpaid') && other.memory.suggestions()[0]?.action === 'add')
 })

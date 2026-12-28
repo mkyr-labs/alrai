@@ -93,9 +93,21 @@ function linkDebt(debt: Fact, items: Observation[], all: Fact[]) {
   const candidates = items.filter(p => p.kind === 'payment' && p.replaces === debt.id)
   const terms = debtTerms(debt)
   const eligible = candidates.filter(p => {
-    if (!terms || debt.validUntil || !debt.person || !p.person || normalize(debt.person) !== normalize(p.person) ||
+    if (!terms || debt.validUntil || normalize(debt.person ?? '') !== normalize(p.person ?? '') ||
         p.flow !== 'income' || !p.amount || p.intent === 'partial' ||
         p.currency && terms.currency && p.currency !== terms.currency) return false
+    // A selected estimate without a payer needs independent evidence.
+    // Require a shared phrase unique to this debt, never just a figure.
+    if (!debt.person) {
+      const words = itemWords(p.quote, [p.when, p.currency].join(' '))
+      const phrases = words.slice(1).map((w, i) => words[i] + ' ' + w)
+      const matches = all.filter(f => {
+        if (f.kind !== 'unpaid' || f.validUntil || f.person) return false
+        const topic = itemWords(f.text, terms.currency).join(' ')
+        return phrases.some(phrase => quoted(topic, phrase))
+      })
+      if (matches.length !== 1 || matches[0]?.id !== debt.id) return false
+    }
     const paid = BigInt(p.amount), expected = BigInt(terms.amount)
     if (paid * 5n < expected * 4n || paid * 5n > expected * 6n) return false
     if (paid !== expected && all.some(f => f.kind === 'unpaid' && !f.validUntil && f.id !== debt.id &&
@@ -523,6 +535,11 @@ export class Memory {
       // setting confirmation on the open question.
       const prior = this.candidate(s)
       const day = localDay(prior.validFrom)
+      // A counted receipt stays counted once if the whole message is
+      // already explained by another fact. A separate answer can still
+      // accompany a fact, or explicitly restate this receipt as new.
+      if (choice === 'new' && notes.facts.some(f => quoted(f.quote, turn.user) &&
+          (f.intent === 'repeat' || f.intent === 'same' || !sameReceipt(prior, f, day)))) choice = 'unclear'
       if (choice === 'unclear' && s.status === 'unclear' && notes.facts.some(f =>
         f.intent === 'same' && (!f.replaces || f.replaces === s.fact) && f.person === prior.person &&
         f.currency === prior.currency && f.validFrom === day && sameReceipt(prior, f, day))) choice = 'same'
