@@ -102,7 +102,7 @@ export default function ContentStudio({ run, at, refresh, setNotice, busy, chang
       <div className="tabs">{(["Ideas", "Pipeline", "Calendar"] as const).map(name =>
         <button key={name} aria-pressed={name === view} onClick={() => navigate(name)}>{name}</button>)}</div>
       <button className="cs-trash" aria-pressed={trash} onClick={() => navigate("Trash")}><Icon name="trash" />Trash</button>
-      <button className="btn primary" disabled={busy} onClick={() => open({ kind: "idea" })}>+ New idea</button>
+      <button className={item ? "btn" : "btn primary"} disabled={busy} onClick={() => open({ kind: "idea" })}>+ New idea</button>
     </header>
     {!rows ? status : item ? <PieceView key={item.id + item.version} {...controls} run={run}
       item={item} revision={refreshKey} origin={view} back={back} today={today} />

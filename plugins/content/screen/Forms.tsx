@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { displayDate } from "@alrai/kit/day";
-import { commonPlatforms, type Change, type Format } from "../content";
+import { commonPlatforms, type Change, type Format, type Script } from "../content";
 import { formats, useRead, type Action, type ScreenProps } from "./ui";
 
 type Props = {
@@ -40,6 +40,8 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
   const [day, setDay] = useState(action.kind === "plan" ? action.day :
     (action.kind === "posted" ? piece?.postedDay : piece?.plannedDay) ?? today);
   const [text, setText] = useState(action.kind === "script" ? action.text : "");
+  const [latest, setLatest] = useState<Script>();
+  const [reviewing, review] = useState(false);
   const details = <>
     <label>Title<input required pattern=".*\S.*" data-error={piece?.format ? "Give your piece a title." : "Give your idea a title."}
       maxLength={200} value={title} onChange={e => setTitle(e.target.value)}
@@ -88,17 +90,37 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
       </Editor>;
     case "script": {
       const restoring = !!action.previous;
-      return <Editor {...editor} title={restoring ? "Restore version " + action.previous : "Edit script"}
-        dirty={text !== action.text} disabled={busy || !text.trim() || text === action.script.text}
-        submit={restoring ? "Save as current" : "Save script"}
-        save={() => save({ command: "script-write", id: action.piece.id, text, version: action.script.version })}>
-        <label className="cs-write">{action.piece.title}
+      const current = latest ?? action.script;
+      const title = restoring ? "Restore previous script" : action.script.text ? "Edit script" : "Write script";
+      async function write() {
+        try {
+          await save({ command: "script-write", id: current.id, text, version: current.version });
+        } catch (error) {
+          const other = await run("script", { id: current.id }) as Script;
+          if (other.version === current.version) throw error;
+          setLatest(other);
+          review(false);
+          throw new Error("The script or piece changed. Compare both drafts before saving.");
+        }
+      }
+      return <Editor {...editor} title={title} dirty={text !== action.text}
+        disabled={busy || !text.trim() || text === current.text || (!!latest && !reviewing)}
+        submit={latest ? "Save mine as current" : restoring ? "Save as current" : "Save script"} save={write}>
+        {latest && <div className="cs-compare">
+          <span>{text === latest.text ? "Your draft matches the latest script." : "Your edits are still here."}</span>
+          {!reviewing && <button className="btn" type="button" onClick={() => review(true)}>See latest</button>}
+        </div>}
+        <div className={reviewing ? "cs-fields" : undefined}>
+        <label className="cs-write">{reviewing ? "Your draft" : action.piece.title}
           <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Write the script or post here…"
             onKeyDown={e => {
               if ((e.ctrlKey || e.metaKey) && e.key === "Enter") e.currentTarget.form?.requestSubmit();
             }} />
         </label>
-        <div className="cs-footnote"><span>{action.script.text ? "Your current draft will stay in Previous versions." : "Saved as Markdown."}</span>
+        {reviewing && latest && <label className="cs-write">Latest script · {latest.title}
+          <textarea readOnly value={latest.text} placeholder="No script yet" /></label>}
+        </div>
+        <div className="cs-footnote"><span>{current.text ? "The current draft will stay in Previous versions." : "Saved as a text file you can open anywhere."}</span>
           <span>{words(text)}</span></div>
       </Editor>;
     }

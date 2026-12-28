@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { displayDate } from "@alrai/kit/day";
+import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import type { Piece, ScriptHistory } from "../content";
 import { words } from "./Forms";
 import { formats, Icon, Overdue, stages, useRead, type Controls, type ScreenProps } from "./ui";
@@ -7,6 +7,17 @@ import { formats, Icon, Overdue, stages, useRead, type Controls, type ScreenProp
 type Props = Controls & {
   run: ScreenProps["run"]; item: Piece; revision: string; origin: string; today: string; back(): void;
 };
+
+// Only headings and bold are styled. Everything else stays literal text, including HTML.
+function ScriptText({ text }: { text: string }) {
+  return <div className="cs-copy" tabIndex={0}>{text.split(/\r?\n/).map((line, i) => {
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    const words = (heading?.[2] ?? line).split(/\*\*([^*]+)\*\*/).map((part, j) =>
+      j % 2 ? <strong key={j}>{part}</strong> : part);
+    return heading ? <h4 key={i} aria-level={heading[1].length}>{words}</h4>
+      : <div key={i}>{line ? words : <br />}</div>;
+  })}</div>;
+}
 
 export function PieceView({ item, origin, back, run, revision, busy, open, move, today }: Props) {
   const [version, select] = useState<number>();
@@ -38,20 +49,20 @@ export function PieceView({ item, origin, back, run, revision, busy, open, move,
             onChange={e => select(Number(e.target.value) || undefined)}>
             <option value="">Current script</option>
             <optgroup label="Previous versions">{data.versions.map(v =>
-              <option key={v} value={v}>Version {v}</option>)}</optgroup>
+              <option key={v.version} value={v.version}>{displayDate(localDay(v.at), today)} · {displayTime(new Date(v.at))}</option>)}</optgroup>
           </select>}
           {version && <button className="cs-link" onClick={() => select(undefined)}>Back to current</button>}
-          {data && <button className="btn primary" disabled={busy || (!!version && text === data.current.text)}
+          {data && <button className="btn" disabled={busy || (!!version && text === data.current.text)}
             onClick={() => open({ kind: "script", piece: item, script: data.current, text, previous: version })}>
             <Icon name="edit" />{version ? "Restore version" : text ? "Edit script" : "Write script"}</button>}
         </div>
         {!data ? status : <>
           {version && <p className="cs-history">{text === data.current.text ? "This matches the current script." :
             "Previewing a previous version. Your current script is unchanged."}</p>}
-          {text ? <div className="cs-copy" tabIndex={0}>{text}</div>
+          {text ? <ScriptText text={text} />
             : <div className="empty"><Icon name="post" /><strong>No script yet</strong>Write your first draft here or ask Alrai for help.</div>}
           <div className="cs-footnote"><span>{words(text)}</span>
-            <span>{data.versions.length ? data.versions.length + (data.versions.length === 1 ? " previous version" : " previous versions") : "Markdown"}</span>
+            {!!data.versions.length && <span>{data.versions.length} previous {data.versions.length === 1 ? "version" : "versions"}</span>}
           </div>
         </>}
       </div>
@@ -61,9 +72,11 @@ export function PieceView({ item, origin, back, run, revision, busy, open, move,
         {item.plannedDay && <p>Planned for <strong>{displayDate(item.plannedDay)}</strong></p>}
         {item.postedDay && <p>Posted on <strong>{displayDate(item.postedDay)}</strong></p>}
         {item.link && <label>Published link<input readOnly value={item.link} onFocus={e => e.currentTarget.select()} /></label>}
-        {item.stage === "scripting" && <button className="btn" disabled={busy} onClick={() => move(item, "ready")}>Mark ready</button>}
-        {!posted && <button className="btn" disabled={busy} onClick={action("schedule")}>{scheduled ? "Edit schedule" : "Schedule"}</button>}
-        <button className="btn" disabled={busy} onClick={action("posted")}>{posted ? "Edit posted details" : "Mark as posted"}</button>
+        {item.stage === "scripting" && <button className="btn primary" disabled={busy} onClick={() => move(item, "ready")}>Mark ready</button>}
+        {!posted && <button className={item.stage === "ready" ? "btn primary" : "btn"} disabled={busy}
+          onClick={action("schedule")}>{scheduled ? "Edit schedule" : "Schedule"}</button>}
+        <button className={posted || scheduled ? "btn primary" : "btn"} disabled={busy}
+          onClick={action("posted")}>{posted ? "Edit posted details" : "Mark as posted"}</button>
         {posted && <button className="cs-link" disabled={busy} onClick={action("unpost")}>Undo posted status</button>}
         {scheduled && <button className="cs-link" disabled={busy} onClick={action("unschedule")}>Remove from calendar</button>}
         {item.stage === "ready" && <button className="cs-link" disabled={busy} onClick={() => move(item, "scripting")}>Back to scripting</button>}

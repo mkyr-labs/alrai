@@ -92,6 +92,13 @@
 .cs-script select { height: 31px; font-size: 12.5px; }
 .cs-history { background: var(--bluesoft); color: var(--blue); font-size: 13px; padding: 10px 12px; margin-top: 12px; }
 .cs-copy { font-size: 15px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; margin: 20px 0 26px; max-width: 78ch; }
+.cs-copy h4 { font: 600 19px/1.45 var(--display); margin: 0; }
+.cs-copy h4:not([aria-level="1"]) { font-size: 16px; }
+.cs-compare { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 12px;
+  background: var(--bluesoft); font-size: 13px; }
+.cs-root .editor:has(.cs-compare) { width: min(940px, 92vw); }
+.cs-root .editor .cs-fields .cs-write { grid-template-rows: auto 1fr; }
+.cs-script select { max-width: 255px; }
 .cs-footnote { display: flex; justify-content: space-between; flex-wrap: wrap; gap: 8px; color: var(--muted); font-size: 12px; }
 .cs-script .cs-footnote { padding-top: 12px; border-top: 1px solid var(--line); }
 .cs-publishing { border-left: 1px solid var(--line); padding: 24px 20px; display: flex; flex-direction: column; gap: 10px; min-width: 0; }

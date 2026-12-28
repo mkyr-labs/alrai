@@ -12,7 +12,7 @@ export type Piece = {
 }
 
 export type Script = { id: string, title: string, scriptPath: string, text: string, version: string }
-export type ScriptHistory = { current: Script, versions: number[], previous?: string }
+export type ScriptHistory = { current: Script, versions: { version: number, at: string }[], previous?: string }
 export type ChangeResult = Piece & { previousScriptPath?: string }
 export type Period = 'week' | 'month'
 export type List =

@@ -1,5 +1,5 @@
 import { hash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, utimesSync } from 'node:fs'
 import { basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
@@ -63,7 +63,7 @@ export function readDraft(path: string) {
   try {
     return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(data)
   } catch {
-    throw new Error('Save the Markdown file as UTF-8 and try again.')
+    throw new Error('Save the script as UTF-8 text and try again.')
   }
 }
 
@@ -74,8 +74,11 @@ function keepDraft(home: string, previous: Script, version: number) {
   const copy = `${archive}/${prefix(previous)}${version}.md`
   const path = pathIn(home, copy)
   // A retry after an interrupted save may already have this copy.
-  if (!existsSync(path)) save(path, previous.text)
-  else if (readDraft(path) !== previous.text)
+  if (!existsSync(path)) {
+    save(path, previous.text)
+    const saved = new Date(now(home))
+    utimesSync(path, saved, saved)
+  } else if (readDraft(path) !== previous.text)
     throw new Error('A different draft already exists at ' + copy + '. Move it before saving again.')
   return copy
 }
@@ -153,17 +156,20 @@ class Store {
     const current = this.script(piece)
     const directory = pathIn(this.home, archive)
     const start = prefix(current)
-    const versions: number[] = []
+    const versions: { version: number, at: string }[] = []
     if (existsSync(directory)) {
       for (const entry of readdirSync(directory, { withFileTypes: true })) {
         if (!entry.isFile() || !entry.name.startsWith(start)) continue
         const number = Number(entry.name.slice(start.length, -3))
-        if (Number.isSafeInteger(number) && number > 0 && entry.name === start + number + '.md') versions.push(number)
+        if (Number.isSafeInteger(number) && number > 0 && entry.name === start + number + '.md') {
+          const at = statSync(pathIn(this.home, archive + '/' + entry.name)).mtime.toISOString()
+          versions.push({ version: number, at })
+        }
       }
     }
-    versions.sort((a, b) => b - a)
+    versions.sort((a, b) => b.version - a.version)
     if (version === undefined) return { current, versions }
-    if (!versions.includes(version)) throw new Error('That draft is no longer available. Choose another version.')
+    if (!versions.some(v => v.version === version)) throw new Error('That draft is no longer available. Choose another version.')
     return { current, versions, previous: readDraft(pathIn(this.home, archive + '/' + start + version + '.md')) }
   }
 
@@ -183,7 +189,7 @@ class Store {
       if (previous.version !== change.version)
         throw new Error('The script or piece changed. Read the latest script before saving again.')
       if (typeof change.text !== 'string' || !change.text.trim() || /[\p{Cs}\0]/u.test(change.text))
-        throw new Error('Provide a non-empty Markdown draft.')
+        throw new Error('Write some text for your script.')
       return { change, before, after, previous }
     }
 
