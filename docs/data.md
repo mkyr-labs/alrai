@@ -34,6 +34,10 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 - **Plugin tables** belong in one SQLite file per data owner. A row has a stable address, a type, a Map area and optional links. CSV is the interchange format for spreadsheet exports. Each plugin supplies its own records through its commands. It never opens another plugin's database. Adding structure to existing pages is a later member-approved operation.
 - **The shared lookup** in `.index/lookup.sqlite` can be removed while Alrai is closed. It contains searchable copies of titles, text, addresses, relative source paths and edges, including previous facts marked as replaced. It is never the only copy. Back up the source folders together while Alrai is closed.
 
+## Money
+
+[Money](../plugins/money/README.md) keeps entries, versions, duplicate checks, trash and pending requests in `money/money.sqlite`. Amounts are positive whole minor units with a currency code and a direction. Totals use inclusive local days and keep currencies separate. Only completed entries count. Refunds reduce the corresponding income or spending. Transfers between your accounts have no effect. `alrai money import bank.csv` previews without saving. Add `--confirm` to import. Each export writes a separate `money/entries-*.csv`. Money reads no chat, Map or memory records.
+
 ## Addresses and links
 
 Addresses start with their owner, for example `map:business/clients/pit`, `memory:f123` or `chat:s45`. Use lower-case Map filenames with hyphens between words. A short Markdown header has a plain title and a JSON array of addresses. The filename determines the address. A page may also use inline links.
