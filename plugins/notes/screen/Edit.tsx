@@ -1,5 +1,5 @@
-import { useState, type ComponentType, type ReactNode } from "react";
-import type { Note } from "../index";
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import type { Note, Summary } from "../index";
 import { Icon } from "./List";
 
 export type EditorComponent = ComponentType<{
@@ -9,7 +9,8 @@ export type EditorComponent = ComponentType<{
 
 export type Fields = Pick<Note, "title" | "tags" | "text">;
 
-export function Edit({ Editor, note, tag, close, save }: {
+export function Edit({ Editor, note, tag, close, save, run }: {
+  run(command: string, args?: Record<string, unknown>): Promise<unknown>;
   Editor: EditorComponent; note?: Note; tag: string; close: () => void;
   save: (values: Fields, original?: Note) => Promise<void>;
 }) {
@@ -17,10 +18,33 @@ export function Edit({ Editor, note, tag, close, save }: {
   const [text, setText] = useState(note?.text ?? "");
   const [tags, setTags] = useState(note?.tags ?? (tag ? [tag] : []));
   const [typing, setTyping] = useState("");
+  const [known, setKnown] = useState<string[]>();
+  const body = useRef<HTMLTextAreaElement>(null);
+  const tagInput = useRef<HTMLInputElement>(null);
   const [copy, setCopy] = useState(false);
   const [saving, setSaving] = useState(false);
   const dirty = title !== (note?.title ?? "") || text !== (note?.text ?? "") ||
     !!typing.trim() || JSON.stringify(tags) !== JSON.stringify(note?.tags ?? (tag ? [tag] : []));
+
+  useEffect(() => {
+    const field = body.current!;
+    field.focus();
+    field.setSelectionRange(field.value.length, field.value.length);
+    field.scrollTop = field.scrollHeight;
+  }, []);
+
+  async function loadTags() {
+    if (known) return;
+    try {
+      const lists = await Promise.all([run("list"), run("list", { archived: true })]) as Summary[][];
+      const names = new Map<string, string>();
+      for (const n of lists.flat()) for (const t of n.tags) names.set(t.toLowerCase(), t);
+      setKnown([...names.values()].sort((a, b) => a.localeCompare(b)));
+    } catch { /* The member can still type a new tag. */ }
+  }
+  const prefix = typing.trim().toLowerCase();
+  const suggestions = prefix ? known?.filter(t => t.toLowerCase().startsWith(prefix) &&
+    !tags.some(existing => existing.toLowerCase() === t.toLowerCase())).slice(0, 6) : [];
 
   function addTags(value: string) {
     const next = [...tags];
@@ -30,9 +54,11 @@ export function Edit({ Editor, note, tag, close, save }: {
     return next;
   }
   async function submit() {
+    const name = title.trim() || text.trim().split(/\r?\n/, 1)[0].replace(/\t/g, " ").trim();
+    if (!name) throw new Error("Write a note or give it a title.");
     setSaving(true);
     try {
-      await save({ title: title.trim(), tags: addTags(typing), text }, copy ? undefined : note);
+      await save({ title: name, tags: addTags(typing), text }, copy ? undefined : note);
     } catch (error) {
       setSaving(false);
       if (note && !copy && /note (changed|missing)/i.test(String(error))) {
@@ -43,20 +69,24 @@ export function Edit({ Editor, note, tag, close, save }: {
     }
   }
   return <Editor title={copy ? "Save a copy" : note ? "Edit note" : "New note"} close={close} save={submit}
-    dirty={dirty} disabled={saving || !title.trim() || (!dirty && !copy)} submit={copy ? "Save as new note" : "Save"}>
+    dirty={dirty} disabled={saving || (!!note && !dirty && !copy)} submit={copy ? "Save as new note" : "Save"}>
     <fieldset className="notes-fields" disabled={saving} onKeyDown={e => {
       if ((e.ctrlKey || e.metaKey) && (e.key === "s" || e.key === "Enter")) {
         e.preventDefault();
         e.currentTarget.form?.requestSubmit();
       }
     }}>
-      <label>Title<input placeholder="Note title" value={title} onChange={e => setTitle(e.target.value)} /></label>
+      <label>Title<input placeholder="Leave blank to use the first line" value={title} onChange={e => setTitle(e.target.value)} /></label>
+      <label>Note
+        <textarea ref={body} value={text} placeholder="Start writing…" onChange={e => setText(e.target.value)} />
+      </label>
       <div>
         <label htmlFor="notes-tags">Tags</label>
         <div className="notes-tags-input">
           {tags.map(tag => <button key={tag} type="button" className="notes-tag" aria-label={"Remove tag " + tag}
             onClick={() => setTags(tags.filter(t => t !== tag))}>{tag}<Icon name="close" /></button>)}
-          <input id="notes-tags" placeholder={tags.length ? "Add a tag" : "Separate tags with commas"} value={typing}
+          <input id="notes-tags" ref={tagInput} onFocus={loadTags} autoComplete="off"
+            placeholder={tags.length ? "Add a tag" : "Separate tags with commas"} value={typing}
             onChange={e => setTyping(e.target.value)}
             onKeyDown={e => {
               if (e.nativeEvent.isComposing || e.ctrlKey || e.metaKey) return;
@@ -67,10 +97,12 @@ export function Edit({ Editor, note, tag, close, save }: {
               }
             }} />
         </div>
+        {!!suggestions?.length && <div className="notes-tags" aria-label="Suggested tags">
+          {suggestions.map(value => <button key={value} type="button" className="notes-tag" onClick={() => {
+            setTags([...tags, value]); setTyping(""); tagInput.current?.focus();
+          }}>+ {value}</button>)}
+        </div>}
       </div>
-      <label><span>Note <small>Markdown</small></span>
-        <textarea value={text} placeholder="Start writing…" onChange={e => setText(e.target.value)} />
-      </label>
     </fieldset>
   </Editor>;
 }

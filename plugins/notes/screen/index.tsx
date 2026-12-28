@@ -43,20 +43,25 @@ export default function Notes({ run, at, refresh, change, busy, setNotice, Edito
 
   useEffect(() => {
     const refetch = () => reload(n => n + 1);
-    function find(event: KeyboardEvent) {
-      if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase() !== "f" ||
+    function shortcut(event: KeyboardEvent) {
+      const key = event.key.toLowerCase();
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || !["f", "n"].includes(key) ||
           !search.current?.closest(".notes-screen")?.clientWidth || document.querySelector("dialog[open]")) return;
       event.preventDefault();
+      if (key === "n") {
+        if (!busy && !event.repeat) edit("new");
+        return;
+      }
       showDetail(false);
       requestAnimationFrame(() => search.current?.select());
     }
     window.addEventListener("focus", refetch);
-    window.addEventListener("keydown", find);
+    window.addEventListener("keydown", shortcut);
     return () => {
       window.removeEventListener("focus", refetch);
-      window.removeEventListener("keydown", find);
+      window.removeEventListener("keydown", shortcut);
     };
-  }, []);
+  }, [busy]);
 
   useEffect(() => {
     // Chat approvals also use the hub's change lock. Reload when it clears,
@@ -157,7 +162,7 @@ export default function Notes({ run, at, refresh, change, busy, setNotice, Edito
       <h1>Notes</h1>
       <div className="tabs">{views.map(name => <button key={name} aria-pressed={view === name}
         onClick={() => browse(name)}>{name}</button>)}</div>
-      <button className="btn primary" disabled={busy} onClick={() => edit("new")}>+ New note</button>
+      <button className="btn primary" aria-keyshortcuts="Control+n" title="New note (Ctrl+N)" disabled={busy} onClick={() => edit("new")}>+ New note</button>
     </header>
     <div className="notes-body" data-detail={detail && !noItems}>
       <aside>
@@ -218,7 +223,7 @@ export default function Notes({ run, at, refresh, change, busy, setNotice, Edito
           </article>}
       </section>
     </div>
-    {editing && <Edit Editor={Editor} tag={tag} note={editing === "new" ? undefined : editing}
+    {editing && <Edit Editor={Editor} run={run} tag={tag} note={editing === "new" ? undefined : editing}
       save={save} close={() => { edit(undefined); reload(n => n + 1); }} />}
     {deleting && <Editor title="Move to trash?" submit="Move to trash" danger close={() => remove(undefined)}
       save={() => act("delete", deleting)}>
