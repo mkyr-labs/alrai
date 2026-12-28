@@ -11,7 +11,7 @@ Open **Deals & clients** from the rail. Start with **New client**, then add a de
 - **Follow-ups** shows client reminders, deal reminders, deliveries and payments through today, oldest first. Choose a date to reschedule. **Done** lets you log what happened and choose another follow-up in one step. Both fields are optional. Change the stage when delivered or paid.
 - Use **Undo** after a change, or open **Trash** to restore a removed record later. The export button saves a private CSV copy after confirmation. Choose **Open folder** to see those files.
 
-Chat proposals appear under **Needs your OK**. Check the details before choosing **Approve** or **Cancel**.
+Chat proposals appear under **Needs your OK**. A deal marked **New client** adds the client and the deal together when you choose **Approve**. **Cancel** saves neither.
 
 ## Follow a sponsorship
 
@@ -34,6 +34,12 @@ alrai deals export
 - A deal starts as a **lead** unless you give `--stage`. Choose lead, talking, agreed, delivering, delivered, paid or lost. Delivered ends delivery reminders. Paid and lost close the deal and clear its follow-up. There is no payment ledger.
 - Leave out the value and currency for an unpriced lead. It appears as **No price yet** and stays out of totals. The hub remembers the last currency used. Enter amounts as `1500.00`, `1,500.00` or `1500,00`. The plugin uses [ISO 4217 minor units](https://www.six-group.com/en/products-services/financial-information/market-reference-data/data-standards.html) and rejects extra decimal places. For example, 1500.00 USD is stored as the integer string `150000`, 1500 JPY as `1500` and 1.250 KWD as `1250`. The pipeline totals each currency separately within its stage.
 - Dates use local calendar days in YYYY-MM-DD. Add `--follow-up 2027-01-15` to `client-add` to schedule a call before opening a deal. Run `due` for all reminders and deadlines through today. Use `follow-up CLIENT 2027-01-20 --note "Sent proposal"` or `follow-up DEAL clear` when done.
+
+## Propose a deal by name
+
+Run `alrai deals propose "Video" --client "Nike" --value 2000 --currency EUR` and check `alrai deals pending`. Use the same options as `add`. Approve or cancel with the request ID.
+
+Deals matches the full name, ignoring case and extra spaces. Nike and Nike Inc stay separate. If more than one client has the same name, choose a client ID. If someone adds the client while the request is waiting, cancel it and propose the deal again to review the match.
 
 ## Correct or undo a change
 
