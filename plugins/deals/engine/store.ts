@@ -12,7 +12,7 @@ const file = 'deals/deals.sqlite'
 type Choice = ClientRow & { clue?: string }
 const choiceName = (c: Choice) => c.clue ? c.name + ' · ' + c.clue : c.name
 const startsWithName = (c: ClientRow, name: string) => (matchName(c.name) + ' ').startsWith(name + ' ')
-// A search can ignore accents or match a first name. A deal needs the full name.
+// A search can ignore accents or match a first name. Proposals need the full name.
 const fullName = (name: string) => name.normalize('NFC').trim().replace(/\s+/gu, ' ').toLowerCase()
 
 export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store) => T, purge = false) {
@@ -108,7 +108,7 @@ class Store {
   private home
   private source
   private at
-  private names?: Map<string, { active: boolean, trash: string[] }>
+  private names?: Map<string, { active: string[], trash: string[] }>
   readonly today
 
   constructor(home: string, db: DatabaseSync | undefined, at: string) {
@@ -197,18 +197,20 @@ class Store {
       this.names = new Map()
       for (const row of this.rows<Client>('SELECT id,name,deletedAt FROM clients')) {
         const key = fullName(row.name)
-        const group = this.names.get(key) ?? { active: false, trash: [] as string[] }
+        const group = this.names.get(key) ?? { active: [] as string[], trash: [] as string[] }
         if (row.deletedAt) group.trash.push(row.id)
-        else group.active = true
+        else group.active.push(row.id)
         this.names.set(key, group)
       }
     }
     return this.names.get(fullName(name))
   }
 
-  private trashedClient(name: string): Client | undefined {
+  private proposedClient(name: string): Client | undefined {
     const matches = this.named(name)
-    if (!matches || matches.active || !matches.trash.length) return
+    if (!matches) return
+    if (matches.active.length > 1) throw new DealsError('Several clients have this name. Update the right one in Clients.')
+    if (matches.active.length) return this.client(matches.active[0]!)
     if (matches.trash.length > 1) throw new DealsError('Several clients in Trash have this name. Restore the right one first.')
     return this.client(matches.trash[0]!, 'restore-client')
   }
@@ -229,7 +231,7 @@ class Store {
         if (rows.length > choices.length) choices.push('And ' + (rows.length - choices.length) + ' more. Try a longer name.')
         throw new DealsError('Which client?\n' + choices.join('\n'))
       }
-      if (!rows.length && mode === 'proposal') return this.trashedClient(name)
+      if (!rows.length && mode === 'proposal') return this.proposedClient(name)
       key = rows[0]?.id ?? ''
     }
     const row = this.rows<Client>(`SELECT *,${this.clientDate()} FROM clients WHERE id=?`, key)[0]
@@ -418,18 +420,34 @@ class Store {
 
   // Replace the card in the same transaction. A click on the old preview
   // must never approve a different action, even in another open window.
-  private reofferDeals(client: Client) {
+  private reofferRequests(client: Client, updatedVersion?: number) {
     this.names = undefined
     const rows = this.rows<{ proposal: string }>(`SELECT proposal FROM requests
-      WHERE json_extract(proposal,'$.change.command')='add'
-      AND (json_extract(proposal,'$.newClient') OR json_extract(proposal,'$.restoreClient'))`)
+      WHERE json_extract(proposal,'$.change.command') IN ('client-add','add')
+      OR json_extract(proposal,'$.restoreClient')`)
     for (const row of rows) {
       const request = JSON.parse(row.proposal) as Request
       const previous = request.change
-      if (previous.command !== 'add') continue
-      if (request.restoreClient ? previous.client !== client.id : fullName(previous.client) !== fullName(client.name)) continue
-      const { change, summary } = this.prepare({ ...previous, client: client.id, version: client.version })
-      const next = { ...request, id: id('r'), change, summary, newClient: undefined, restoreClient: undefined }
+      let plan: Plan
+      if (previous.command === 'add') {
+        if (request.newClient ? fullName(previous.client) !== fullName(client.name) : previous.client !== client.id) continue
+        // Approving contact details can leave a second deal waiting. Refresh
+        // only deals that were current before this update, never older edits.
+        if (!request.newClient && !request.restoreClient &&
+            (updatedVersion === undefined || previous.version !== updatedVersion)) continue
+        plan = this.prepare({ ...previous, client: client.id, version: client.version })
+      } else if (previous.command === 'client-add' || previous.command === 'client-edit') {
+        if (previous.command === 'client-edit' ? previous.id !== client.id : fullName(previous.name) !== fullName(client.name)) continue
+        try {
+          plan = this.prepare({ ...previous, command: 'client-add', name: client.name }, 'proposal')
+        } catch (error) {
+          // A namesake or an overlong combined note leaves this card stale.
+          // It must not block the separate request the member just approved.
+          if (error instanceof DealsError) continue
+          throw error
+        }
+      } else continue
+      const next = { ...request, id: id('r'), change: plan.change, summary: plan.summary, newClient: undefined, restoreClient: undefined }
       this.db.prepare('UPDATE requests SET id=?, proposal=? WHERE id=?').run(next.id, JSON.stringify(next), request.id)
     }
   }
@@ -443,27 +461,47 @@ class Store {
 
     if (input.command === 'client-add' || input.command === 'client-edit') {
       const before = input.command === 'client-edit' ? this.client(input.id, mode === 'restore-client' ? mode : 'search')
-        : mode === 'proposal' ? this.trashedClient(text(input.name, 'the client name')) : undefined
+        : mode === 'proposal' ? this.proposedClient(text(input.name, 'the client name')) : undefined
       if (before && input.command === 'client-edit') checkVersion(before, input.version)
-      const restoreClient = before?.deletedAt ? true : undefined
-      // Bind the card to this exact record. Keep the saved spelling and show
-      // only the details offered in this request, not the archived contacts.
-      const fields = clientFields(before?.deletedAt ? { ...input, name: before.name } : { ...before, ...input })
-      const change: Change = before ? { ...input, command: 'client-edit', id: before.id, version: before.version } : input
-      const summary = before && !restoreClient ? 'Edit client ' + this.label(before) : [
-        (restoreClient ? 'Restore client: ' : 'Add client ') + fields.name, fields.kind, fields.email && 'Email ' + fields.email,
+      if (before && mode !== 'direct') {
+        // Pin the reviewed client. Chat can add details, never clear omitted
+        // fields or replace the client's existing notes.
+        const change: Change = { ...input, command: 'client-edit', id: before.id, version: before.version, name: before.name }
+        const fields = clientFields(change)
+        const note = fields.notes === before.notes ? '' : fields.notes
+        const saved = clientFields({
+          name: before.name, kind: fields.kind || before.kind, followUp: fields.followUp || before.followUp,
+          email: fields.email || before.email, phone: fields.phone || before.phone,
+          notes: [before.notes, note].filter(Boolean).join('\n'),
+        })
+        const kind = (value: string) => value ? value[0]!.toUpperCase() + value.slice(1) : '(none)'
+        const followUp = (day: string) => day ? when(day) : '(none)'
+        const details = [
+          changed('Type', kind(before.kind), kind(saved.kind)),
+          changed('Email', before.email || '(none)', saved.email || '(none)'),
+          changed('Phone', before.phone || '(none)', saved.phone || '(none)'),
+          changed('Follow-up', followUp(before.followUp), followUp(saved.followUp)),
+          note && 'Add note: ' + note,
+        ].filter(Boolean)
+        const restoreClient = before.deletedAt ? true : undefined
+        const heading = (restoreClient ? 'Restore client: ' : 'Update client ') + before.name
+        if (!restoreClient && !details.length) return { change, summary: heading + ' · Already up to date', apply: () => before }
+        return { change, restoreClient, summary: [heading, ...details].join(' · '), apply: () => {
+          const client = this.saveClient(saved, before)
+          if ('name' in client) this.reofferRequests(client, restoreClient ? undefined : before.version)
+          return client
+        } }
+      }
+
+      const fields = clientFields({ ...before, ...input })
+      const summary = before ? 'Edit client ' + this.label(before) : [
+        'Add client ' + fields.name, fields.kind, fields.email && 'Email ' + fields.email,
         fields.phone && 'Phone ' + fields.phone, fields.notes && 'Notes ' + fields.notes,
         fields.followUp && 'Follow up ' + when(fields.followUp),
       ].filter(Boolean).join(' · ')
-      const saved = before && restoreClient ? clientFields({
-        name: before.name, kind: fields.kind || before.kind, followUp: fields.followUp || before.followUp,
-        email: fields.email || before.email, phone: fields.phone || before.phone,
-        notes: fields.notes === before.notes ? before.notes : [before.notes, fields.notes].filter(Boolean).join('\n'),
-      }) : fields
-      const newClient = !before && mode === 'proposal' ? !this.named(fields.name)?.active : undefined
-      return { change, summary, newClient, restoreClient, apply: () => {
-        const client = this.saveClient(saved, before)
-        if ('name' in client && (!before || restoreClient || fullName(before.name) !== fullName(client.name))) this.reofferDeals(client)
+      return { change: input, summary, newClient: mode === 'proposal' ? true : undefined, apply: () => {
+        const client = this.saveClient(fields, before)
+        if ('name' in client && (!before || fullName(before.name) !== fullName(client.name))) this.reofferRequests(client)
         return client
       } }
     }
@@ -499,7 +537,7 @@ class Store {
             : client.deletedAt ? this.update(client, { deletedAt: null }) : client
           this.rememberCurrency(fields.currency)
           const deal = this.insert('d', { ...fields, client: owner.id })
-          if ((!client || client.deletedAt) && 'name' in owner) this.reofferDeals(owner)
+          if ((!client || client.deletedAt) && 'name' in owner) this.reofferRequests(owner)
           return deal
         } }
     }
@@ -530,7 +568,7 @@ class Store {
           throw new DealsError('Restore the client first.')
         return { change, summary: 'Restore ' + name, apply: () => {
           const restored = this.update(before, { deletedAt: null })
-          if ('name' in restored) this.reofferDeals(restored)
+          if ('name' in restored) this.reofferRequests(restored)
           return restored
         } }
     }
@@ -599,10 +637,8 @@ class Store {
   private staleReason({ change, summary, newClient, restoreClient }: Request) {
     if (change.command === 'export') return summary === exportSummary ? undefined : 'Exports now include contact details.'
     if (change.command === 'client-add' || (change.command === 'add' && newClient)) {
-      // Only a proposal made with an existing namesake can intentionally add another.
-      if (newClient === false) return
       const matches = this.named(change.command === 'client-add' ? change.name : change.client)
-      if (matches?.active) return 'A client with this name now exists.'
+      if (matches?.active.length) return 'A client with this name now exists.'
       if (matches?.trash.length) return 'A client with this name is in Trash.'
       return
     }
@@ -617,7 +653,7 @@ class Store {
     if (row.deletedAt && !restoring) return subject + ' is in the trash.'
     if (restoring && !row.deletedAt) return subject + ' was already restored.'
     if (row.version !== change.version) return subject + ' changed after the request.'
-    if (restoreClient && this.named(String(row.name))?.active) return 'A client with this name now exists.'
+    if (restoreClient && this.named(String(row.name))?.active.length) return 'A client with this name now exists.'
     if (change.command === 'client-delete' && this.hasDeals(target)) return 'This client now has deals.'
     if (typeof row.client === 'string' && !this.activeClient(row.client)) return 'The client is in the trash.'
   }
@@ -651,7 +687,9 @@ class Store {
         throw new DealsError('The export now includes contact details. Cancel this request and review a new one.')
       throw new DealsError('This record changed after the request. Cancel it and ask again.')
     }
-    return this.prepare(request.change, request.restoreClient ? 'restore-client' : request.newClient ? 'proposal' : 'direct').apply()
+    const mode = request.restoreClient ? 'restore-client'
+      : request.newClient || request.change.command === 'client-edit' ? 'proposal' : 'direct'
+    return this.prepare(request.change, mode).apply()
   }
 
   take(key: string) {

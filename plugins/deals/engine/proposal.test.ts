@@ -53,20 +53,41 @@ test('a matching full name reuses one client and a changed proposal needs fresh 
   assert.equal(clients().length, 2)
 })
 
-test('approving a deal blocks a duplicate client request and re-offers other deals for that client', t => {
+test('approving a deal re-offers client details and other deals for the same client', t => {
   const { home, propose, pending, approve, clients } = fixture(t)
-  const client = deals(home, { command: 'propose', change: { command: 'client-add', name: '  Vans ' } })
+  const client = deals(home, { command: 'propose', change: { command: 'client-add', name: '  Vans ', email: 'v@vans.test' } })
   const first = propose('Vans', 'Post 1')
   const second = propose('VANS', 'Post 2')
   const saved = approve(first.id)
   assert.throws(() => approve(client.id))
   assert.throws(() => approve(second.id))
-  assert.ok(pending().find(r => r.id === client.id)?.stale)
+  const update = pending().find(r => r.change.command === 'client-edit')!
+  assert.equal(update.summary, 'Update client Vans · Email (none) → v@vans.test')
+  deals(home, { command: 'approve', id: update.id })
   const updated = pending().find(r => r.change.command === 'add')!
   assert.equal(approve(updated.id).client, saved.client)
   assert.equal(clients().length, 1)
   const detail = deals(home, { command: 'client', id: saved.client }) as ClientDetail
+  assert.equal(detail.email, 'v@vans.test')
   assert.equal(detail.deals.length, 2)
+})
+
+test('chat updates an exact existing client without duplicating it or dropping saved details', t => {
+  const { home, clients, pending } = fixture(t)
+  const vans = deals(home, { command: 'client-add', name: 'Vans Studio', email: 'old@vans.test',
+    phone: '123', notes: 'Original note', kind: 'company', followUp: '2027-01-15' }) as Client
+  const { id } = deals(home, { command: 'propose', change: {
+    command: 'client-add', name: '  VANS   studio ', email: 'v@vans.test', notes: 'Prefers calls' } })
+  assert.equal(pending()[0]?.summary, 'Update client Vans Studio · Email old@vans.test → v@vans.test · Add note: Prefers calls')
+  deals(home, { command: 'approve', id })
+  assert.deepEqual(clients().map(c => c.id), [vans.id])
+  const saved = deals(home, { command: 'client', id: vans.id }) as ClientDetail
+  assert.equal(saved.name, vans.name)
+  assert.equal(saved.email, 'v@vans.test')
+  assert.equal(saved.notes, 'Original note\nPrefers calls')
+  assert.equal(saved.kind, vans.kind)
+  assert.equal(saved.phone, vans.phone)
+  assert.equal(saved.followUp, vans.followUp)
 })
 
 test('restoring the selected client and saving the deal succeed or roll back together', t => {
@@ -102,4 +123,19 @@ test('a client proposal restores the original record with its history and the su
   assert.equal(saved.email, change.email)
   assert.equal(saved.phone, change.phone)
   assert.equal(saved.notes, ghost.notes + '\n' + change.notes)
+})
+
+test('the restore preview shows each replacement and distinguishes the note being appended', t => {
+  const { home, pending } = fixture(t)
+  const ghost = deals(home, { command: 'client-add', name: 'Ghost', kind: 'person', email: 'old@ghost.test',
+    phone: '111', notes: 'Keep this', followUp: '2027-01-15' }) as Client
+  deals(home, { command: 'client-delete', id: ghost.id, version: ghost.version })
+  deals(home, { command: 'propose', change: { command: 'client-add', name: 'Ghost', kind: 'company',
+    email: 'new@ghost.test', phone: '222', notes: 'Prefers calls', followUp: '2027-02-15' } })
+  const summary = pending()[0]!.summary
+  assert.match(summary, /Type Person → Company/)
+  assert.match(summary, /Email old@ghost\.test → new@ghost\.test/)
+  assert.match(summary, /Phone 111 → 222/)
+  assert.match(summary, /Follow-up Fri, Jan 15(, 2027)? → Mon, Feb 15(, 2027)?/)
+  assert.match(summary, /Add note: Prefers calls/)
 })
