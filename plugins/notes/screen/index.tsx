@@ -13,6 +13,7 @@ export type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>;
   at: string; busy: boolean; Editor: EditorComponent;
   refresh(): Promise<void>;
+  setNotice(text: string): void;
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
 };
 const views = ["Active", "Pinned", "Archived", "Trash"] as const;
@@ -24,7 +25,7 @@ const empty = {
   Trash: ["Trash is empty", "Notes you delete can be restored here."],
 };
 
-export default function Notes({ run, target, openLink, reveal: revealFile, at, refresh, change, busy, Editor }: ScreenProps) {
+export default function Notes({ run, target, openLink, reveal: revealFile, at, refresh, change, busy, setNotice, Editor }: ScreenProps) {
   const [view, setView] = useState<View>("Active");
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState("");
@@ -47,9 +48,11 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
   const words = query.trim();
 
   function confirm(text: string, undo?: () => void) {
+    setNotice("");
     showNotice({ text, undo });
   }
   function report(text: string) {
+    setNotice("");
     showNotice({ text, error: true });
   }
   function update(job: () => Promise<unknown>) {
