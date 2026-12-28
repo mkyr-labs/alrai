@@ -138,6 +138,12 @@ app.once("browser-window-created", (_, win) => {
     await click(".forget");
     await click("dialog .danger");
     await wait("!document.querySelector('dialog,.forget')");
+    await click(".rail [aria-label=Home]");
+    await send("Nike paid me €500 today", 5);
+    await wait("!document.querySelector('.progress') && document.querySelector('.plugin-summary')?.innerText.includes('Nike')");
+    assert.equal(await evaluate("document.querySelectorAll('.overview .approval').length"), 1);
+    await click(".overview .approval .primary");
+    await wait("!document.querySelector('.approval')");
     await checkKeyPrivacy();
     app.quit();
   }

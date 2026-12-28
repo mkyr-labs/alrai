@@ -22,7 +22,18 @@ const server = createServer(async (req, res) => {
   for await (const chunk of req) body += chunk;
   const input = JSON.parse(body);
   const prompt = input.messages.at(-1).content;
-  const { context, known, message } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  const { context, known, message, tools } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+  if (message === "Nike paid me €500 today") {
+    if (!input.response_format) assert(tools.some((t: { plugin: string; command: string }) => t.plugin === "money" && t.command === "add"));
+    const content = input.response_format ? JSON.stringify({
+      type: "statement", operation: "remember", facts: [{
+        quote: message, text: "Nike paid me €500", kind: "income", action: "new", about: "map:business/finance/income",
+        person: "Nike", amount: "500", currency: "EUR", when: "today",
+      }],
+    }) : '[PLUGIN]{"plugin":"money","command":"add","args":{"direction":"in","amount":"500","currency":"EUR","party":"Nike"}}';
+    res.end(JSON.stringify({ choices: [{ message: { content } }] }));
+    return;
+  }
   // Only the extraction prompt assigns numbered IDs for replaces and usedFacts.
   const previous = input.response_format ? known[0] : context.facts[0];
   const day = message.match(/\d+(?:st|th)/)?.[0];
@@ -75,16 +86,19 @@ try {
   const cli = async (...args: string[]) => JSON.parse(await run([...args, "--json"]));
   const session = join(desktop, "chat", readdirSync(join(desktop, "chat"))[0]);
   const transcript = readFileSync(session, "utf8").trim().split("\n").map(line => JSON.parse(line));
-  assert.equal(transcript.length, 4);
+  assert.equal(transcript.length, 5);
   // Both proposals were announced once. Only the correction is still pending in the window.
-  assert.deepEqual(transcript.map(t => Boolean(t.notice)), [true, true, false, false]);
-  for (const turn of transcript.slice(2)) assert.equal(turn.answer, "Pit wants invoices on the 15th");
+  assert.deepEqual(transcript.map(t => Boolean(t.notice)), [true, true, false, false, false]);
+  for (const turn of transcript.slice(2, 4)) assert.equal(turn.answer, "Pit wants invoices on the 15th");
   for (const child of ["clients", "finance", "projects"]) await cli("map", "set", "business/" + child, "");
   for (const [i, turn] of transcript.entries()) {
     const reply = await cli("chat", turn.user);
     assert.equal(reply.answer, [turn.answer, turn.notice].filter(Boolean).join("\n"));
     if (!i) await cli("memory", "accept", (await cli("memory", "suggestions"))[0].id);
   }
+  const payments = await cli("money", "pending");
+  assert.equal(payments.length, 1);
+  await cli("money", "approve", payments[0].id);
   const facts = await cli("memory", "show");
   assert.equal(facts[0].text, "Pit wants invoices on the 15th");
   assert.equal(facts[1].text, "Pit wants invoices on the 1st");
@@ -94,11 +108,17 @@ try {
     pages: (await cli("map", "list")).map(({ address, text }: { address: string; text: string }) => [address, text]),
     facts: (await cli("memory", "show")).map(({ text, validUntil }: { text: string; validUntil: string }) => [text, validUntil]),
     pending: await cli("memory", "suggestions"),
+    money: (await cli("money", "list")).map(({ id, ...entry }: { id: string }) => entry),
+    requests: await cli("money", "pending"),
   });
   const expected = await state();
+  assert.equal(expected.money.length, 1);
+  assert.equal(expected.money[0].party, "Nike");
+  assert.equal(expected.money[0].amount, "500.00");
+  assert.deepEqual(expected.requests, []);
   process.env.ALRAI_HOME = desktop;
   assert.deepEqual(await state(), expected);
-  console.log("Desktop and CLI agree after setup, chat, approval, correction and forget.");
+  console.log("Desktop and CLI agree after setup, chat, approval, correction, forget and a Money payment.");
 } finally {
   server.close();
   rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
