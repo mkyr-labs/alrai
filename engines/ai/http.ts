@@ -2,7 +2,7 @@ import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completio
 import { anthropicMessagesApi } from '@earendil-works/pi-ai/api/anthropic-messages.lazy'
 import { apiProviders, type ApiId, type ModelNames } from './catalog.ts'
 import type { Provider } from './index.ts'
-import { registry } from './pi.ts'
+import { collect, registry } from './pi.ts'
 
 const endpoints = {
   openai: 'https://api.openai.com/v1',
@@ -52,9 +52,11 @@ export function apiProvider(id: ApiId, names: ModelNames, key: string, onRejecte
   return httpProvider(id, names, endpoints[id], headers(id, key), key, onRejected)
 }
 
+export const localModel = () => process.env.ALRAI_LOCAL_MODEL || 'Qwen3.5-4B-Q4_K_M'
+
 export function localProvider(
   server = process.env.ALRAI_LOCAL_URL || 'http://127.0.0.1:9931',
-  model = process.env.ALRAI_LOCAL_MODEL || 'Qwen3.5-4B-Q4_K_M'
+  model = localModel()
 ): Provider {
   const port = /^http:\/\/127\.0\.0\.1(?::(\d{1,5}))?(?:\/v1)?\/?$/.exec(server)
   if (!port || (port[1] && (Number(port[1]) < 1 || Number(port[1]) > 65535))) {
@@ -84,11 +86,11 @@ function httpProvider(id: ApiId | 'local', names: ModelNames, base: string, auth
   const models = registry(id, names, anthropic ? 'anthropic-messages' : 'openai-completions',
     base, anthropic ? anthropicMessagesApi() : openAICompletionsApi(), maxTokens)
   return {
-    async complete(task, prompt, schema, signal) {
+    async complete(task, prompt, schema, signal, onText) {
       const timeout = AbortSignal.timeout(90_000)
       const stop = signal ? AbortSignal.any([signal, timeout]) : timeout
       let status = 0
-      const result = await models.complete(models.getModel(id, names[task])!, {
+      const result = await collect(models.stream(models.getModel(id, names[task])!, {
         systemPrompt: local && task === 'chat'
           ? 'For a new detail, acknowledge it briefly. You may request listed plugin commands as instructed. Only report an action as complete when its result confirms success. A queued change is still awaiting approval. Never promise actions outside the listed commands.'
           : undefined,
@@ -126,7 +128,7 @@ function httpProvider(id: ApiId | 'local', names: ModelNames, base: string, auth
           }
           return local ? localStream(response) : response
         },
-      }).catch(() => undefined)
+      }), task === 'chat' ? onText : undefined, key ? [key] : []).catch(() => undefined)
       signal?.throwIfAborted()
       if (!local) checkApiStatus(status, onRejected)
       const name = local ? 'Local model' : apiProviders[id].name

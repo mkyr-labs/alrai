@@ -3,7 +3,7 @@ import { openAIResponsesApi } from '@earendil-works/pi-ai/api/openai-responses.l
 import type { OAuthCredential } from '@earendil-works/pi-ai'
 import { credentialFile, type Protection } from './credentials.ts'
 import { exchange, Expired, ineligible, reconnect, type Interaction } from './signin.ts'
-import { registry } from './pi.ts'
+import { collect, registry } from './pi.ts'
 import type { Provider } from './index.ts'
 import { planLimit, type ModelNames } from './catalog.ts'
 
@@ -125,7 +125,7 @@ export function chatGPT(home: string, encryption?: Protection) {
     },
     provider(preferred: Partial<ModelNames>): Provider {
       return {
-        async complete(task, prompt, schema, signal) {
+        async complete(task, prompt, schema, signal, onText) {
           signal?.throwIfAborted()
           const session = await store.locked(current)
           const names = select(session.choices, preferred)
@@ -134,7 +134,7 @@ export function chatGPT(home: string, encryption?: Protection) {
           let completed = false
           let unauthorized = false
           let problem = ''
-          const result = await models.complete(models.getModel('openai', names[task])!, {
+          const result = await collect(models.stream(models.getModel('openai', names[task])!, {
             messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
           }, {
             signal: stop, apiKey: 'transport', env: {}, maxRetries: 0, cacheRetention: 'none',
@@ -142,7 +142,8 @@ export function chatGPT(home: string, encryption?: Protection) {
               // The plan route rejects API-only parameters such as max_output_tokens.
               const { model, input } = payload as Record<string, unknown>
               const text = schema ? { format: { type: 'json_schema', name: 'memory', strict: true, schema } } : undefined
-              return { model, input, stream: true, store: false, text }
+              const reasoning = task === 'chat' ? { effort: 'low' } : undefined
+              return { model, input, stream: true, store: false, text, reasoning }
             },
             async fetch(url, init) {
               if (String(url) !== base + '/responses' || init?.method !== 'POST' || !store.exists()) throw new Error()
@@ -162,7 +163,7 @@ export function chatGPT(home: string, encryption?: Protection) {
               if (event.type === 'response.failed' || event.type === 'error')
                 problem = failure(0, event.response?.error?.code ?? event.code)
             },
-          }).catch(() => undefined)
+          }), task === 'chat' ? onText : undefined, [session.access, session.refresh]).catch(() => undefined)
           if (unauthorized) {
             // A different process may have refreshed or signed out during the request.
             await store.locked(async () => {

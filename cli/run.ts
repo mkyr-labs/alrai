@@ -5,7 +5,7 @@ import { runContent, help as contentHelp } from '@alrai/content/cli'
 import { runDeals } from '@alrai/deals/cli'
 import { runMoney, help as moneyHelp } from '@alrai/money/cli'
 import { account } from './login.ts'
-import type { Provider } from '@alrai/ai'
+import { modelStatus, type Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
 import { Memory } from '@alrai/memory'
 import { dataHome, label, localDay, mapPath, now, readPage, setClock, writePage } from '@alrai/kit'
@@ -42,7 +42,13 @@ function required(value: string | undefined, what: string) {
 export async function run(args: string[], provider?: Provider, onReply?: (reply: string) => void) {
   const json = args.includes('--json')
   const [command, sub, arg, value, ...other] = args.filter(v => v !== '--json')
-  if (!command || command === '--help' || command === 'help') return help
+  if (!command || command === '--help' || command === 'help') {
+    const status = await modelStatus().catch(() => undefined)
+    if (!status) return help + '\nModel settings unavailable.'
+    const { id, names } = status
+    return help + '\nAI provider ' + id + (names ? ' · Chat ' + names.chat + ' · Memory ' + names.memory :
+      id === 'chatgpt' ? ' · Sign in to see models.' : '')
+  }
   const home = dataHome()
   if (command === 'login' || command === 'logout') {
     if ((sub !== 'chatgpt' && sub !== 'openrouter') || arg !== undefined) throw new Error(help)
@@ -134,7 +140,10 @@ export async function run(args: string[], provider?: Provider, onReply?: (reply:
         memory.refresh(true)
         return output({ rebuilt: true }, 'Lookup index rebuilt.')
       case 'clock':
-        if (!sub || sub === 'set' || sub === 'reset') return output({ now: now(home) }, now(home))
+        if (!sub || sub === 'set' || sub === 'reset') {
+          const at = now(home)
+          return output({ now: at }, localDay(at) + ' ' + new Date(at).toTimeString())
+        }
     }
     throw new Error(help)
   } finally {

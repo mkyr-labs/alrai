@@ -1,6 +1,6 @@
 import {
   createAssistantMessageEventStream, createModels, createProvider,
-  type Api, type AssistantMessage, type Model, type ProviderStreams, type StreamOptions,
+  type Api, type AssistantMessage, type AssistantMessageEventStream, type Model, type ProviderStreams, type StreamOptions,
 } from '@earendil-works/pi-ai'
 import type { ModelNames } from './catalog.ts'
 import type { Provider, Task } from './index.ts'
@@ -20,6 +20,27 @@ export function registry(id: string, names: ModelNames, api: Api, baseUrl: strin
     auth: { apiKey: { name: id, resolve: async () => ({ auth: {} }) } },
   }))
   return models
+}
+
+// Only visible text deltas reach the UI. Hold back any possible start
+// of a transport secret, even across chunks. The final result is still
+// subject to each provider's completion and error checks.
+export async function collect(stream: AssistantMessageEventStream, onText?: (text: string) => void, secrets: string[] = []) {
+  if (onText) {
+    let text = ''
+    for await (const event of stream) {
+      if (event.type !== 'text_delta') continue
+      text += event.delta
+      if (secrets.some(secret => {
+        if (!secret) return false
+        if (text.includes(secret.slice(0, 8))) return true
+        for (let n = 1; n < 8; n++) if (text.endsWith(secret.slice(0, n))) return true
+        return false
+      })) continue
+      onText(text)
+    }
+  }
+  return stream.result()
 }
 
 // The installed clients return one final answer. Adapt that answer to pi's event protocol.

@@ -6,8 +6,8 @@ import childProcess from 'node:child_process'
 import { dataHome } from '../../kit/files.ts'
 import { chatGPT } from './chatgpt.ts'
 import { credentialFile } from './credentials.ts'
-import { apiProvider, localProvider } from './http.ts'
-import { apiProviders, isApi } from './catalog.ts'
+import { apiProvider, localModel, localProvider } from './http.ts'
+import { apiProviders, isApi, type ModelNames } from './catalog.ts'
 import { installedProvider } from './pi.ts'
 import { findProgram } from './install.ts'
 
@@ -19,7 +19,7 @@ export { installed } from './install.ts'
 export type Task = 'chat' | 'memory'
 
 export interface Provider {
-  complete(task: Task, prompt: string, schema?: object, signal?: AbortSignal): Promise<string>
+  complete(task: Task, prompt: string, schema?: object, signal?: AbortSignal, onText?: (text: string) => void): Promise<string>
 }
 
 // Pass only the active login location and normal OS paths. No project API keys.
@@ -29,17 +29,33 @@ function environment(config: string) {
      /^(path|systemroot|windir|comspec|pathext|temp|tmp|tmpdir|home|userprofile|localappdata|appdata|lang)$/i.test(key)))) as Record<string, string>
 }
 
+const overrides = () => ({ chat: process.env.ALRAI_CHAT_MODEL, memory: process.env.ALRAI_MEMORY_MODEL })
+const configured = (defaults: ModelNames) => ({
+  chat: process.env.ALRAI_CHAT_MODEL || defaults.chat,
+  memory: process.env.ALRAI_MEMORY_MODEL || defaults.memory
+})
+const codexModels = { chat: 'gpt-6.1-terra', memory: 'gpt-6-luna' }
+
+// Show the CLI selection without starting a provider or refreshing a sign-in.
+export async function modelStatus() {
+  const id = process.env.ALRAI_PROVIDER || 'claude'
+  if (id === 'chatgpt') {
+    const options = await chatGPT(dataHome()).options(overrides())
+    return { id, names: options?.names }
+  }
+  const defaults = isApi(id) ? apiProviders[id] : id === 'claude' ? apiProviders.anthropic : id === 'codex' ? codexModels :
+    id === 'local' ? { chat: localModel(), memory: localModel() } : undefined
+  return { id, names: defaults && configured(defaults) }
+}
+
 export function selectedProvider(): Provider {
   const id = process.env.ALRAI_PROVIDER || 'claude'
   if (id === 'chatgpt') {
-    return chatGPT(dataHome()).provider({ chat: process.env.ALRAI_CHAT_MODEL, memory: process.env.ALRAI_MEMORY_MODEL })
+    return chatGPT(dataHome()).provider(overrides())
   }
   if (isApi(id)) {
     const defaults = apiProviders[id]
-    const names = {
-      chat: process.env.ALRAI_CHAT_MODEL || defaults.chat,
-      memory: process.env.ALRAI_MEMORY_MODEL || defaults.memory,
-    }
+    const names = configured(defaults)
     const key = process.env[defaults.env]?.trim() ?? ''
     if (id === 'openrouter' && !key) {
       const file = credentialFile(dataHome(), 'openrouter')
@@ -71,10 +87,7 @@ function cleanup(dir: string) {
   }
 }
 
-export function claudeProvider(models = {
-  chat: process.env.ALRAI_CHAT_MODEL || 'claude-sonnet-5-6',
-  memory: process.env.ALRAI_MEMORY_MODEL || 'claude-haiku-5-5'
-}): Provider {
+export function claudeProvider(models = configured(apiProviders.anthropic)): Provider {
   return installedProvider('claude', models, async (task, prompt, schema, signal) => {
     const program = await findProgram('claude')
     signal?.throwIfAborted()
@@ -111,10 +124,7 @@ export function claudeProvider(models = {
   })
 }
 
-export function codexProvider(models = {
-  chat: process.env.ALRAI_CHAT_MODEL || 'gpt-6.1-terra',
-  memory: process.env.ALRAI_MEMORY_MODEL || 'gpt-6-luna'
-}): Provider {
+export function codexProvider(models = configured(codexModels)): Provider {
   const client = new Codex({
     env: environment('CODEX_HOME'),
     configOverrides: ['mcp_servers={}', 'features.shell_tool=false', 'features.apps=false',

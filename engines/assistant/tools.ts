@@ -25,16 +25,17 @@ function parseCommand(text: string) {
 
 // The same protocol works with text-only providers. An ordinary reply costs
 // no extra calls. Only read results or errors can lead to another model step.
-export async function reply(ai: Provider, prompt: object, session: string, turn: string, signal?: AbortSignal, tools?: PluginTools) {
+export async function reply(ai: Provider, prompt: object, session: string, turn: string, signal?: AbortSignal, tools?: PluginTools,
+  onText?: (text: string) => void) {
   let ran = false
   const answer = (draft: string) => ({ draft: draft.includes(marker) && !sensitive(draft) ? invalid : draft, ran })
-  if (!tools?.catalog.length) return answer(await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal))
+  if (!tools?.catalog.length) return answer(await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal, onText))
   const rules = instruction.replace('Use no tools.', choose)
   const results: object[] = []
   let lastError = ''
   for (let step = 0; step < 5; step++) {
     const input = JSON.stringify({ tools: tools.catalog, ...prompt, results })
-    const draft = await ai.complete('chat', rules + input, undefined, signal)
+    const draft = await ai.complete('chat', rules + input, undefined, signal, onText)
     if (!draft.includes(marker) || sensitive(draft)) return answer(draft)
     if (step === 4) break
     const pending = new Set<string>()
