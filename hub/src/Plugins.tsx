@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
+import { Component, lazy, Suspense, useLayoutEffect, useMemo, type ComponentType, type ReactNode } from "react";
 import type { Snapshot } from "../shared";
 import type { Hub } from "./model";
 import { Editor } from "./Review";
@@ -25,7 +25,8 @@ type Module<T> = { default: ComponentType<T> };
 function components<T>(files: Record<string, () => Promise<Module<T>>>) {
   return new Map(Object.entries(files).map(([file, load]) => [file.split("/").at(-3), lazy(load)]));
 }
-const screens = components(import.meta.glob<Module<Props>>("../../plugins/*/screen/index.tsx"));
+type View = { setView(label: string): void };
+const screens = components(import.meta.glob<Module<Props & View>>("../../plugins/*/screen/index.tsx"));
 const reviews = components(import.meta.glob<Module<Props & { item: Pending["item"] }>>("../../plugins/*/screen/Review.tsx"));
 
 // A failed lazy import or screen render must leave the rest of the hub usable.
@@ -43,14 +44,15 @@ class PluginBoundary extends Component<{ name: string; children: ReactNode }> {
   }
 }
 
-export function PluginScreen({ hub, plugin }: { hub: Hub; plugin: Plugin }) {
+export function PluginScreen({ hub, plugin, setView }: { hub: Hub; plugin: Plugin } & View) {
   const props = usePlugin(hub, plugin.id);
+  useLayoutEffect(() => () => setView(""), [setView]);
   const Screen = screens.get(plugin.id);
   if (!Screen) return <section className="card placeholder">Couldn’t open {plugin.name}.</section>;
   if (props.calendar && hub.data.planError) return <section className="card placeholder">
     <p>{hub.data.planError}</p><button className="btn" onClick={hub.refresh}>Try again</button>
   </section>;
-  return <PluginBoundary name={plugin.name}><Screen {...props} /></PluginBoundary>;
+  return <PluginBoundary name={plugin.name}><Screen {...props} setView={setView} /></PluginBoundary>;
 }
 
 export function PluginReview({ hub, request }: { hub: Hub; request: Pending }) {

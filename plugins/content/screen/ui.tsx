@@ -8,6 +8,7 @@ export type ScreenProps = {
   refresh(): Promise<void>;
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
   setNotice(text: string, undo?: () => void): void;
+  setView(label: string): void;
   Editor: ComponentType<{
     title: string; submit: string; children: ReactNode; save(): Promise<void>;
     close(): void; disabled?: boolean; dirty?: boolean; danger?: boolean;

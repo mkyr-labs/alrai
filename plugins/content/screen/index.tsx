@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useState } from "react";
 import { displayDate, localDay } from "@alrai/kit/day";
 import type { Change, ChangeResult, Period, Piece } from "../content";
 import { Calendar } from "./Calendar";
@@ -14,8 +14,9 @@ const saved = {
   "script-write": "Script saved.",
 };
 
-export default function ContentStudio({ run, at, refresh, setNotice, busy, change, Editor }: ScreenProps) {
-  const [view, setView] = useState<View>("Ideas");
+export default function ContentStudio({ run, at, refresh, setNotice, setView, busy, change, Editor }: ScreenProps) {
+  const [view, setTab] = useState<View>("Ideas");
+  useLayoutEffect(() => setView(view), [view, setView]);
   const [selected, focus] = useState("");
   const [action, open] = useState<Action>();
   const [query, search] = useState("");
@@ -54,7 +55,7 @@ export default function ContentStudio({ run, at, refresh, setNotice, busy, chang
     });
   }, [rows, query, ideas, active]);
   function navigate(next: View) {
-    setView(next);
+    setTab(next);
     focus("");
     search("");
     setFilter("");

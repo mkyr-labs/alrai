@@ -84,6 +84,7 @@ type ScreenProps = {
   refresh(): Promise<void>
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>
   setNotice(text: string, undo?: () => void): void
+  setView(label: string): void
   Editor: React.ComponentType<{
     title: string, submit: string, children: React.ReactNode, save(): Promise<void>,
     close(): void, disabled?: boolean, dirty?: boolean, danger?: boolean
@@ -98,6 +99,10 @@ that command. Never run changes on mount or from model output. Use
 saving, refresh the hub and report success or failure. Use `busy` to disable
 buttons. `Editor` handles form errors and closing. After a successful
 `run` in its `save` callback, call `refresh()` and `setNotice(...)`.
+In the main screen, call `setView(label)` when the active tab changes to show a
+short name after the plugin name in the top bar. Pass an empty string to clear
+it. The hub clears it on exit. Review cards do not receive this prop.
+
 Reload your screen’s own data as needed. Never import hub code, use
 `window.alrai`, or reach into another plugin.
 
