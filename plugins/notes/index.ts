@@ -1,0 +1,75 @@
+import manifest from './plugin.json' with { type: 'json' }
+import { open, prepare, type Change, type Note, type Summary } from './engine/markdown.ts'
+import { apply, list, pending, propose, take, withNotes, type Filters, type Request } from './engine/store.ts'
+
+export { manifest }
+export type { Change, Filters, Note, Request, Summary }
+type List = Filters & ({ command: 'list' } | { command: 'search', query: string })
+type Read = { command: 'read', id: string, trash?: boolean }
+type Input = Read | List | Change | { command: 'pending' } | { command: 'propose', change: Change }
+  | { command: 'approve' | 'cancel', id: string }
+
+function validate(input: Input, changeOnly = false) {
+  if (!input || !Object.hasOwn(manifest.commands, input.command)) throw new Error('Unknown Notes command.')
+  const spec = manifest.commands[input.command]
+  if (changeOnly && !(spec.tool && spec.requiresApproval)) throw new Error('Choose a note change to propose.')
+  const fields: Record<string, { type: string }> = spec.arguments
+  const args: Record<string, unknown> = input
+  for (const key of spec.required) {
+    if (args[key] === undefined || args[key] === '') throw new Error(key === 'version'
+      ? 'Read the note and include its version.' : 'Provide ' + key + '.')
+  }
+  for (const [key, value] of Object.entries(input)) {
+    if (key === 'command') continue
+    if (!Object.hasOwn(fields, key)) throw new Error('Unknown Notes field: ' + key)
+    if (value === undefined) continue
+    const type = Array.isArray(value) ? 'array' : typeof value
+    if (value === null || type !== fields[key]!.type) throw new Error('Check the value for ' + key + '.')
+  }
+}
+
+function describe(change: Change, title: string) {
+  const name = '“' + title + '”' + (change.command === 'add' ? '' : ' (' + change.id + ')')
+  switch (change.command) {
+    case 'add': return ['Add ' + name, change.tags?.length && 'Tags: ' + change.tags.join(', '), change.text].filter(Boolean).join('\n')
+    case 'edit': return ['Edit ' + name, change.title && 'New title: ' + change.title,
+      change.text === undefined ? '' : change.text ? 'Replace all text with:\n' + change.text : 'Clear all text.'].filter(Boolean).join('\n')
+    case 'append': return 'Append to ' + name + '\n' + change.text
+    case 'pin': return (change.pinned === false ? 'Unpin ' : 'Pin ') + name
+    case 'archive': return (change.archived === false ? 'Unarchive ' : 'Archive ') + name
+    case 'tag': return (change.remove ? 'Remove “' + change.tag + '” from ' : 'Add “' + change.tag + '” to ') + name
+    case 'delete': return 'Move ' + name + ' to the trash'
+    case 'restore': return 'Restore ' + name + ' from the trash'
+  }
+}
+
+export function notes(home: string, input: List): Summary[]
+export function notes(home: string, input: Read | Change | { command: 'approve', id: string }): Note
+export function notes(home: string, input: { command: 'propose', change: Change }): Request
+export function notes(home: string, input: { command: 'pending' }): Request[]
+export function notes(home: string, input: { command: 'cancel', id: string }): { cancelled: string }
+export function notes(home: string, input: Input) {
+  validate(input)
+  if (input.command === 'read') return open(home, input.id, input.trash).note
+  if (input.command === 'pending') return pending(home)
+  return withNotes(home, db => {
+    switch (input.command) {
+      case 'list': return list(home, db, input)
+      case 'search': return list(home, db, input, input.query)
+      case 'propose': {
+        const { change } = input
+        validate(change, true)
+        const { before, note } = prepare(home, change)
+        const target = before ? { ...change, version: before.version } : change
+        return propose(db, target, describe(change, before?.title ?? note.title))
+      }
+      case 'cancel': take(db, input.id); return { cancelled: input.id }
+      case 'approve': {
+        const change = take(db, input.id)
+        validate(change, true)
+        return apply(home, db, prepare(home, change))
+      }
+      default: return apply(home, db, prepare(home, input))
+    }
+  })
+}
