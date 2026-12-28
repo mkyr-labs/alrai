@@ -3,7 +3,7 @@ import { account } from './login.ts'
 import type { Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
 import { Memory } from '@alrai/memory'
-import { dataHome, label, localDay, now, readPage, setClock, writePage } from '@alrai/kit'
+import { dataHome, label, localDay, mapPath, now, readPage, setClock, writePage } from '@alrai/kit'
 
 const help = `alrai chat "message" [--session name]
 alrai login chatgpt | openrouter
@@ -11,14 +11,18 @@ alrai logout chatgpt | openrouter
 alrai memory suggestions | show | profile | episodes | reflect
 alrai memory accept ID ["edited line"] | reject ID | forget ID
 alrai map list | show address | set address "page body" [links...]
-Use full links like map:business/finance/income. Bare names and paths won't work.
+Use links like map:business/finance/income or finance/income. Bare names won't work.
 Create the linked page first so the link resolves. For example
   alrai map set map:business/finance/income "Brand payments"
   alrai map set map:business/finance "Money" map:business/finance/income
 alrai search "words" | links address | index rebuild
-alrai clock [set ISO|reset]
+alrai clock [set ISO|reset] (local time unless you give a time zone)
 ${plannerHelp}
 Use --json for structured results. Simulations require a separate ALRAI_HOME.`
+
+function link(value: string) {
+  return value.includes('/') && !value.includes(':') ? mapPath(value) : value
+}
 
 function required(value: string | undefined, what: string) {
   if (!value) throw new Error('Provide ' + what + '.')
@@ -91,7 +95,7 @@ export async function run(args: string[], provider?: Provider) {
           return output(rows, rows.map(p => p.address + '  ' + p.title).join('\n'))
         }
         if (sub === 'set' && value !== undefined) {
-          const page = writePage(home, required(arg, 'an address'), value, other.length ? other : undefined)
+          const page = writePage(home, required(arg, 'an address'), value, other.length ? other.map(link) : undefined)
           memory.refresh()
           return output(page, 'Saved ' + label(page.address))
         }
@@ -103,7 +107,7 @@ export async function run(args: string[], provider?: Provider) {
         break
       }
       case 'links': {
-        const links = memory.index.links(required(sub, 'an address'))
+        const links = memory.index.links(link(required(sub, 'an address')))
         return output(links, links.map(l => l.address + '  ' + l.title).join('\n'))
       }
       case 'search': {

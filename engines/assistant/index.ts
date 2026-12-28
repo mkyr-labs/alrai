@@ -1,6 +1,6 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { currencyFor, Memory, period, quoted, type Context, type Notes, type Query, type Turn } from '@alrai/memory'
+import { currencyFor, financeNotice, Memory, period, possibleTotal, quoted, type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, safeReply } from './replies.ts'
 import { reply, type PluginTools } from './tools.ts'
@@ -20,18 +20,22 @@ function approval(memory: Memory, facts: Context['facts'], question: string, sub
 function prepareQuery(query: Query, facts: Context['facts'], recent: { user: string }[], at: string) {
   if (!query.request || query.operation === 'remember' || query.operation === 'recall') return
   const question = query.request
-  const total = query.operation === 'income' || query.operation === 'expense'
+  const payments = query.operation === 'income' || query.operation === 'expense'
   const requested = query.subject
-  const referenced = requested && (quoted(question, requested) ||
-    recent.slice(-3).some(t => quoted(t.user, requested)))
-  const contact = facts.find(f => f.person && (quoted(question, f.person) ||
-    f.person.split(' ').some(w => w.length >= 4 && quoted(question, w))))?.person
-  query.subject = referenced ? requested : contact ?? ''
-  if (total && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
-  const range = period(question, at, total)
-  const phrase = total && query.period
+  const referenced = requested && recent.slice(-3).some(t => quoted(t.user, requested))
+  const contacts = [...new Set(facts.flatMap(f => f.person ? [f.person] : []))]
+  const candidates = contacts.filter(name => name.split(' ').some(w => w.length >= 4 && quoted(question, w)))
+  const contact = contacts.find(name => quoted(question, name)) ?? (candidates.length === 1 ? candidates[0] : undefined)
+  const shortName = requested && terms(requested).find(w => w.length >= 4 && quoted(question, w))
+  query.subject = query.scope === 'party' && contact ? contact :
+    requested && quoted(question, requested) ? requested : shortName || contact || (referenced ? requested : '')
+  if (payments && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
+  const range = period(question, at, payments)
+  const phrase = payments && query.period
   const verified = phrase && quoted(question, phrase) ? period(phrase, at, true) : undefined
-  if (total && (range?.from === '' || phrase && !verified?.from)) return 'Which dates should I use?'
+  // A normalized model label (e.g. "Q1 2027") may not be a verbatim
+  // substring. A complete period in the member's question is sufficient.
+  if (payments && (range?.from === '' || !range && phrase && !verified?.from)) return 'Which dates should I use?'
   Object.assign(query, range ?? verified)
 }
 
@@ -42,24 +46,46 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const at = now(memory.home)
   const today = localDay(at)
   const name = session || 's' + today
-  const recent = memory.recent(name, true)
+  const history = memory.recent(name, true)
+  const recent = history.map(({ id, ...turn }) => turn)
   const privateInput = sensitive(message)
   if (privateInput) message = '[Private credential omitted]'
   const context = memory.recall(message, 2000, undefined, recent)
   const ai = provider ?? selectedProvider()
-  const currency = currencyFor(memory.facts())
-  const input = { at, today, context, recent, message, currency }
+  const facts = memory.facts()
+  const currency = currencyFor(facts)
+  const pending = facts.filter(f => f.kind === 'undated' && f.turn === history.at(-1)?.id)
+  for (const f of pending) {
+    if (!context.facts.some(known => known.id === f.id)) context.facts.push(f)
+  }
+  const knownCurrencies = new Set(facts.flatMap(f => f.currency ? [f.currency] : []))
+  const input = { at, today, context, recent, message, currency, pending, knownCurrencies }
   const signal = options?.signal
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const turnId = id('t')
   const draft = await reply(ai, prompt, name, turnId, signal, privateInput ? undefined : options?.tools)
   const privateTurn = privateInput || sensitive(draft)
-  // A total or approval needs the second call's scope and any new
-  // transfers. Never preview an unfiltered or pre-update figure.
+  // Only lookup markers need the second call before there's a reply.
+  // For a suspected sum, give the Finance answer immediately. A verified
+  // payment lookup can then add the individual receipts, never a draft sum.
   const marker = draft.trim()
-  const deferred = !privateTurn && ['[STATUS]', '[INCOME]', '[EXPENSE]'].includes(marker)
+  const lookup = marker === '[INCOME]' || marker === '[EXPENSE]'
+  const unverified = possibleTotal(message, draft, context.facts, at)
+  const deferred = !privateTurn && (lookup || marker === '[STATUS]')
+  // Ranked chat context can omit older receipts for the same topic.
+  // Let the classifier select IDs from the full period, not just top hits.
+  if (lookup) {
+    const range = period(message, at, true)
+    const known = new Set(context.facts.map(f => f.id))
+    for (const f of memory.evidence(memory.mapPages())) {
+      if (known.has(f.id) || f.validFrom > at || f.kind !== 'payment' || f.validUntil) continue
+      const day = localDay(f.validFrom)
+      if (range?.from && day < range.from || range?.until && day > range.until) continue
+      context.facts.push(f)
+    }
+  }
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
-    deferred ? 'I couldn’t verify that.' : safeReply(draft)
+    lookup || unverified ? financeNotice : marker === '[STATUS]' ? 'I couldn’t verify that.' : safeReply(draft)
   signal?.throwIfAborted()
   if (!deferred) options?.onReply?.(answer)
 
@@ -69,17 +95,18 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     notes = await extract(ai, input, signal)
   } catch {
     notes = { facts: [], summary: '' }
-    if (!signal?.aborted) warning = 'I couldn’t check this message for new details.'
+    if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }
   const query = notes.query
+  if (query && lookup) query.operation = marker === '[INCOME]' ? 'income' : 'expense'
   if (query?.operation === 'status' || marker === '[STATUS]') {
-    answer = approval(memory, context.facts, message, query?.subject)
+    // The extraction classifier sometimes mistakes a business status
+    // question for an approval check. Keep an actual answer intact.
+    if (marker === '[STATUS]') answer = notes.facts.length || notes.paymentIssue || notes.missingFact
+      ? 'Understood.' : approval(memory, context.facts, message, query?.subject)
     delete notes.query
   } else if (query) {
-    if ((marker === '[INCOME]' || marker === '[EXPENSE]') &&
-        (query.operation === 'remember' || query.operation === 'recall')) {
-      query.operation = marker === '[INCOME]' ? 'income' : 'expense'
-    }
+    if (query.operation === 'income' || query.operation === 'expense') answer = financeNotice
     const clarification = prepareQuery(query, context.facts, recent, at)
     if (clarification) {
       answer = clarification
