@@ -5,7 +5,8 @@ import { withPlan } from './engine/store.ts'
 
 export type * from './calendar.ts'
 export { manifest }
-export type View = { today: Entry[], items: Entry[], todos: Entry[], pending: Request[] }
+export type View = { today: Entry[], items: Entry[], todos: Entry[], pending: Request[], linked?: Entry }
+type ViewInput = { command: 'view', day?: string, itemId?: string }
 type Read =
   | { command: 'list', from: string, to?: string }
   | { command: 'today' }
@@ -13,7 +14,7 @@ type Read =
   | { command: 'reminders', since?: string, catchUp?: boolean }
 type PublicChange = Change | ({ command: 'add' } & Add) | { command: 'edit', id: string, title: string }
 type Proposal = { command: 'propose', change: PublicChange, session?: string, turn?: string }
-type Input = Read | PublicChange | Decision | { command: 'view', day?: string }
+type Input = Read | PublicChange | Decision | ViewInput
   | { command: 'pending' } | Proposal | { command: 'save', change: Change }
 
 // The manifest's tool fields are flat. The editor and CLI also use the full
@@ -31,7 +32,7 @@ function normalize(input: PublicChange): Change {
 export function planner(home: string, input: Read): Entry[]
 export function planner(home: string, input: PublicChange | { command: 'save', change: Change }): Entry
 export function planner(home: string, input: Decision): Entry | undefined
-export function planner(home: string, input: { command: 'view', day?: string }): View
+export function planner(home: string, input: ViewInput): View
 export function planner(home: string, input: { command: 'pending' }): (Request & { summary: string })[]
 export function planner(home: string, input: Proposal): Request & { reused?: boolean }
 export function planner(home: string, input: Input) {
@@ -45,9 +46,10 @@ export function planner(home: string, input: Input) {
       case 'list': return store.list(input.from, input.to ?? input.from)
       case 'search': return store.search(input.query, today)
       case 'view': {
-        const first = monday((input.day || today).slice(0, 7) + '-01')
+        const linked = input.itemId ? store.get({ id: input.itemId }, today) : undefined
+        const first = monday((linked?.day || input.day || today).slice(0, 7) + '-01')
         return { today: store.list(today, today), items: store.list(first, shift(first, 41)),
-          todos: store.search('', today, true), pending: store.pending() }
+          todos: store.search('', today, true), pending: store.pending(), ...(linked && { linked }) }
       }
       case 'reminders': {
         // Compare instants but construct the due time in the current local zone.

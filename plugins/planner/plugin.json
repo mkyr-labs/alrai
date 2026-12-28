@@ -89,7 +89,10 @@
       "readOnly": true,
       "description": "Read the calendar grid, today, to-dos and pending changes for the desktop.",
       "tool": false, "requiresApproval": false,
-      "arguments": { "day": { "type": "string", "format": "date" } },
+      "arguments": {
+        "day": { "type": "string", "format": "date" },
+        "itemId": { "type": "string", "minLength": 1 }
+      },
       "required": []
     },
     "reminders": {

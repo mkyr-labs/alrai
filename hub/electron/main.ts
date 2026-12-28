@@ -4,6 +4,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { isAbsolute, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
+import { Worker } from "node:worker_threads";
 import { dataHome, id, localDay, now, pathIn, save } from "@alrai/kit";
 import { clockStyle, displayTime, setClockStyle } from "@alrai/kit/day";
 import { bundled } from "./bundled.ts";
@@ -135,6 +136,19 @@ function connect() {
     } catch { console.warn("Could not check reminders. Will retry."); }
   }
   app.once("browser-window-created", (_, win) => win.webContents.once("did-finish-load", remind));
+  if (plugins.schedules.length) app.once("browser-window-created", (_, win) => {
+    win.once("ready-to-show", () => {
+      // Start once after the first paint, independent of subsequent windows.
+      try {
+        const worker = new Worker(join(import.meta.dirname, "schedule.js"), { workerData: { home: memory.home } });
+        worker.on("message", (notice: string) => {
+          for (const window of BrowserWindow.getAllWindows()) window.webContents.send("alrai:notice", notice);
+        });
+        worker.on("error", () => console.warn("Plugin schedules stopped."));
+        app.once("will-quit", () => { void worker.terminate(); });
+      } catch { console.warn("Couldn’t start plugin schedules."); }
+    });
+  });
   const alerts = setInterval(remind, 15_000);
   app.once("will-quit", () => { clearInterval(approvals); clearInterval(alerts); clearInterval(timer); memory.close(); });
 }
