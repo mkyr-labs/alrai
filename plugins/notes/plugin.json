@@ -1,0 +1,150 @@
+{
+  "name": "Notes",
+  "id": "notes",
+  "version": "0.1.0",
+  "reads": [],
+  "commands": {
+    "list": {
+      "description": "List active notes newest first. Use archived for the archive or trash for deleted notes.",
+      "tool": true, "requiresApproval": false,
+      "arguments": {
+        "tag": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "trash": { "type": "boolean" }
+      },
+      "required": []
+    },
+    "search": {
+      "description": "Find all words across titles, tags and text, newest first. Includes archived notes by default.",
+      "tool": true, "requiresApproval": false,
+      "arguments": {
+        "query": { "type": "string" },
+        "tag": { "type": "string" },
+        "pinned": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "trash": { "type": "boolean" }
+      },
+      "required": ["query"]
+    },
+    "read": {
+      "description": "Read a full Markdown note and its version. Set trash for a deleted note.",
+      "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "trash": { "type": "boolean" }
+      },
+      "required": ["id"]
+    },
+    "add": {
+      "description": "Propose a new Markdown note. Notes stay separate from memory.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "title": { "type": "string" },
+        "text": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["title"]
+    },
+    "edit": {
+      "description": "Propose a new title or replace the entire text. Omit fields to keep them.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "string", "description": "Current version from read, list or search." },
+        "title": { "type": "string" },
+        "text": { "type": "string" }
+      },
+      "required": ["id", "version"]
+    },
+    "append": {
+      "description": "Propose adding text on a new line at the end of the note.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "string", "description": "Current version from read, list or search." },
+        "text": { "type": "string" }
+      },
+      "required": ["id", "version", "text"]
+    },
+    "tag": {
+      "description": "Propose adding one tag. Set remove to true to remove it.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "string", "description": "Current version from read, list or search." },
+        "tag": { "type": "string" },
+        "remove": { "type": "boolean" }
+      },
+      "required": ["id", "tag"]
+    },
+    "pin": {
+      "description": "Propose pinning a note. Set pinned to false to unpin.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "string", "description": "Current version from read, list or search." },
+        "pinned": { "type": "boolean" }
+      },
+      "required": ["id"]
+    },
+    "archive": {
+      "description": "Propose archiving a note. Set archived to false to return it to active notes.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "string", "description": "Current version from read, list or search." },
+        "archived": { "type": "boolean" }
+      },
+      "required": ["id"]
+    },
+    "delete": {
+      "description": "Propose moving a note to the trash. It can be restored.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "string", "description": "Current version from read, list or search." }
+      },
+      "required": ["id"]
+    },
+    "restore": {
+      "description": "Propose returning a note from the trash.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "string", "description": "Current version from read, list or search." }
+      },
+      "required": ["id"]
+    },
+    "propose": {
+      "description": "Queue a Notes change for member review.",
+      "tool": false, "requiresApproval": false,
+      "arguments": {
+        "change": { "type": "object" }
+      },
+      "required": ["change"]
+    },
+    "pending": {
+      "description": "List changes waiting for member approval.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {},
+      "required": []
+    },
+    "approve": {
+      "description": "Apply one approved change.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" }
+      },
+      "required": ["id"]
+    },
+    "cancel": {
+      "description": "Discard a pending request.",
+      "tool": false, "requiresApproval": false,
+      "arguments": {
+        "id": { "type": "string" }
+      },
+      "required": ["id"]
+    }
+  }
+}
