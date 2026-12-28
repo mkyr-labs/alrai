@@ -1,4 +1,5 @@
 import { runPlanner, help as plannerHelp } from '@alrai/planner/cli'
+import { runDeals } from '@alrai/deals/cli'
 import { account } from './login.ts'
 import type { Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
@@ -18,6 +19,7 @@ Create the linked page first so the link resolves. For example
 alrai search "words" | links address | index rebuild
 alrai clock [set ISO|reset]
 ${plannerHelp}
+alrai deals help  (clients, deals, follow-ups and exports)
 Use --json for structured results. Simulations require a separate ALRAI_HOME.`
 
 function required(value: string | undefined, what: string) {
@@ -35,6 +37,7 @@ export async function run(args: string[], provider?: Provider) {
     return account(home, sub, command === 'login', json)
   }
   if (command === 'planner') return runPlanner(home, args.slice(1).filter(v => v !== '--json'), json)
+  if (command === 'deals') return runDeals(home, args.slice(1).filter(v => v !== '--json'), json)
   if (command === 'clock' && sub === 'set') setClock(home, required(arg, 'an ISO date or time'))
   if (command === 'clock' && sub === 'reset') setClock(home, 'reset')
   const memory = new Memory(home)

@@ -1,0 +1,29 @@
+{
+  "name": "Deals & clients",
+  "id": "deals",
+  "version": "0.1.0",
+  "reads": [],
+  "commands": {
+    "clients": {
+      "description": "List clients and their IDs. Optionally filter by name.",
+      "tool": true, "requiresApproval": false,
+      "arguments": { "query": { "type": "string" } }, "required": []
+    },
+    "client": {
+      "description": "Read one client, their deals and their timeline by ID or unambiguous name.",
+      "tool": true, "requiresApproval": false,
+      "arguments": { "id": { "type": "string" } }, "required": ["id"]
+    },
+    "client-add": {
+      "description": "Add a new client, even if another client has the same name.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "name": { "type": "string", "maxLength": 200 },
+        "kind": { "type": "string", "enum": ["person", "company"] },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "notes": { "type": "string" }
+      }, "required": ["name"]
+    }
+  }
+}
