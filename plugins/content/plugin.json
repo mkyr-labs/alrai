@@ -1,0 +1,43 @@
+{
+  "name": "Content Studio",
+  "id": "content",
+  "version": "0.1.0",
+  "reads": [],
+  "commands": {
+    "idea": {
+      "description": "Save a new content idea with an optional tag.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tag": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["title"]
+    },
+    "ideas": {
+      "description": "List undeveloped ideas, optionally for one tag.",
+      "tool": true, "requiresApproval": false,
+      "arguments": { "tag": { "type": "string" } },
+      "required": []
+    },
+    "pieces": {
+      "description": "List developed pieces and their current versions. Filter by platform or stage.",
+      "tool": true, "requiresApproval": false,
+      "arguments": {
+        "platform": { "type": "string" },
+        "stage": { "type": "string", "enum": ["scripting", "ready", "scheduled", "posted"] }
+      },
+      "required": []
+    },
+    "develop": {
+      "description": "Turn an idea into a piece. Start a Markdown script for it.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "format": { "type": "string", "enum": ["post", "short-video", "long-video", "thread"] },
+        "platform": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "version", "format", "platform"]
+    }
+  }
+}
