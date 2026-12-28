@@ -8,6 +8,7 @@ import { readPlugin } from "@alrai/kit";
 import { Memory } from "@alrai/memory";
 import { discover } from "../electron/plugins.ts";
 import planner from "../../plugins/planner/plugin.json" with { type: "json" };
+import money from "../../plugins/money/plugin.json" with { type: "json" };
 import echo from "./fixtures/echo/plugin.json" with { type: "json" };
 
 function setup(t: TestContext) {
@@ -28,6 +29,32 @@ test("a bundled fixture appears and runs without starting other engines", async 
   assert.deepEqual(loaded, []);
   assert.equal(await host.bind(added.id)("say", { word: "Hello" }), "Hello");
   assert.deepEqual(loaded, ["echo"]);
+});
+
+test("a Money total survives the memory income lookup in both the preview and saved reply", async t => {
+  const { home } = setup(t);
+  const host = discover(home, { "money/plugin.json": money }, {
+    "money/index.ts": () => import("../../plugins/money/index.ts"),
+  });
+  const memory = new Memory(home);
+  const question = "How much did I earn in December 2026?";
+  const answer = "You received €1,200.00 in December.";
+  const previews: string[] = [];
+  try {
+    await host.bind("money")("add", { direction: "in", amount: "1200.00", currency: "EUR", day: "2026-12-03", party: "Aster" });
+    const turn = await chat(memory, question, "demo", {
+      async complete(task, prompt) {
+        if (task === "memory") return JSON.stringify({ type: "question", operation: "income", request: question, facts: [] });
+        const { results } = JSON.parse(prompt.slice(prompt.lastIndexOf("\n") + 1));
+        if (!results.length) return '[PLUGIN]{"plugin":"money","command":"totals","args":{"month":"2026-12"}}';
+        assert.match(results[0].result, /1200/);
+        return answer;
+      },
+    }, { tools: host.tools, onReply: text => previews.push(text) });
+    assert.deepEqual(previews, [answer]);
+    assert.equal(turn.answer, answer);
+    assert.equal(memory.recent("demo").at(-1)?.answer, answer);
+  } finally { memory.close(); }
 });
 
 test("a bound screen cannot switch plugins, inject commands or skip the declared schema", async t => {
