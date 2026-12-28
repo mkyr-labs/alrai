@@ -56,24 +56,12 @@ export function sameAmount(fact: Fact, text: string) {
   if (!fact.amount || units.length && fact.currency && !units.includes(fact.currency)) return false
   const amounts = numbers(text).filter(n => !n.unit).map(n => n.amount)
   const amount = fact.amount.replace(/^-/, '')
-  if (amounts.includes(amount)) return true
-  // An approved edit can retain the original operands instead of the
-  // computed total. Only trust the exact formula written by Alrai.
-  const parts = fact.text.match(/ — (\d+) × (.+) = (.+)$/)
-  if (!parts) return false
-  const unit = numbers(parts[2]!)[0]?.amount
-  return !!unit && BigInt(parts[1]!) * BigInt(unit) === BigInt(amount) &&
-    amounts.includes(minor(parts[1]!)) && amounts.includes(unit)
+  return amounts.includes(amount)
 }
 
-export function itemized(message: string, parts: string[]) {
-  const amounts = parts.map(minor)
-  if (amounts.length < 2 || amounts.some(n => !n)) return false
-  const total = amounts.reduce((sum, n) => sum + BigInt(n!), 0n)
-  return numbers(message).some(n => n.amount === String(total) && !n.unit)
-}
+export const financeNotice = 'Payment totals will be available later with the Finance plugin.'
 
-export function calculation(query: Query, versions: Fact[], at: string, message: string, currency: string) {
+export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string) {
   const facts = selectVersions(versions, at, query.until || query.from)
   if (query.operation === 'rate' && query.from) {
     const prices = facts.filter(f => f.kind === 'rate' && f.amount && f.person &&
@@ -86,80 +74,44 @@ export function calculation(query: Query, versions: Fact[], at: string, message:
     }
   }
   if (query.operation === 'percent') {
-    const selected = facts.filter(f => f.amount && (f.kind === 'percent' ||
-      f.kind === 'rate' && query.subject && f.person?.toLowerCase().includes(query.subject.toLowerCase())))
-    const prices = selected.filter(f => f.kind === 'rate')
-    const percentages = selected.filter(f => f.kind === 'percent')
-    if (percentages.length !== 1 || prices.length > 1) return
-    const rate = prices[0]
+    const percentages = facts.filter(f => f.kind === 'percent' && f.amount)
     const percent = percentages[0]
-    if (percent?.amount && !query.subject && !query.from && !query.until) return { answer: display(percent.amount) + '%', ids: [percent.id] }
-    if (!rate?.amount || !percent?.amount) return
-    const result = (BigInt(rate.amount) * BigInt(percent.amount) + 5000n) / 10000n
-    const unit = rate.currency || currency
-    return { answer: display(result, unit) + ' (' + display(percent.amount) + '% × ' + display(rate.amount, unit) + ').',
-      ids: [rate.id, percent.id] }
+    if (percentages.length === 1 && percent?.amount) return { answer: display(percent.amount) + '%', ids: [percent.id] }
+    return
   }
-  if (query.operation !== 'income' && query.operation !== 'gross' && query.operation !== 'expense') return
+  if (query.operation !== 'income' && query.operation !== 'expense') return
   if (query.from === '' || query.until === '') return { answer: 'Which dates should I use?', ids: [] }
   const subject = query.subject?.toLowerCase()
   const topic = query.scope === 'topic'
   const matches = new Set(query.matches)
   const transfers = facts.filter(f => f.kind === 'payment' && f.amount &&
-    (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund' ||
-      query.operation === 'gross' && f.flow === 'income' && !f.amount.startsWith('-')))
+    (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund'))
   // A short name can be present in approved wording even if the
   // extracted full name was not in the original quote.
   const party = (f: Fact) => {
     if (!subject || query.scope === 'all') return true
     if (f.person) return f.person.toLowerCase() === subject || f.person.toLowerCase().startsWith(subject + ' ')
-    if (query.scope !== 'party') return false
     const name = terms(subject).join(' ')
     return !!name && (' ' + terms(f.text).join(' ') + ' ').includes(' ' + name + ' ')
   }
-  if (!query.scope && subject && !transfers.some(party)) return
-  if (!query.scope && !subject && terms(message).some(w => {
-    if (w.length < 4) return false
-    const matches = transfers.filter(f => terms(f.text).includes(w))
-    return matches.length && matches.length < transfers.length
-  })) return
-  const date = (f: Fact) => f.key.match(/^\S+ (\d{4}-\d\d) /)?.[1] ?? localDay(f.validFrom)
-  const inPeriod = (f: Fact) => {
-    const day = date(f)
-    if (day.length === 7) {
-      const month = new Date(day + '-01T12:00:00')
-      month.setMonth(month.getMonth() + 1, 0)
-      return (!query.from || query.from <= day + '-01') && (!query.until || localDay(month.toISOString()) <= query.until)
-    }
-    return (!query.from || query.from <= day) && (!query.until || query.until >= day)
-  }
-  const items = transfers.filter(f => inPeriod(f) && (topic ? matches.has(f.id) : party(f)))
-  // A started subscription establishes a price, not proof of a charge.
-  const rates = topic && query.operation === 'expense' ? facts.filter(f =>
-    matches.has(f.id) && f.kind === 'rate' && f.amount && inPeriod(f) &&
-    !items.some(p => sameAmount(p, f.text) &&
-      terms(p.text).some(w => w.length >= 4 && !/\d/.test(w) && terms(f.text).includes(w)))) : []
-  if (topic && !items.length && !rates.length) {
-    return { answer: 'I couldn’t verify which payments belong to that category.', ids: [] }
-  }
-  const totals = new Map<string, bigint>()
+  const items = transfers.filter(f => {
+    const day = localDay(f.validFrom)
+    return (!query.from || query.from <= day) && (!query.until || query.until >= day) &&
+      (topic ? matches.has(f.id) : party(f))
+  })
+  const lines = items.length ? ['Payments I remember'] : ['I don’t remember any matching payments.']
   for (const f of items) {
-    const unit = f.currency || currency
-    totals.set(unit, (totals.get(unit) ?? 0n) + (f.flow === 'refund' ? -1n : 1n) * BigInt(f.amount!))
+    const day = f.key.match(/^\S+ (\d{4}-\d{2}) /)?.[1] ?? localDay(f.validFrom)
+    const amount = display(f.amount!.replace(/^-/, ''), f.currency ?? '')
+    const action = f.flow === 'refund' ? 'Refund from' : f.amount!.startsWith('-') ? 'Refund to' :
+      f.flow === 'income' ? 'From' : 'To'
+    const person = f.person || (query.scope === 'party' && query.subject)
+    const label = person ? action + ' ' + person : f.flow === 'refund' ? 'Refund received' :
+      f.amount!.startsWith('-') ? 'Refund issued' : f.flow === 'income' ? 'Received' : 'Paid'
+    const detail = !person && f.flow !== 'refund' && !f.amount!.startsWith('-') &&
+      f.text.includes(amount) && numbers(f.text).length === 1 ? f.text : amount + ' — ' + label
+    lines.push('• ' + day + ' — ' + detail)
   }
-  const formatted = () => [...totals].map(([unit, amount]) => display(amount, unit)).join(' / ')
-  const lines = [formatted() || 'I don’t have any matching payments to total.']
-  if (rates.length) {
-    for (const f of rates) {
-      const unit = f.currency || currency
-      totals.set(unit, (totals.get(unit) ?? 0n) + BigInt(f.amount!))
-    }
-    lines.push('Including unconfirmed charges: ' + formatted())
-  }
-  for (const f of items) {
-    const text = measureText(f, currency)
-    lines.push('• ' + (text.startsWith(date(f)) ? text : date(f) + ' — ' + text))
-  }
-  for (const f of rates) lines.push('Charge unconfirmed: ' + measureText(f, currency))
-  return { answer: lines.join('\n'), ids: [...items, ...rates].map(f => f.id) }
+  lines.push(financeNotice)
+  return { answer: lines.join('\n'), ids: items.map(f => f.id) }
 }

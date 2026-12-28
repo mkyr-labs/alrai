@@ -1,6 +1,6 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { currencyFor, Memory, period, quoted, type Context, type Notes, type Query, type Turn } from '@alrai/memory'
+import { currencies, currencyFor, financeNotice, Memory, period, quoted, type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, instruction, safeReply } from './replies.ts'
 
@@ -19,7 +19,7 @@ function approval(memory: Memory, facts: Context['facts'], question: string, sub
 function prepareQuery(query: Query, facts: Context['facts'], recent: { user: string }[], at: string) {
   if (!query.request || query.operation === 'remember' || query.operation === 'recall') return
   const question = query.request
-  const total = query.operation === 'income' || query.operation === 'gross' || query.operation === 'expense'
+  const payments = query.operation === 'income' || query.operation === 'expense'
   const requested = query.subject
   const referenced = requested && recent.slice(-3).some(t => quoted(t.user, requested))
   const contacts = [...new Set(facts.flatMap(f => f.person ? [f.person] : []))]
@@ -28,13 +28,13 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
   const shortName = requested && terms(requested).find(w => w.length >= 4 && quoted(question, w))
   query.subject = query.scope === 'party' && contact ? contact :
     requested && quoted(question, requested) ? requested : shortName || contact || (referenced ? requested : '')
-  if (total && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
-  const range = period(question, at, total)
-  const phrase = total && query.period
+  if (payments && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
+  const range = period(question, at, payments)
+  const phrase = payments && query.period
   const verified = phrase && quoted(question, phrase) ? period(phrase, at, true) : undefined
   // A normalized model label (e.g. "Q1 2027") may not be a verbatim
   // substring. A complete period in the member's question is sufficient.
-  if (total && (range?.from === '' || !range && phrase && !verified?.from)) return 'Which dates should I use?'
+  if (payments && (range?.from === '' || !range && phrase && !verified?.from)) return 'Which dates should I use?'
   Object.assign(query, range ?? verified)
 }
 
@@ -62,25 +62,27 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const draft = await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal)
   const privateTurn = privateInput || sensitive(draft)
-  // A total or approval needs the second call's scope and any new
-  // transfers. Never preview an unfiltered or pre-update figure.
+  // Don't preview a model's figures while we check whether the member
+  // asked for a payment list. Keep ordinary replies immediate.
   const marker = draft.trim()
-  const deferred = !privateTurn && ['[STATUS]', '[INCOME]', '[EXPENSE]'].includes(marker)
+  const lookup = marker === '[INCOME]' || marker === '[EXPENSE]'
+  const figures = /\d/.test(draft) && (facts.some(f => f.kind === 'payment') ||
+    currencies(message).length > 0 || /[?？]/.test(message) && currencies(draft).length > 0)
+  const deferred = !privateTurn && (lookup || marker === '[STATUS]' || figures)
   // Ranked chat context can omit older receipts for the same topic.
   // Let the classifier select IDs from the full period, not just top hits.
-  if (marker === '[INCOME]' || marker === '[EXPENSE]') {
+  if (lookup) {
     const range = period(message, at, true)
     const known = new Set(context.facts.map(f => f.id))
     for (const f of memory.evidence(memory.mapPages())) {
-      if (known.has(f.id) || f.validFrom > at || (f.kind !== 'payment' && f.kind !== 'rate')) continue
-      if (f.validUntil && (f.kind === 'payment' || localDay(f.validUntil) <= (range?.until || today))) continue
+      if (known.has(f.id) || f.validFrom > at || f.kind !== 'payment' || f.validUntil) continue
       const day = localDay(f.validFrom)
       if (range?.from && day < range.from || range?.until && day > range.until) continue
       context.facts.push(f)
     }
   }
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
-    deferred ? 'I couldn’t verify that.' : safeReply(draft)
+    lookup ? financeNotice : marker === '[STATUS]' ? 'I couldn’t verify that.' : safeReply(draft)
   signal?.throwIfAborted()
   if (!deferred) options?.onReply?.(answer)
 
@@ -90,9 +92,11 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     notes = await extract(ai, input, signal)
   } catch {
     notes = { facts: [], summary: '' }
+    if (figures) answer = financeNotice
     if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }
   const query = notes.query
+  if (query && lookup) query.operation = marker === '[INCOME]' ? 'income' : 'expense'
   if (query?.operation === 'status' || marker === '[STATUS]') {
     // The extraction classifier sometimes mistakes a business status
     // question for an approval check. Keep an actual answer intact.
@@ -100,10 +104,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
       ? 'Understood.' : approval(memory, context.facts, message, query?.subject)
     delete notes.query
   } else if (query) {
-    if ((marker === '[INCOME]' || marker === '[EXPENSE]') &&
-        (query.operation === 'remember' || query.operation === 'recall')) {
-      query.operation = marker === '[INCOME]' ? 'income' : 'expense'
-    }
+    if (query.operation === 'income' || query.operation === 'expense') answer = financeNotice
     const clarification = prepareQuery(query, context.facts, recent, at)
     if (clarification) {
       answer = clarification

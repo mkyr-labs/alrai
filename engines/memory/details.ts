@@ -19,7 +19,6 @@ interface Source {
   singleFact: boolean
   quantity: string
   price: string
-  priceQuote: string
   returned: boolean
 }
 
@@ -36,7 +35,7 @@ function quantityIn(quote: string, label: string) {
 }
 
 // Interpretation belongs to the provider. Validate evidence independently
-// before any inferred value can reach a proposal or a calculation.
+// before any inferred value can reach a proposal or a payment list.
 export function ground(item: Observation, input: Source) {
   const { message, at, context, currency } = input
   if (!quoted(message, item.quote)) return
@@ -90,20 +89,18 @@ export function ground(item: Observation, input: Source) {
     if (amounts.length === 1) value = amounts[0]!.amount
   }
   item.amount = value && evidence.some(n => n.amount === value && (!n.unit || item.kind === 'percent' && n.unit === '%')) ? value : null
-  // The provider selects a count and a unit price. Neither an inferred
-  // total nor a price copied from the assistant's reply is evidence.
-  const quantity = isPayment && input.quantity ? quantityIn(item.quote, input.quantity) : undefined
-  if (isPayment && input.quantity && !quantity) return
-  if (isPayment && (input.price || quantity)) {
-    const rate = context.facts.find(f => f.id === input.price && f.kind === 'rate' && f.amount)
-    if (rate && (!value || value === rate.amount) && (!item.currency || !rate.currency || item.currency === rate.currency)) {
-      item.amount = rate.amount
-      item.currency ||= rate.currency
-    } else if (quantity) {
-      const source = quoted(message, input.priceQuote) ? [...evidence, ...numbers(input.priceQuote)] : evidence
-      if (!value || !source.some(n => n.amount === value && !n.unit && n.raw !== input.quantity)) return
-      item.amount = value
-    }
+  // A quantity and unit price describe sales, not a payment amount.
+  // Keep the member's words even for older labels that called this income.
+  const rate = input.price && context.facts.find(f => f.id === input.price && f.kind === 'rate' && f.amount)
+  if (isPayment && input.quantity && (!item.amount || rate && rate.amount === item.amount)) {
+    if (!quantityIn(item.quote, input.quantity)) return
+    return { ...item, kind: 'event' as const, text: item.quote, amount: null, currency: null, flow: null,
+      person: null, role: null, validFrom: '', validUntil: '', action: 'add' as const, replaces: '', oldLine: '' }
+  }
+  if (isPayment && rate && !item.amount && (!value || value === rate.amount) &&
+      (!item.currency || !rate.currency || item.currency === rate.currency)) {
+    item.amount = rate.amount
+    item.currency ||= rate.currency
   }
   // A frequency or clock time can be labelled a rate. Keep its actual
   // wording as a plain detail, never a fee or transfer.
@@ -134,10 +131,7 @@ export function ground(item: Observation, input: Source) {
     const receipt = sentences.length === 1 ? item.quote :
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
-    const range = quantity ? period(when || receipt, at, true) : undefined
-    const month = range?.from.endsWith('-01') && range.until.slice(8) >= '28' && range.from.slice(0, 7) === range.until.slice(0, 7)
-    const day = range && month && range.from <= localDay(at) ? range.from.slice(0, 7) :
-      outside ? '' : paymentDay(when, receipt, at, fallback)
+    const day = outside ? '' : paymentDay(when, receipt, at, fallback)
     if (transfer && !correcting && (day !== oldDay || item.action === 'none' && item.amount !== transfer.amount)) {
       transfer = undefined
     }
@@ -215,7 +209,7 @@ export function ground(item: Observation, input: Source) {
   const differs = (a: typeof values, b: typeof values) => a.some(n => !b.some(v => n.unit === v.unit && n.amount === v.amount))
   if (item.text.length > item.quote.length * 2 + 60 || !related || (!monetary && differs(evidence, values)) || differs(values, evidence) ||
       currencies(item.text).some(u => u !== item.currency && !supplied.includes(u)) ||
-      (item.amount && !values.some(n => n.amount === item.amount))) item.text = isPayment && short && input.singleFact && !quantity ? message : item.quote
+      (item.amount && !values.some(n => n.amount === item.amount))) item.text = isPayment && short && input.singleFact ? message : item.quote
   if ((item.kind === 'rate' || item.kind === 'percent') && prior?.amount &&
       item.amount && item.amount !== prior.amount && (!prior.currency || prior.currency === item.currency)) {
     const old = numbers(prior.text).find(v => v.amount === prior.amount)
@@ -236,10 +230,7 @@ export function ground(item: Observation, input: Source) {
   if (dateOnly) item.text = item.validFrom ? item.validFrom + ' — ' + dateOnly.text : dateOnly.text
   if (isPayment && item.amount && !dateOnly) {
     const unit = display(item.amount, item.currency ?? '')
-    if (quantity) {
-      item.amount = String(BigInt(quantity) * BigInt(item.amount))
-      item.text = item.quote + ' — ' + quantity + ' × ' + unit + ' = ' + display(item.amount, item.currency ?? '')
-    } else if (!numbers(item.text).some(n => n.amount === item.amount)) item.text += ' — ' + unit
+    if (!numbers(item.text).some(n => n.amount === item.amount)) item.text += ' — ' + unit
     if (input.returned) item.amount = String(-BigInt(item.amount))
   }
   return item

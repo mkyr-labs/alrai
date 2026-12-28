@@ -5,7 +5,7 @@ import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
 import { changedDay, matchStatement, substitute } from './statements.ts'
 import { datedLine, midnight } from './dates.ts'
-import { calculation, currencyFor, measureText, sameAmount } from './money.ts'
+import { answerFromMemory, currencyFor, measureText, sameAmount } from './money.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
@@ -13,7 +13,7 @@ export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
-export { calculation, currencies, currencyFor, itemized } from './money.ts'
+export { currencies, currencyFor, financeNotice } from './money.ts'
 export { period, dayReply } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
@@ -189,11 +189,11 @@ export class Memory {
         else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue ??= 'target'
         else notes.missingFact = true
       }
-      // Compute after observation, in the same transaction as the turn.
+      // Select payments after recording new facts in the same turn.
       // The member, the transcript and Forget must see the same inputs.
       const query = notes.query
       if (!notes.paymentIssue && query && query.operation !== 'remember' && query.operation !== 'recall') {
-        const result = calculation(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()))
+        const result = answerFromMemory(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()))
         if (result) {
           turn.answer = result.answer
           notes.usedFacts = result.ids
@@ -224,8 +224,7 @@ export class Memory {
     const about = mapPath(item.about)
     if (!quoted(turn.user, item.quote)) return
     const at = turn.at
-    const month = item.validFrom?.length === 7 ? item.validFrom : undefined
-    const start = month ? midnight(month + '-01') : item.validFrom && item.validFrom !== localDay(at) ? midnight(item.validFrom) : at
+    const start = item.validFrom && item.validFrom !== localDay(at) ? midnight(item.validFrom) : at
     const end = item.validUntil ? midnight(item.validUntil) : null
     const all = this.facts(true)
     const payment = item.kind === 'payment' || item.kind === 'undated'
@@ -239,7 +238,7 @@ export class Memory {
     if (payment) {
       // A receipt and a price can share a subject, currency and amount.
       // Repeated reports of the same event reinforce its own entry.
-      key = [item.flow, month ?? localDay(start), item.currency, item.amount, normalize(item.person || item.key)].join(' ')
+      key = [item.flow, localDay(start), item.currency, item.amount, normalize(item.person || item.key)].join(' ')
     }
     const same = current.find(f => f.key === key && f.kind === item.kind &&
       !(f.person && item.person && normalize(f.person) !== normalize(item.person)))
