@@ -6,11 +6,13 @@
   "reads": [],
   "commands": {
     "today": {
+      "readOnly": true,
       "description": "Read today's local date, events and to-dos.",
       "tool": true, "requiresApproval": false,
       "arguments": {}, "required": []
     },
     "list": {
+      "readOnly": true,
       "description": "Read events and to-dos for one local day or up to 366 days inclusive.",
       "tool": true, "requiresApproval": false,
       "arguments": {
@@ -20,6 +22,7 @@
       "required": ["from"]
     },
     "search": {
+      "readOnly": true,
       "description": "Find items by title or detail. Returns IDs for changes.",
       "tool": true, "requiresApproval": false,
       "arguments": { "query": { "type": "string" } },
@@ -80,12 +83,14 @@
       "required": ["id"]
     },
     "view": {
+      "readOnly": true,
       "description": "Read the calendar grid, today, to-dos and pending changes for the desktop.",
       "tool": false, "requiresApproval": false,
       "arguments": { "day": { "type": "string", "format": "date" } },
       "required": []
     },
     "reminders": {
+      "readOnly": true,
       "description": "Read due reminders while the desktop is open.",
       "tool": false, "requiresApproval": false,
       "arguments": {
@@ -101,6 +106,7 @@
       "required": ["change"]
     },
     "pending": {
+      "readOnly": true,
       "description": "Read pending requests for member review.",
       "tool": false, "requiresApproval": false,
       "arguments": {}, "required": []
