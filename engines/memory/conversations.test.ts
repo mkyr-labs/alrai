@@ -3899,3 +3899,36 @@ replay('Amara draft about a balance', 2, async (t, check) => {
   const good = 'Hello Lundi Hall, could you confirm the remaining balance? Thank you.'
   both(check, '57 preserve a usable draft', await draft(good), s => s === good)
 })
+
+replay('r9-recall caption rules survive a busy income page', 1, async (t, check) => {
+  const { memory, send, page, accept } = trial(t)
+  page('finance/income', '# Income\n')
+  page('finance/expenses', '# Expenses\n')
+  const rule = 'I never use emojis in captions'
+  for (const text of [rule, 'I do not work with gambling brands']) {
+    await send(20, text, [fact(text, '', '', 'preference', '', { about: 'map:business/rules', key: text })])
+    accept()
+  }
+  const clients = ['Kofi', 'Ruth', 'Anna', 'Bruno', 'Clara', 'Dario', 'Elif', 'Farid', 'Greta', 'Hugo']
+  const items = ['photo set', 'video edit', 'catering', 'class seat', 'story post', 'podcast slot']
+  for (let i = 0; i < 19; i++) {
+    const person = i ? clients[(i - 1) % clients.length]! : 'Nike'
+    const amount = String(i ? 95 + i * 5 : 500)
+    const text = person + ' paid me ' + amount + ' EUR for the ' + (i ? items[(i - 1) % items.length] : 'reel') + ' today'
+    await send(i ? '2027-07-' + String(i).padStart(2, '0') : '2027-06-01', text,
+      [fact(text, amount, person, 'income', 'today', { action: 'new', currency: 'EUR', text: text.replace(' me ', ' ') })])
+    accept()
+  }
+  let prompt = ''
+  process.env.ALRAI_NOW = '2027-07-29T09:00'
+  await chat(memory, 'write a caption for the Nike reel', 'writing', {
+    async complete(task, input) {
+      if (task === 'memory') return JSON.stringify({ type: 'request', operation: 'recall', facts: [] })
+      prompt = input
+      return '[DRAFT] Ready for the next run.'
+    }
+  })
+  check('caption instruction reaches the reply model alongside Nike',
+    memory.facts().filter(f => f.flow).length === 19 && includes(rule, 'Nike paid')(prompt),
+    { payments: memory.facts().filter(f => f.flow).length, rule: prompt.includes(rule), nike: prompt.includes('Nike paid') })
+})
