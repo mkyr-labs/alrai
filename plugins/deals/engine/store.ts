@@ -77,7 +77,8 @@ function followDate(stage: Deal['stage'], day: string) {
 
 const exportSummary = 'Save CSV files in a new export folder under Alrai → deals on this PC. These files contain contact details and notes.'
 type Export = { folder: string, file: string, clientsFile: string, interactionsFile: string, count: number, message: string }
-type Plan = Pick<Request, 'change' | 'summary' | 'newClient'> & { apply: () => Entry | Export }
+type Plan = Pick<Request, 'change' | 'summary' | 'newClient' | 'restoreClient'> & { apply: () => Entry | Export }
+type DealMode = 'direct' | 'proposal' | 'restore-client'
 
 function csv<T>(rows: T[], keys: (keyof T & string)[]) {
   function cell(value: unknown) {
@@ -107,7 +108,7 @@ class Store {
   private home
   private source
   private at
-  private activeNames?: Set<string>
+  private names?: Map<string, { active: boolean, trash: string[] }>
   readonly today
 
   constructor(home: string, db: DatabaseSync | undefined, at: string) {
@@ -189,9 +190,25 @@ class Store {
     return clients
   }
 
+  // The hub polls pending requests. Read names once per transaction, including
+  // clients in Trash so approval can't create a second copy of one of them.
+  private named(name: string) {
+    if (!this.names) {
+      this.names = new Map()
+      for (const row of this.rows<Client>('SELECT id,name,deletedAt FROM clients')) {
+        const key = fullName(row.name)
+        const group = this.names.get(key) ?? { active: false, trash: [] as string[] }
+        if (row.deletedAt) group.trash.push(row.id)
+        else group.active = true
+        this.names.set(key, group)
+      }
+    }
+    return this.names.get(fullName(name))
+  }
+
   private client(reference: string): Client
-  private client(reference: string, mode: 'proposal' | 'deal'): Client | undefined
-  private client(reference: string, mode: 'search' | 'deal' | 'proposal' = 'search') {
+  private client(reference: string, mode: DealMode): Client | undefined
+  private client(reference: string, mode: 'search' | DealMode = 'search') {
     const raw = text(reference, 'the client ID or name')
     const ref = raw.replace(/^deals:/, '')
     // Missing IDs must never become client names.
@@ -205,11 +222,17 @@ class Store {
         if (rows.length > choices.length) choices.push('And ' + (rows.length - choices.length) + ' more. Try a longer name.')
         throw new DealsError('Which client?\n' + choices.join('\n'))
       }
-      if (!rows.length && mode === 'proposal') return
+      if (!rows.length && mode === 'proposal') {
+        const trash = this.named(name)?.trash
+        if (!trash?.length) return
+        if (trash.length > 1) throw new DealsError('Several clients in Trash have this name. Restore the right one first.')
+        return this.client(trash[0]!, 'restore-client')
+      }
       key = rows[0]?.id ?? ''
     }
-    const row = this.rows<Client>(`SELECT *,${this.clientDate()} FROM clients WHERE id=? AND deletedAt IS NULL`, key)[0]
-    if (!row) throw new DealsError('Client not found. Check the name in Clients.')
+    const row = this.rows<Client>(`SELECT *,${this.clientDate()} FROM clients WHERE id=?`, key)[0]
+    if (!row || Boolean(row.deletedAt) !== (mode === 'restore-client'))
+      throw new DealsError('Client not found. Check the name in Clients.')
     return row
   }
 
@@ -391,9 +414,27 @@ class Store {
     return { ...client, followUp }
   }
 
+  // Replace the card in the same transaction. A click on the old preview
+  // must never approve a different action, even in another open window.
+  private reofferDeals(client: Client) {
+    this.names = undefined
+    const rows = this.rows<{ proposal: string }>(`SELECT proposal FROM requests
+      WHERE json_extract(proposal,'$.change.command')='add'
+      AND (json_extract(proposal,'$.newClient') OR json_extract(proposal,'$.restoreClient'))`)
+    for (const row of rows) {
+      const request = JSON.parse(row.proposal) as Request
+      const previous = request.change
+      if (previous.command !== 'add') continue
+      if (request.restoreClient ? previous.client !== client.id : fullName(previous.client) !== fullName(client.name)) continue
+      const { change, summary } = this.prepare({ ...previous, client: client.id, version: client.version })
+      const next = { ...request, id: id('r'), change, summary, newClient: undefined, restoreClient: undefined }
+      this.db.prepare('UPDATE requests SET id=?, proposal=? WHERE id=?').run(next.id, JSON.stringify(next), request.id)
+    }
+  }
+
   // Preview and execution use the same validated fields. Capture the selected
   // ID and version now, so a later approval cannot resolve a name differently.
-  prepare(input: Change, allowNewClient = false): Plan {
+  prepare(input: Change, mode: DealMode = 'direct'): Plan {
     if (input.command === 'export') return { change: input, summary: exportSummary, apply: () => this.export() }
     const when = (day: string) => day ? displayDate(day, this.today) : 'none'
     const changed = (field: string, from: string, to: string) => from === to ? '' : field + ' ' + from + ' → ' + to
@@ -408,7 +449,12 @@ class Store {
         fields.phone && 'Phone ' + fields.phone, fields.notes && 'Notes ' + fields.notes,
         fields.followUp && 'Follow up ' + when(fields.followUp),
       ].filter(Boolean).join(' · ')
-      return { change, summary, apply: () => this.saveClient(fields, before) }
+      const newClient = !before && mode === 'proposal' ? !this.named(fields.name)?.active : undefined
+      return { change, summary, newClient, apply: () => {
+        const client = this.saveClient(fields, before)
+        if ('name' in client && (!before || fullName(before.name) !== fullName(client.name))) this.reofferDeals(client)
+        return client
+      } }
     }
 
     if (input.command === 'log') {
@@ -421,7 +467,7 @@ class Store {
     }
 
     if (input.command === 'add') {
-      const client = this.client(input.client, allowNewClient && input.version === undefined ? 'proposal' : 'deal')
+      const client = this.client(input.client, mode === 'proposal' && input.version !== undefined ? 'direct' : mode)
       if (client) checkVersion(client, input.version)
       const change = client ? { ...input, client: client.id, version: client.version } : { ...input, client: input.client.trim() }
       const initial = stage(input.stage ?? 'lead')
@@ -429,15 +475,21 @@ class Store {
       const fields = { title: text(input.title, 'the deal title'),
         ...price(input.value, input.currency), stage: initial, stageSince: this.today,
         deliverBy: date(input.deliverBy ?? ''), paymentDue: date(input.paymentDue ?? ''), followUp: followDate(initial, input.followUp ?? '') }
-      const heading = client ? 'Add ' + fields.title + ' for ' + this.label(client)
-        : 'New client: ' + change.client + ' · ' + fields.title
-      return { change, newClient: client ? undefined : true, summary: [heading, amount(fields), fields.stage,
+      const heading = !client ? 'New client: ' + change.client + ' · New deal: ' + fields.title
+        : client.deletedAt ? 'Restore client: ' + client.name + ' · New deal: ' + fields.title
+        : 'Add ' + fields.title + ' for ' + this.label(client)
+      const stageName = initial[0]!.toUpperCase() + initial.slice(1)
+      return { change, newClient: client ? undefined : true, restoreClient: client?.deletedAt ? true : undefined,
+        summary: [heading, amount(fields), stageName,
           fields.deliverBy && 'Deliver by ' + when(fields.deliverBy), fields.paymentDue && 'Payment due ' + when(fields.paymentDue),
           fields.followUp && 'Follow up ' + when(fields.followUp)].filter(Boolean).join(' · '),
         apply: () => {
-          const owner = client ?? this.saveClient(clientFields({ name: change.client }))
+          const owner = !client ? this.saveClient(clientFields({ name: change.client }))
+            : client.deletedAt ? this.update(client, { deletedAt: null }) : client
           this.rememberCurrency(fields.currency)
-          return this.insert('d', { ...fields, client: owner.id })
+          const deal = this.insert('d', { ...fields, client: owner.id })
+          if ((!client || client.deletedAt) && 'name' in owner) this.reofferDeals(owner)
+          return deal
         } }
     }
 
@@ -465,7 +517,11 @@ class Store {
       case 'restore':
         if ('client' in before && !this.activeClient(before.client))
           throw new DealsError('Restore the client first.')
-        return { change, summary: 'Restore ' + name, apply: () => this.update(before, { deletedAt: null }) }
+        return { change, summary: 'Restore ' + name, apply: () => {
+          const restored = this.update(before, { deletedAt: null })
+          if ('name' in restored) this.reofferDeals(restored)
+          return restored
+        } }
     }
 
     if ('note' in before) throw new DealsError('Choose a client or a deal.')
@@ -529,26 +585,28 @@ class Store {
 
   // Keep the reviewed ID or the intent to create a client. Never switch
   // a new-client request to an existing client behind the member's back.
-  private staleReason({ change, summary, newClient }: Request) {
+  private staleReason({ change, summary, newClient, restoreClient }: Request) {
     if (change.command === 'export') return summary === exportSummary ? undefined : 'Exports now include contact details.'
-    if (change.command === 'client-add') return
-    if (change.command === 'add' && newClient) {
-      // The hub polls pending requests. Read just the names once per transaction.
-      this.activeNames ??= new Set(this.rows<{ name: string }>('SELECT name FROM clients WHERE deletedAt IS NULL')
-        .map(row => fullName(row.name)))
-      if (this.activeNames.has(fullName(change.client))) return 'A client with this name now exists.'
+    if (change.command === 'client-add' || (change.command === 'add' && newClient)) {
+      // Only a proposal made with an existing namesake can intentionally add another.
+      if (newClient === false) return
+      const matches = this.named(change.command === 'client-add' ? change.name : change.client)
+      if (matches?.active) return 'A client with this name now exists.'
+      if (matches?.trash.length) return 'A client with this name is in Trash.'
       return
     }
     if (change.version === undefined) return 'This request has no saved version.'
     const target = 'id' in change ? change.id : change.client
     const source = table(target)
     const subject = source === 'clients' ? 'This client' : source === 'deals' ? 'This deal' : 'This interaction'
-    const columns = source === 'clients' ? 'version,deletedAt' : 'version,deletedAt,client'
+    const columns = source === 'clients' ? 'version,deletedAt,name' : 'version,deletedAt,client'
     const row = this.db.prepare(`SELECT ${columns} FROM ${source} WHERE id=?`).get(target)
     if (!row) return subject + ' no longer exists.'
-    if (row.deletedAt && change.command !== 'restore') return subject + ' is in the trash.'
-    if (change.command === 'restore' && !row.deletedAt) return subject + ' was already restored.'
+    const restoring = change.command === 'restore' || restoreClient
+    if (row.deletedAt && !restoring) return subject + ' is in the trash.'
+    if (restoring && !row.deletedAt) return subject + ' was already restored.'
     if (row.version !== change.version) return subject + ' changed after the request.'
+    if (restoreClient && this.named(String(row.name))?.active) return 'A client with this name now exists.'
     if (change.command === 'client-delete' && this.hasDeals(target)) return 'This client now has deals.'
     if (typeof row.client === 'string' && !this.activeClient(row.client)) return 'The client is in the trash.'
   }
@@ -562,13 +620,13 @@ class Store {
   }
 
   propose(input: Change, session = '', turn = '') {
-    const { change, summary, newClient } = this.prepare(input, true)
+    const { change, summary, newClient, restoreClient } = this.prepare(input, 'proposal')
     // Older connector requests have neither field. A new chat turn is a new intent.
     const existing = this.pending().find(request =>
       (request.session ?? '') === session && (request.turn ?? '') === turn &&
       request.summary === summary && isDeepStrictEqual(request.change, change))
     if (existing) return { id: existing.id, reused: true }
-    const request = { id: id('r'), session, turn, summary, change, newClient }
+    const request = { id: id('r'), session, turn, summary, change, newClient, restoreClient }
     this.db.prepare('INSERT INTO requests VALUES (?,?)').run(request.id, JSON.stringify(request))
     return { id: request.id }
   }
@@ -577,12 +635,12 @@ class Store {
     const request = this.take(key)
     const stale = this.staleReason(request)
     if (stale) {
-      if (request.newClient) throw new DealsError(stale + ' Cancel this request and ask again.')
+      if (request.newClient || request.restoreClient) throw new DealsError(stale + ' Cancel this request and ask again.')
       if (request.change.command === 'export')
         throw new DealsError('The export now includes contact details. Cancel this request and review a new one.')
       throw new DealsError('This record changed after the request. Cancel it and ask again.')
     }
-    return this.prepare(request.change, request.newClient).apply()
+    return this.prepare(request.change, request.restoreClient ? 'restore-client' : request.newClient ? 'proposal' : 'direct').apply()
   }
 
   take(key: string) {

@@ -36,7 +36,8 @@ export type Change =
   | { command: 'delete' | 'client-delete' | 'restore' } & Target
   | { command: 'export' }
 export type Request = {
-  id: string, summary: string, change: Change, newClient?: true, session?: string, turn?: string, stale?: string
+  id: string, summary: string, change: Change, newClient?: boolean, restoreClient?: true,
+  session?: string, turn?: string, stale?: string
 }
 
 // Never echo a bad field, a SQLite error or the member's path.
