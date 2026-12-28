@@ -1,5 +1,4 @@
 import { apiProviders, isApi, type ApiId, type ModelNames } from "@alrai/ai/catalog";
-import type { Entry } from "@alrai/planner";
 import type { Actions } from "./electron/service.ts";
 
 export const starters = {
@@ -38,19 +37,25 @@ export type ChatUpdate = {
   notice?: string;
 };
 
-export type Snapshot = ReturnType<Actions["overview"]>;
+export type Snapshot = Awaited<ReturnType<Actions["overview"]>>;
 export type Page = Snapshot["pages"][number];
 export type Fact = Snapshot["facts"][number];
 export type Proposal = Snapshot["suggestions"][number];
-export type Result = { address: string; title: string; text: string; item?: Entry };
+export type CalendarItem = {
+  id: string; title: string; detail: string; day: string; time: string;
+  minutes: number; reminder: number | null; kind: "event" | "todo"; done: boolean;
+};
+export type Result = { address: string; title: string; text: string; item?: CalendarItem };
 
 export type Reminder = { token: string; body: string };
 
-export type Bridge = {
+export type Calls = {
   [K in keyof Actions]: (
     ...args: Parameters<Actions[K]>
   ) => Promise<Awaited<ReturnType<Actions[K]>>>;
 } & { dismissReminder(token: string): Promise<void>; openInstall(provider: "claude" | "codex" | ApiId): Promise<void> };
+
+export type Bridge = Omit<Calls, "run"> & { takePluginRunner(): Calls["run"] };
 
 declare global {
   interface Window { alrai: Bridge }
