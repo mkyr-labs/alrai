@@ -24,7 +24,7 @@ export function brief(home: string, input: Input) {
     case 'show': return show(home, input.day ?? localDay(now(home)))
     case 'history': return history(home)
     case 'settings': return read(home, settings)
-    case 'pending': return read(home, pending)
+    case 'pending': return read(home, db => pending(localDay(now(home)), db))
     case 'cancel': return write(home, db => {
       take(db, input.id)
       return { cancelled: input.id }

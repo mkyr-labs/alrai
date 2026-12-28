@@ -7,7 +7,7 @@ import { labels, makePage, refreshLearned, type SavedLine, type Section } from '
 export type Settings = { version: number, time: string, sections: Section[] }
 export type Page = { day: string, markdown: string }
 export type Change = { command: 'today' } | { command: 'configure', version: number, time?: string, sections?: string[] }
-type Proposal = { command: 'today', day: string, version: number } | ({ command: 'configure' } & Settings)
+type Proposal = { command: 'today', day: string } | ({ command: 'configure' } & Settings)
 type Request = { id: string, summary: string }
 type History = { day: string, created: string }
 const file = 'brief/brief.sqlite'
@@ -85,8 +85,10 @@ export function settings(db?: DatabaseSync): Settings {
     : { version: 0, time: '07:30', sections: Object.keys(labels) as Section[] }
 }
 
-export function pending(db?: DatabaseSync): Request[] {
-  return (db?.prepare('SELECT id, summary FROM requests ORDER BY rowid').all() ?? []) as Request[]
+export function pending(day: string, db?: DatabaseSync): Request[] {
+  return (db?.prepare(`SELECT id, summary FROM requests
+    WHERE json_extract(proposal, '$.command') != 'today' OR json_extract(proposal, '$.day') = ?
+    ORDER BY rowid`).all(day) ?? []) as Request[]
 }
 
 function checkVersion(current: Settings, version: number) {
@@ -94,10 +96,10 @@ function checkVersion(current: Settings, version: number) {
 }
 
 export function prepare(db: DatabaseSync, at: string, change: Change): Proposal {
-  const current = settings(db)
-  if (change?.command === 'today') return { command: 'today', day: localDay(at), version: current.version }
+  if (change?.command === 'today') return { command: 'today', day: localDay(at) }
   if (change?.command !== 'configure' || (change.time === undefined && change.sections === undefined))
     throw new Error('Choose a brief time or at least one section.')
+  const current = settings(db)
   checkVersion(current, change.version)
   const { time = current.time, sections = current.sections } = change
   if (typeof time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time))
@@ -127,17 +129,18 @@ export function take(db: DatabaseSync, key: string): Proposal {
 
 export function apply(db: DatabaseSync, home: string, at: string, proposal: Proposal): Settings | Page {
   const current = settings(db)
-  checkVersion(current, proposal.version)
   if (proposal.command === 'configure') {
+    checkVersion(current, proposal.version)
     const { version, time, sections } = proposal
     db.prepare('INSERT OR REPLACE INTO settings VALUES (1,?,?,?)').run(version + 1, time, JSON.stringify(sections))
     return { version: version + 1, time, sections }
   }
   const { day } = proposal
   if (day !== localDay(at)) throw new Error('That day has passed. Ask for today’s brief instead.')
+  db.exec("DELETE FROM requests WHERE json_extract(proposal, '$.command') = 'today'")
   const existing = show(home, day, db)
   if (existing) return existing
-  const { markdown, linked } = makePage(home, at, current.sections, pending(db).length)
+  const { markdown, linked } = makePage(home, at, current.sections, pending(day, db).length)
   db.prepare('INSERT OR REPLACE INTO history(day,created,learned) VALUES (?,?,?)').run(day, at, JSON.stringify(linked))
   save(pathFor(home, day), markdown)
   return { day, markdown }
