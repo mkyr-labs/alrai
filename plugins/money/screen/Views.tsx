@@ -58,7 +58,7 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
     <div className="money-toolbar">
       {dates}
       <label className="money-search"><Mark name="search" /><input type="search" aria-label="Search entries"
-        placeholder="Search entries" value={query} onChange={e => search(e.target.value)} /></label>
+        placeholder="Search" value={query} onChange={e => search(e.target.value)} /></label>
       <button className="btn" aria-expanded={filters} onClick={() => expand(!filters)}>
         <Mark name="filters" />Filters{active ? " · " + active : ""}</button>
       <button className="btn" aria-pressed={trash} onClick={toggleTrash}>
