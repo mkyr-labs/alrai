@@ -2,7 +2,7 @@ import { localDay, terms } from '@alrai/kit'
 import { dayReply, paymentDay, period, receiptDescription, supportedDay } from './dates.ts'
 import { itemWords } from './items.ts'
 import { correctedTime, retimedRule, selectedTime, singleTime, statements } from './statements.ts'
-import { currencies, currencyReply, display, minor, numbers, orderTerms, sameAmount, withoutParty } from './money.ts'
+import { currencies, currencyReply, display, minor, numbers, orderTerms, withoutParty } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
@@ -300,8 +300,8 @@ export function ground(item: Observation, input: Source) {
   if (item.intent === 'detail' && transfer?.kind === 'payment' && !evidence.length) item.amount = transfer.amount
   if (item.kind === 'rate' && !item.amount) return
   if (monetary) item.currency ||= (isPayment && transfer?.currency) || currency || null
-  if (!monetary && item.kind !== 'currency') item.currency = null
-  if (!monetary && item.kind !== 'percent') item.amount = null
+  if (!monetary && item.kind !== 'unpaid' && item.kind !== 'currency') item.currency = null
+  if (!monetary && item.kind !== 'unpaid' && item.kind !== 'percent') item.amount = null
   const short = message.length <= 360 && !/[\r\n]/.test(message)
   const start = item.validFrom
   const end = item.validUntil
@@ -335,15 +335,7 @@ export function ground(item: Observation, input: Source) {
     }
     if (completing) item.action = 'change'
     if (!correcting && !(refers && day === oldDay)) transfer = undefined
-    // An unpaid item has no receipt date. Bind its ID only after
-    // resolving the new transfer's day, never the day it was requested.
-    const exact = (f: Context['facts'][number]) => sameAmount({ amount: item.amount, currency: item.currency ?? null }, f.text)
-    if (request && day && (exact(request) || !outstanding.some(exact))) {
-      const codes = currencies(request.text)
-      if (!supplied.length && codes.length === 1) item.currency = codes[0]!
-      transfer = request
-      item.action = 'change'
-    } else if (request && input.correction) return
+    if (!day && request && input.correction) return
     if (!transfer) Object.assign(item, { action: 'add', replaces: '', oldLine: '' })
     if (!day) item.kind = 'undated'
     item.validFrom = day
@@ -525,6 +517,9 @@ export function ground(item: Observation, input: Source) {
       }
       item.text = body + (values.some(n => n.amount === item.amount) ? '' : ' — ' + display(item.amount, item.currency ?? ''))
     }
+    // A proposed debt link is not a correction. The store checks the
+    // finished amount against the open debt and the other receipts in this turn.
+    if (request && item.kind === 'payment' && !transfer) item.replaces = request.id
     if (input.returned) item.amount = String(-BigInt(item.amount))
     if (item.kind === 'payment' && item.validFrom && item.flow === 'expense' && item.action === 'add' && item.person &&
         ambiguousPayer(input.singleFact ? message : item.quote, stated ?? item.person)) {

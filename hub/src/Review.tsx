@@ -118,7 +118,7 @@ export function Review({ item, hub, detail = false, editPage }: {
       {item.action === "change" && item.beforeText && " → "}
       {item.afterText}
     </p>
-    {(detail || manual || uncertain) && <p className="note">{item.reason}</p>}
+    {(detail || manual || uncertain || (item.action === "add" && !!item.correction)) && <p className="note">{item.reason}</p>}
     <div>
       {manual ? exists && <button className="btn primary" onClick={editPage ?? (() => hub.open(item.about))}>
         {editPage ? "Edit page" : "Review page"}</button>

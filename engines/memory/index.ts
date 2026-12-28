@@ -8,7 +8,7 @@ export { clearTrace, traceTurn } from './trace.ts'
 import { recall } from './recall.ts'
 import { changedDay, changedTime, hasSchedule, locate, matchStatement, rendered, ruleOnPage, sameRule, scheduled, selectedTime, statements, substitute } from './statements.ts'
 import { datedLine, midnight, receiptDescription, validDay } from './dates.ts'
-import { answerFromMemory, currencies, currencyFor, display, editedAmount, measureText, numbers, orderTerms, priceChange, sameAmount, unknownPrice, withoutParty } from './money.ts'
+import { answerFromMemory, currencies, currencyFor, debtTerms, display, editedAmount, measureText, numbers, orderTerms, priceChange, sameAmount, unknownPrice, withoutParty } from './money.ts'
 import { itemWords } from './items.ts'
 import { continuesReceipt, quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
@@ -86,6 +86,39 @@ function paymentKey(item: Receipt, day: string) {
   return [item.flow, day, item.currency, item.amount, normalize(item.person || '')].join(' ').trimEnd()
 }
 
+// Reserve a one-off debt for at most one receipt, after checking the
+// whole turn. Prefer an exact settlement over a nearby estimate. Never
+// let extraction order choose between equally plausible payments.
+function linkDebt(debt: Fact, items: Observation[], all: Fact[]) {
+  const candidates = items.filter(p => p.kind === 'payment' && p.replaces === debt.id)
+  const terms = debtTerms(debt)
+  const eligible = candidates.filter(p => {
+    if (!terms || debt.validUntil || !debt.person || !p.person || normalize(debt.person) !== normalize(p.person) ||
+        p.flow !== 'income' || !p.amount || p.intent === 'partial' ||
+        p.currency && terms.currency && p.currency !== terms.currency) return false
+    const paid = BigInt(p.amount), expected = BigInt(terms.amount)
+    if (paid * 5n < expected * 4n || paid * 5n > expected * 6n) return false
+    if (paid !== expected && all.some(f => f.kind === 'unpaid' && !f.validUntil && f.id !== debt.id &&
+        f.person === debt.person && sameAmount({ amount: p.amount, currency: p.currency }, f.text))) return false
+    // "1800 of 2000" identifies the face value as well as a part payment.
+    return paid >= expected || !sameAmount({ amount: terms.amount, currency: null }, p.quote)
+  })
+  const exact = eligible.filter(p => p.amount === terms?.amount)
+  const choices = exact.length ? exact : eligible
+  for (const p of candidates) {
+    if (choices.length === 1 && choices[0] === p) {
+      p.action = 'change'
+      p.about = debt.about
+      p.currency ||= terms?.currency ?? null
+      p.reason = 'Approving this payment will close the debt “' + debt.text + '”.'
+    } else {
+      p.action = 'add'
+      p.replaces = p.oldLine = ''
+      if (choices.length !== 1 && !debt.validUntil) p.reason = 'This payment leaves “' + debt.text + '” open and unchanged.'
+    }
+  }
+}
+
 // Compare the item, not the entire sentence. A date, a greeting or a
 // different verb is not evidence that a second transaction took place.
 function sameReceipt(f: StoredReceipt, item: Receipt, day: string, together = false) {
@@ -96,6 +129,7 @@ function sameReceipt(f: StoredReceipt, item: Receipt, day: string, together = fa
   const short = old.length > next.length ? next : old
   if (short && short !== name && (short.includes(' ') || !name.startsWith(short + ' '))) return false
   const previous = localDay(f.validFrom)
+  if (together && previous !== day) return false
   if ((item.intent === 'new' || item.intent === 'repeat' && item.when) && previous.slice(0, 7) !== day.slice(0, 7)) return false
   if (name && !short && !quoted(old ? item.text : f.text, name)) return false
   function parts(line: Receipt) {
@@ -536,7 +570,7 @@ export class Memory {
       const mention = this.db.prepare('INSERT OR IGNORE INTO mentions SELECT ?,id FROM facts WHERE id=?')
       this.settle(turn, notes)
       for (const item of notes.facts) {
-        const key = this.observe(turn, item, context, map)
+        const key = this.observe(turn, item, context, map, notes.facts)
         if (!turn.links.includes(item.about)) turn.links.push(item.about)
         if (key) mention.run(turn.id, key)
         else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue ??= 'target'
@@ -603,11 +637,17 @@ export class Memory {
         item.flow ?? null, item.person ?? null, item.role ?? null)
   }
 
-  private observe(turn: Turn, item: Observation, context: Context, map: Page[]) {
+  private observe(turn: Turn, item: Observation, context: Context, map: Page[], items: Observation[]) {
     if (!quoted(turn.user, item.quote)) return
     const all = this.facts(true)
     const confirmed = item.kind === 'payment' && item.action === 'change' &&
       all.find(f => f.id === item.replaces && !f.validUntil && needsDirection(f) && context.facts.some(c => c.id === f.id))
+    // A debt ID on an addition is a candidate until all its receipts
+    // have been checked together. A stale debt never absorbs a receipt.
+    if (item.kind === 'payment' && item.replaces) {
+      const debt = all.find(f => f.id === item.replaces && f.kind === 'unpaid')
+      if (debt) linkDebt(debt, items, all)
+    }
     // A subject page can describe a client or service. File the receipt
     // itself on the member's unique Income page when one exists.
     if (item.kind === 'payment' && item.flow === 'income' && !item.amount?.startsWith('-') && (item.action === 'add' || confirmed)) {
@@ -646,11 +686,14 @@ export class Memory {
     if (item.kind === 'payment' && item.action !== 'remove') {
       let possible: Fact | undefined
       let repeat: Fact | undefined
-      for (const f of target ? [target] : all) {
+      const completing = target && (target.kind === 'unpaid' || needsDirection(target))
+      for (const f of target && !completing ? [target] : all) {
         const match = sameReceipt(f, item, day, f.turn === turn.id)
-        if (change && f === target) {
+        if (completing && match) return this.checkReceipt(turn, item, f, true)
+        if (!completing && change && f === target) {
           if (f.kind === 'payment' && item.intent === 'detail' && !match) return this.checkReceipt(turn, item, f, true)
-          if (match === true) return this.checkReceipt(turn, item, f, false)
+          if (match === true || match && f.text === item.text && f.person === item.person && f.currency === item.currency)
+            return this.checkReceipt(turn, item, f, false)
           break
         }
         if (!match) continue
@@ -708,7 +751,7 @@ export class Memory {
     const original = previous?.status === 'accepted' ? previous.afterText : previous?.beforeText
     // An unverified paragraph or compound sentence is never a safe replacement target.
     const simple = item.oldLine.length <= 240 && !/[,;|]/.test(item.oldLine)
-    if (matchStatement(body, [item.text])) return next
+    if (!payment && matchStatement(body, [item.text])) return next
     if (schedule) {
       const simpleLine = item.action === 'change' ? changedTime(body, item.quote, item.text, selected, item.validFrom) : undefined
       // A scheduled transition is one approved line representing two
@@ -749,7 +792,8 @@ export class Memory {
     const holder = prior?.kind === 'person' && item.kind === 'person' && prior.id === item.replaces &&
       locate(body, prior.text)?.source
     const agreed = payment && original && locate(body, String(original)) ? String(original) : ''
-    const old = agreed || holder || (offer && offer.before) || (matchStatement(body, [original, prior?.text, simple && !protectedLine ? item.oldLine : '']) ??
+    const old = payment && !prior ? undefined : agreed || holder || (offer && offer.before) ||
+      (matchStatement(body, [original, prior?.text, simple && !protectedLine ? item.oldLine : '']) ??
       (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
         ? changedDay(body, item.text) : undefined))
     if (item.action === 'remove' && !old) return next

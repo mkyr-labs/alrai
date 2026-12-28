@@ -26,7 +26,7 @@ export interface Query {
 }
 
 export interface Observation extends Measures {
-  intent?: 'new' | 'same' | 'repeat' | 'correction' | 'detail' | 'sale-then-payment'
+  intent?: 'new' | 'same' | 'repeat' | 'correction' | 'detail' | 'sale-then-payment' | 'partial'
   when?: string
   validFrom?: string
   validUntil?: string

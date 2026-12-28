@@ -3258,3 +3258,343 @@ replay('Rafa sales, currency and earnings', 14, async (t, check) => {
     { operation: 'income', scope: 'all', period: 'September' }, marker('INCOME', '', 'all', { total: true }), 'exam'),
   s => includes('427', '159', 'Money')(s) && !/Bruno|Julia|120|200|400|89|Refund/i.test(s))
 })
+
+const r7Page = 'map:clients/nike'
+const campaign = 'Nike owes me 2000 EUR for the campaign'
+const reelDebt = 'Nike owes me 500 EUR for the reel'
+const photoDebt = 'Nike owes me 300 EUR for the photos'
+
+async function agreement(t: TestContext, debts: string[], pending = false) {
+  const x = trial(t)
+  x.page('clients/nike', '# Nike')
+  x.page('finance/income', '# Income')
+  for (const q of debts) {
+    await x.send(august(18), q, [fact(q, q.match(/\d+/)?.[0], q.includes('Germany') ? 'Nike Germany' : 'Nike',
+      'unpaid', '', { about: r7Page, key: q, currency: 'EUR' })])
+  }
+  if (!pending) x.accept()
+  const pay = (q: string, value: string, pick = '', extra = {}, day = 20) =>
+    x.send(august(day), q, k => [r6(q, 'Nike', value, { replaces: pick && k.find(f => f.text.includes(pick))?.id, ...extra })])
+  const paid = () => x.memory.facts().filter(f => f.kind === 'payment')
+  const open = () => x.memory.facts().filter(f => f.kind === 'unpaid')
+  const body = () => readPage(x.home, r7Page)?.text ?? ''
+  const reject = () => { for (const c of x.memory.suggestions()) x.memory.decide(c.id, 'reject') }
+  return { ...x, pay, paid, open, body, reject }
+}
+
+replay('r7-debt settlement amount, identity and currency', 30, async (t, check) => {
+  for (const [label, q, amount, pick, extra] of [
+    ['A1', 'Nike paid me 50 EUR for stickers today', '50'],
+    ['A2', 'Nike paid me a 500 EUR deposit for the campaign today', '500'],
+    ['A3', 'Nike paid me 500 EUR of the 2000 today', '500'],
+    ['A4', 'Nike paid me the first half today, 1000 EUR', '1000'],
+    ['A5', 'Nike paid me 40 USD for the travel costs today', '40', '', { currency: 'USD' }],
+    ['A6', 'Nike paid me 150 EUR on 3 June for the old photo job', '150', '', { when: '3 June' }],
+    ['A7', 'Nike paid me 50 EUR for stickers today', '50'],
+    ['E2', 'Nike paid me a 500 EUR deposit for the campaign today', '500', 'campaign'],
+    ['E2b', 'Nike paid me the first half today, 1000 EUR', '1000', 'campaign', { action: 'detail' }],
+    ['E5', 'Nike bought 3 mugs for 12 EUR each today', '36', '', { kind: 'sale', amount: '', quantity: '3', unit_price: '12' }],
+    ['E10', 'Nike paid me 50 EUR for stickers today', '50'],
+    ['E11', 'Nike paid me 50 EUR for stickers today', '50'],
+    ['E12', 'Nike paid me 50 EUR for stickers today', '50'],
+    ['currency', 'Nike paid me 2000 USD today', '2000', 'campaign', { currency: 'USD' }],
+    ['below', 'Nike paid me 1599.99 EUR today', '1599.99'],
+    ['above', 'Nike paid me 2400.01 EUR today', '2400.01'],
+    ['partial', 'Nike paid me a 1900 EUR deposit today', '1900', '', { action: 'partial' }],
+    ['part', 'Nike paid me 1800 EUR of the 2000 today', '1800'],
+    ['teil', 'Nike hat mir heute 1800 EUR angezahlt', '1800', 'campaign', { action: 'partial', when: 'heute' }]
+  ] as const) {
+    const x = await agreement(t, [campaign], label === 'E12')
+    if (label === 'E11') x.page('clients/nike', '# Nike\n' + campaign + ', due 1 October')
+    await x.pay(q, amount, pick, extra)
+    const cards = x.memory.suggestions()
+    const card = cards.find(c => c.about === 'map:finance/income')
+    if (label === 'A7') x.reject()
+    else x.accept()
+    check(label, !!card && card.action === 'add' && !card.beforeText && x.open().length === 1 &&
+      x.body().includes(campaign) && (label !== 'E11' || x.body().includes('1 October')) &&
+      (label !== 'A2' || card.reason.includes(campaign)) &&
+      (label === 'A7' ? !x.paid().length : x.paid()[0]?.amount === String(Math.round(Number(amount) * 100))),
+    [card?.reason, x.body(), x.paid().map(f => f.amount)])
+  }
+  for (const [label, amount, pick, closed] of [
+    ['B1', '310', 'reel', false], ['B2', '310', '', false], ['B3', '300', 'reel', false],
+    ['B4', '300', '', false], ['B5', '310', 'photos', true], ['wrong close ID', '450', 'reel', false]
+  ] as const) {
+    const x = await agreement(t, [reelDebt, label === 'wrong close ID' ? photoDebt.replace('300', '450') : photoDebt])
+    await x.pay('Nike paid me ' + amount + ' EUR for the photos today', amount, pick)
+    x.accept()
+    check(label, x.paid().length === 1 && x.open().length === (closed ? 1 : 2) &&
+      x.body().includes(reelDebt) && x.body().includes('owes me ' + (label === 'wrong close ID' ? '450' : '300')) !== closed, x.body())
+  }
+  const ben = trial(t)
+  const q = 'Ben owes me 200 EUR for the camera'
+  await ben.send(august(18), q, [fact(q, '200', 'Ben', 'unpaid', '', { about: 'map:people/ben' })])
+  ben.accept()
+  const lunch = 'Ben paid me 15 EUR for lunch today'
+  await ben.send(august(20), lunch, [r6(lunch, 'Ben', '15')])
+  ben.accept()
+  check('E8', ben.memory.facts().some(f => f.kind === 'unpaid') && ben.memory.facts().some(f => f.amount === '1500'))
+  for (const [label, debt, message, value] of [
+    ['E6', reelDebt, 'Nike paid me 550 EUR today, 500 plus a tip', '550'],
+    ['E7', 'Nike affiliate payout should be around 500 EUR', 'The Nike affiliate payout landed today, 487.20 EUR', '487.20'],
+    ['lower boundary', reelDebt, 'Nike paid me 400 EUR today', '400'],
+    ['upper boundary', reelDebt, 'Nike paid me 600 EUR today', '600']
+  ] as const) {
+    const x = await agreement(t, [debt])
+    await x.pay(message, value)
+    const [card] = x.memory.suggestions()
+    x.accept()
+    check(label, card?.beforeText === debt && !x.open().length && x.paid().length === 1, x.body())
+  }
+})
+
+replay('r7-more multiple receipts in one turn', 11, async (t, check) => {
+  for (const mode of ['E1', 'E1b', 'M2', 'M3', 'M4', 'both IDs', 'near first', 'boundary', 'tied']) {
+    const x = await agreement(t, mode === 'M4' ? [] : [reelDebt])
+    const amount = mode === 'tied' ? '500' : mode === 'near first' ? '450' : mode === 'boundary' ? '400' : '50'
+    const a = 'Nike paid me 500 EUR for the reel today', b = 'Nike paid me ' + amount + ' EUR for stickers today'
+    const first = mode === 'M2' || mode === 'near first'
+    const q = mode === 'E1b' ? a + '. ' + b : (first ? b : a).slice(0, -6) + ' and ' + (first ? a : b).slice(13)
+    await x.send(august(20), q, k => {
+      const row = (msg: string, v: string, pick: boolean) => r6(mode === 'E1b' ? msg : q, 'Nike', v, {
+        text: msg.replace(' me ', ' ').slice(0, -6), replaces: pick ? k.find(f => f.text === reelDebt)?.id : ''
+      })
+      const rows = [row(a, '500', mode === 'M3' || mode === 'both IDs'), row(b, amount, mode === 'both IDs')]
+      return first ? rows.reverse() : rows
+    })
+    const cards = x.memory.suggestions()
+    x.accept()
+    check(mode, cards.length === 2 && x.paid().length === 2 && x.open().length === Number(mode === 'tied') &&
+      (mode === 'M4' || x.body().includes('500 EUR') && !x.body().includes('stickers')), [x.body(), cards.length])
+  }
+  const x = await agreement(t, [campaign])
+  const q = 'Nike paid me 1000 EUR on 5 August and 1000 EUR today'
+  await x.send(august(20), q, ['5 August', 'today'].map(when => r6(q, 'Nike', '1000',
+    { when, text: 'Nike paid 1000 EUR ' + (when === 'today' ? when : 'on ' + when) })))
+  const cards = x.memory.suggestions()
+  x.accept()
+  check('M1', cards.length === 2 && cards.every(c => c.status === 'pending') && x.open().length === 1 &&
+    x.paid().map(f => localDay(f.validFrom)).sort().join() === [august(5), august(20)].join(), [x.body(), cards.length])
+  const y = await agreement(t, [campaign])
+  await y.pay('Nike paid me the first half today, 1000 EUR', '1000')
+  y.accept()
+  await y.pay('Nike paid me the second half today, 1000 EUR', '1000', '', {}, 21)
+  y.accept()
+  check('E3', y.open().length === 1 && y.paid().length === 2)
+})
+
+replay('r7-retold existing receipts take precedence over a possible settlement', 16, async (t, check) => {
+  for (const mode of ['C1','C2','C3','C4','C5','C6','C7','E4','E4b','E9','P1','P2','P3','P5','wrong debt','same ID']) {
+    const months = mode === 'E4b'
+    const first = months ? 'Nike owes me 500 EUR for August' : reelDebt
+    const second = months ? 'Nike owes me 500 EUR for September' :
+      ['E4','wrong debt','same ID'].includes(mode) ? 'Nike owes me 500 EUR for the photos' : photoDebt
+    const later = ['C5','C6','C7','E9','P5'].includes(mode)
+    const single = mode.startsWith('P')
+    const x = await agreement(t, mode === 'C7' ? [] : single || later ? [first] : [first, second])
+    const paid = 'Nike paid me 500 EUR' + (single ? '' : months ? ' for August' : ' for the reel')
+    await x.pay(paid + ' today', '500', mode === 'C7' ? '' : first)
+    const waiting = ['C3','C4','P1'].includes(mode)
+    if (!waiting) x.accept()
+    if (later) {
+      const q = mode === 'P5' ? reelDebt : 'Nike owes me 900 EUR for the event'
+      await x.send(august(20), q, [fact(q, mode === 'P5' ? '500' : '900', 'Nike', 'unpaid', '', { about: r7Page })])
+      x.accept()
+    }
+    const before = x.open().map(f => f.id)
+    const same = ['C2','C6','same ID'].includes(mode)
+    const when = ['P3','C6'].includes(mode) ? '' : waiting || mode === 'C7' ? 'today' : 'yesterday'
+    const pick = ['C4','wrong debt','same ID'].includes(mode) ? 'photos' : ''
+    const result = await x.pay(paid + (when ? ' ' + when : ''), '500', pick, { when, action: same ? 'same' : 'new' },
+      when === 'today' ? 20 : 21)
+    const asked = x.memory.suggestions().some(c => c.status === 'unclear')
+    check(mode, x.paid().length === 1 && x.open().map(f => f.id).join() === before.join() &&
+      (asked || same && mode !== 'same ID' && /counted once|same payment/i.test(result.answer)),
+    [result.answer, x.body(), x.paid().length, x.open().map(f => f.text)])
+  }
+})
+
+replay('r7-promise pending cards and recurring agreements', 17, async (t, check) => {
+  for (const mode of ['P4','P6','P7','P7b','P8','P9','P11','M5','M6','M7','N3','identical']) {
+    const debt = mode === 'P11' ? 'Nike Germany signed: 500 EUR for the reel' : 'Nike signed: 500 EUR for the reel'
+    const waiting = ['P7','P7b','M5'].includes(mode)
+    const x = await agreement(t, [debt], waiting)
+    if (mode === 'P4') {
+      const q = 'Nike signed for the reel, 500 EUR'
+      await x.send(august(19), q, [fact(q, '500', 'Nike', 'unpaid', '', { about: r7Page, key: debt })])
+      x.accept()
+    }
+    if (mode === 'identical') x.page('clients/nike', '# Nike\n' + debt + '\n2027-08-20: Nike paid 500 EUR')
+    await x.pay('Nike paid me 500 EUR today', '500')
+    if (mode === 'N3') x.memory.reflect()
+    const [card] = x.memory.suggestions()
+    if (mode === 'P8' || mode === 'P9') {
+      await x.pay('Sorry, Nike paid 450, not 500', '450', 'paid', { action: 'correction' })
+    }
+    if (['P6','P7b','P9','M5'].includes(mode)) x.reject()
+    if (mode === 'P6') await x.pay('Nike paid me 500 EUR yesterday', '500', '', { when: 'yesterday' }, 21)
+    if (mode !== 'M6') x.accept()
+    if (mode === 'M6' || mode === 'M7') x.memory.forget(x.paid()[0]!.id)
+    const count = ['M5','M6','M7','P7b','P9'].includes(mode) ? 0 : 1
+    check(mode, !!card && (!waiting || card.reason.includes(debt)) && x.paid().length === count &&
+      (mode !== 'P8' || x.paid()[0]?.amount === '45000') && (mode !== 'P11' && mode !== 'P9' || !!x.open().length),
+    [card?.reason, x.body(), x.paid().length])
+  }
+  for (const term of ['a month', 'per month', 'monthly', 'pro Monat', '/week']) {
+    const q = 'Nike signed: 500 EUR ' + term
+    const x = await agreement(t, [q])
+    const payment = 'Nike paid me 500 EUR today'
+    await x.pay(payment, '500', term === 'a month' ? '' : 'signed')
+    x.accept()
+    await x.send('2027-09-20', payment, [r6(payment, 'Nike', '500')])
+    x.accept()
+    check('P10 ' + term, x.body().includes(q) && x.paid().length === 2, x.body())
+  }
+})
+
+replay('r7-dir directions before and after a receipt', 26, async (t, check) => {
+  for (const mode of ['D1','D1b','D2','D2b','D3','D4','D5','D6','D7','D8','D9','D10','D11','D12','D13','D14','D15',
+    'D3L','D4L','D5L','D8L','D10L','D14L','D16','D17','expense retold']) {
+    const x = await agreement(t, [])
+    const expense = { kind: 'expense', about: 'map:finance/expenses' }
+    const tell = (q: string, value: string, extra = {}) => x.send(august(20), q, [r6(q, 'Jonas', value, extra)])
+    const full = 'Jonas paid me 25 EUR today', ambiguous = 'Jonas paid 25 EUR today'
+    const bill = 'I paid Jonas 25 EUR today'
+    const prior = ['D14','D14L','expense retold'].includes(mode)
+    const out = ['D2','D2b','expense retold'].includes(mode)
+    if (prior) {
+      await tell(out ? bill : full, '25', out ? expense : {})
+      x.accept()
+    }
+    if (mode === 'D16') {
+      const q = 'Jonas owes me 25 EUR'
+      await tell(q, '25', { kind: 'unpaid', action: 'add', text: q, about: 'map:people/jonas' })
+      x.accept()
+    }
+    if (mode === 'D12') await tell(bill, '25', expense)
+    else if (mode === 'D15') await tell('Jonas hat heute 25 EUR bezahlt', '25', { ...expense, when: 'heute' })
+    else await tell(ambiguous, '25', expense)
+    if (mode === 'D6') await tell(ambiguous, '25', expense)
+    if (mode === 'D7') await x.send(august(20), 'My brand colour is blue')
+    if (mode.startsWith('D10')) await tell('Mara paid 30 EUR today', '30', { ...expense, person: 'Mara' })
+    if (mode.startsWith('D5')) await tell(full, '25')
+    const q = mode === 'D11' ? 'Neither, forget it' : mode === 'D15' ? 'Jonas hat mich bezahlt' : out ? 'I paid Jonas' : 'Jonas paid me'
+    const labelled = /[Lb]$/.test(mode) || ['D16','D17','expense retold'].includes(mode)
+    const later = mode.startsWith('D8')
+    const answer = () => x.send(august(later ? 21 : 20), q, labelled ? [r6(q, 'Jonas', '', out ? expense : {})] : [],
+      { type: 'statement' }, 'OK', later ? 'other' : 'work')
+    if (mode === 'D13') await tell('Jonas paid me, but it was 30 EUR', '30')
+    else if (mode === 'D9') await x.send(august(20), 'What did Jonas pay me?', [], { operation: 'income', scope: 'party', subject: 'Jonas' })
+    else if (mode !== 'D12' && mode !== 'D5') await answer()
+    if (mode.startsWith('D3')) await answer()
+    if (mode.startsWith('D4')) await tell(full, '25')
+    if (mode.startsWith('D10')) await x.send(august(20), 'I paid Mara',
+      mode === 'D10L' ? [r6('I paid Mara', 'Mara', '', expense)] : [])
+    if (mode === 'D17') x.reject()
+    const paid = x.paid(), asked = x.memory.suggestions().some(c => c.status === 'unclear')
+    const repeat = ['D14L','expense retold','D4L'].includes(mode)
+    const one = ['D1b','D2b','D3L','D4','D5','D5L','D12','D13','D14','D16'].includes(mode)
+    check(mode, repeat ? asked && paid.length === 1 : one ? paid.length === 1 &&
+      paid[0]?.flow === (out || mode === 'D12' ? 'expense' : 'income') :
+      labelled && (later || mode === 'D10L') ? paid.every(p => p.person === 'Jonas' ? p.flow === 'income' : p.flow === 'expense') :
+        paid.length === 0,
+    [paid.map(p => p.flow), asked])
+  }
+})
+
+replay('r7-record approvals, corrections, dismissal and Forget', 24, async (t, check) => {
+  for (const [mode, initial, expected] of [
+    ['R1', true, '200'], ['R2', true, '260'], ['R3', true, '200'], ['R4', false, ''], ['R5', false, '250'],
+    ['R6', true, '250'], ['R10', false, '200'], ['R11', true, '200'], ['R14', true, '250'],
+    ['R16', false, '200'], ['R17', true, '200'], ['M8/FP', true, ''], ['M9', true, '260']
+  ] as const) {
+    const x = await agreement(t, [])
+    const who = mode.startsWith('M') ? 'Jonas' : 'Anna'
+    const send = (q: string, value: string, action = 'new', old = '') =>
+      x.send(august(20), q, k => [r6(q, who, value, { action, replaces: old || (mode === 'R5' || action === 'new'
+        ? '' : k.find(f => f.person === who)?.id), when: q.includes('yesterday') ? 'yesterday' : q.includes('today') ? 'today' : '' })],
+      { type: action === 'correction' ? 'correction' : 'statement' })
+    await send(who + ' paid me 200 EUR today', '200')
+    if (initial) x.accept()
+    const original = x.paid()[0]!.id
+    const detail = mode === 'R10' || mode === 'R11'
+    if (detail) await send('The 200 EUR from Anna was for the logo', '200', 'detail')
+    else if (mode === 'R16' || mode === 'R17') await send('Sorry, that was yesterday', '', 'correction')
+    else await send('Sorry, ' + who + ' paid 250, not 200', '250', 'correction')
+    if (mode === 'M9') x.reject()
+    if (mode === 'R14') x.accept()
+    if (['R2','R3','R14','M9'].includes(mode)) {
+      await send('Sorry again, ' + who + ' paid 260, not ' + (mode === 'M9' ? '200' : '250'), '260', 'correction',
+        mode === 'R14' ? original : '')
+    }
+    if (mode === 'R6') await send('Anna paid me 250 EUR today', '250')
+    const cards = x.memory.suggestions()
+    if (mode === 'M8/FP') x.memory.forget(x.paid()[0]!.id)
+    else if (['R1','R3','R4','R11','R17'].includes(mode)) x.reject()
+    else if (mode !== 'R6') x.accept()
+    check(mode, (mode === 'M8/FP' ? !x.paid().some(f => f.amount === '25000') :
+      x.paid().map(f => f.amount).join() === (expected && expected + '00')) &&
+      (mode !== 'R6' || cards.some(c => c.status === 'unclear')) &&
+      (mode !== 'R16' || localDay(x.paid()[0]!.validFrom) === august(19)) &&
+      (mode !== 'M8/FP' || !x.memory.suggestions().length && !!readPage(x.home, 'map:finance/income')?.text.includes('200')) &&
+      (!detail || x.paid()[0]?.text.includes('logo') === !initial), x.paid().map(f => f.text))
+  }
+  for (const mode of ['R7','R8','R9','R12','R12b','R12c','R13','R15','N1','N2','fresh card']) {
+    const x = await agreement(t, [])
+    if (mode === 'R13') {
+      const q = 'Anna and Ben each paid me 40 EUR today'
+      await x.send(august(20), q, ['Anna','Ben'].map(name => r6(q, name, '40')))
+      check(mode, x.memory.suggestions().length === 2 && x.paid().length === 2)
+    } else if (mode === 'R15' || mode === 'N1') {
+      const name = mode === 'N1' ? 'Jonas' : 'Anna', q = name + ' paid me 200 EUR a while ago'
+      await x.send(august(20), q, [r6(q, name, '200', { when: 'a while ago' })])
+      if (mode === 'N1') {
+        await x.send(august(20), 'What did Jonas pay me?', [], { operation: 'income', scope: 'party', subject: name })
+        await x.send(august(20), 'It was 3 August', [r6('It was 3 August', name, '', { when: '3 August', action: 'detail' })])
+      }
+      check(mode, x.paid().length <= 1 && x.memory.facts().some(f => f.amount === '20000' &&
+        (f.kind === 'undated' || f.kind === 'payment' && localDay(f.validFrom) === august(3))))
+    } else if (mode === 'R8' || mode === 'R9' || mode === 'N2') {
+      const q = 'Juni paid me 45' + (mode === 'N2' ? ' EUR' : '') + ' today'
+      await x.send(august(20), q, [r6(q, 'Juni', '45')])
+      x.accept()
+      const full = 'Juni Bauer paid me 45 EUR today'
+      await x.send(august(20), full, [r6(full, 'Juni Bauer', '45', { action: mode === 'N2' ? 'new' : 'same' })])
+      if (mode === 'N2') check(mode, x.memory.suggestions()[0]?.status === 'unclear' && x.paid().length === 1)
+      else {
+        if (mode === 'R8') {
+          const fix = 'Sorry, Juni Bauer paid 50, not 45'
+          await x.send(august(21), fix, k => [r6(fix, 'Juni Bauer', '50', { action: 'correction', replaces: k[0]?.id })])
+          x.accept()
+        }
+        const [paid] = x.paid()
+        if (paid) x.memory.forget(paid.id)
+        check(mode, paid?.currency === 'EUR' && paid.amount === (mode === 'R8' ? '5000' : '4500') && !x.paid().length)
+      }
+    } else {
+      const q = 'Anna paid me 200 EUR today'
+      if (mode === 'fresh card') x.page('finance/income', '# Income\n2027-08-20: Anna paid 200 EUR')
+      await x.send(august(20), q, [r6(q)])
+      if (mode === 'fresh card') {
+        check(mode, x.memory.suggestions()[0]?.status === 'pending' && x.paid().length === 1)
+      } else if (mode === 'R7') {
+        x.memory.decide(x.memory.suggestions()[0]!.id, 'accept', '2027-08-20: Anna paid 220 EUR')
+        await x.send(august(20), q, [r6(q)])
+        check(mode, x.paid().some(f => f.amount === '22000') && x.memory.suggestions().length === 1)
+      } else {
+        x.accept()
+        const full = 'Anna Vogt paid me 200 EUR today'
+        await x.send(august(20), full, [r6(full, 'Anna Vogt')])
+        const asked = x.memory.suggestions()[0]?.status === 'unclear'
+        if (mode === 'R12c') x.reject()
+        else {
+          const fresh = mode === 'R12'
+          await x.send(august(20), fresh ? 'A new payment' : 'The same one', [], { type: 'statement', confirmation: fresh ? 'new' : 'same' })
+          x.accept()
+        }
+        check(mode, asked && x.paid().length === (mode === 'R12' ? 2 : 1))
+      }
+    }
+  }
+})

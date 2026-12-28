@@ -190,6 +190,19 @@ function duration(text: string) {
   return qualifier(text)?.slice(0, -2)
 }
 
+// Legacy agreements and member edits may have only the approved text.
+// Don't infer an amount from a date, percentage or competing figures.
+export function debtTerms(f: Pick<Fact, 'text' | 'amount' | 'currency'>) {
+  if (duration(f.text)) return
+  const body = f.text.replace(/\b\d{4}-\d\d-\d\d\b/g, '')
+  const codes = currencies(body)
+  if (codes.length > 1) return
+  const marked = [...figures(body)]
+  const values = marked.length ? marked : numbers(body).filter(n => n.amount && !n.unit)
+  const amount = f.amount ?? (values.length === 1 ? values[0]!.amount : null)
+  if (amount && BigInt(amount) > 0n) return { amount, currency: f.currency ?? codes[0] }
+}
+
 // Older markers omit unit entirely. Keep an explicit modifier (e.g.
 // yearly) as a qualifier, never infer a frequency from a calendar noun.
 function qualifier(text: string) {
