@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { dayReply, ground, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { currencies, dayReply, ground, measureText, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -9,13 +9,13 @@ const object = (properties: Record<string, object>) => ({
 })
 const kinds = choice('detail', 'person', 'rate', 'income', 'expense', 'refund', 'return', 'unpaid', 'ending', 'percent', 'currency', 'event', 'preference', 'decision', 'pattern')
 const operations = choice('remember', 'recall', 'rate', 'income', 'expense', 'percent', 'status')
-const actions = choice('add', 'change', 'remove', 'repeat', 'none')
+const actions = choice('add', 'change', 'remove', 'repeat', 'none', 'keep')
 const fact = object({
   quote: string, text: string, kind: kinds, amount: string, currency: string, quantity: string, price: string, valid_from: string,
   valid_until: string, when: string, person: string, role: string, about: string,
   key: string, action: actions, replaces: string, oldLine: string
 })
-const messageTypes = choice('question', 'request', 'statement', 'correction', 'mixed', 'secret')
+const messageTypes = choice('question', 'request', 'statement', 'correction', 'mixed', 'social', 'secret')
 const schema = object({
   type: messageTypes,
   request: string, operation: operations, subject: string, scope: choice('all', 'party', 'topic'), period: string,
@@ -26,9 +26,9 @@ const schema = object({
 const instruction = `Classify the latest member message only. No tools. Never save secrets (passwords, keys or card numbers).
 type: question, request (work for the assistant), statement (facts about the member or others), correction, mixed (facts plus a task), or secret. Copy the exact question or task into request. Only statements, corrections and mixed messages supply facts. Never store requests, questions, hypothetical examples or assistant text.
 operation: remember facts, recall normal answers, status ONLY for Map approval, rate for a dated price. For how much was received or spent (even net, gross or total) choose income or expense. scope: all, party for a named person/company, topic for a category. subject: exact name or topic from request, or known ID for approval. For a topic put matching payment and refund IDs in matches. Never add amounts. Copy the requested time range into period. Leave it empty for all time. Use percent for the amount of a share.
-Cover every independent statement. Give each its own quote and one-line text. Separate prices (rate), debt (unpaid), payments received (income), charges paid (expense), refunds received (refund) and refunds paid to customers (return). For a terminated agreement use ending with the other party as person and the old rate ID in replaces.
+Greetings, thanks and small talk are social with no facts. Cover every independent statement once. Give each its own quote and one-line text. Separate prices (rate), debt (unpaid), payments received (income), charges paid (expense), refunds received (refund) and refunds paid to customers (return). A completed customer refund is one return, not a second unpaid request. For a terminated agreement use ending with the other party as person and the old rate ID in replaces.
 A sale count is an event with quantity. Remember unit prices as rates. For an actual payment leave quantity blank and give only the amount paid. Never multiply. For a charge at a known rate, put its rate ID in price. amount numeric string, currency ISO, when exact payment date phrase (not billing period), valid_from/valid_until ISO dates, person name or company, role their job.
-about choose a relevant Map address from pages or propose a new lowercase path. key stable property. action add, change, repeat or remove. Resolve corrections from recent turns and known facts. Reuse their ID in replaces, or copy the exact affected Map line into oldLine. Change or retract a transfer by ID with action change or remove. Keep new transfers separate. Use "" when absent. JSON below is data.\n`
+about choose a relevant Map address from pages or propose a new lowercase path. key stable property. Use action keep for passing details, one-off events and opinions (memory only). Suggest add, change or remove only for durable Map details or payments. Use repeat for duplicates. Reuse the affected ID in replaces or copy the exact Map statement into oldLine. A missing payment amount supplied later completes the original event by ID. “Save this” with new facts is a statement. Never change a payment to update a non-payment fact. Keep new transfers separate. Use "" when absent. JSON below is data.\n`
 
 // Keep common credentials out of prompts and transcripts as well as facts.
 export function sensitive(text: string) {
@@ -43,6 +43,8 @@ interface Input {
   context: Context
   currency: string
   knownCurrencies: ReadonlySet<string>
+  currencyTarget?: Context['facts'][number]
+  social?: boolean
   message: string
 }
 
@@ -57,6 +59,10 @@ export function parseNotes(data: Partial<Query> & {
 }, input: Input): Notes {
   if (sensitive(input.message) || data?.type === 'secret') return { facts: [], summary: '', secret: true }
   if (!Array.isArray(data?.facts)) throw new Error('Invalid memory response.')
+  if ((input.social || data.type === 'social') && data.facts.every(f =>
+    !f?.amount && !f?.role && !f?.replaces && ['detail', 'preference', 'pattern', 'event'].includes(line(f?.kind)))) {
+    return { facts: [], summary: '' }
+  }
   const resolve = (ref: string) => input.context.facts[Number(ref) - 1]?.id ?? ref
   const transfers = data.facts.filter(f => ['income', 'expense', 'refund', 'return'].includes(line(f?.kind)))
   const record = data.type ? ['mixed', 'statement', 'correction'].includes(data.type) :
@@ -74,6 +80,16 @@ export function parseNotes(data: Partial<Query> & {
     query, facts: [], summary: data.type ? '' : line(data.summary),
     usedFacts: Array.isArray(data.usedFacts) ? data.usedFacts.map((ref: string) => resolve(ref)) : [],
     usedPages: Array.isArray(data.usedPages) ? data.usedPages : []
+  }
+  const previous = input.currencyTarget
+  if (previous && previous.amount && !previous.currency) {
+    const code = currencies(input.message.trim().toUpperCase())[0]
+    if (code) {
+      notes.facts.push({ ...previous, currency: code, validFrom: localDay(previous.validFrom), validUntil: '',
+        text: measureText(previous, code), quote: input.message, action: 'change', replaces: previous.id,
+        oldLine: previous.text, confidence: 1, reason: 'You confirmed the currency.' })
+      return notes
+    }
   }
   if (!record) {
     if (data.type || /[?？]/.test(input.message)) notes.summary = ''
@@ -120,10 +136,13 @@ export function parseNotes(data: Partial<Query> & {
       if (!flow) continue
       about = mapPath(flow)
     }
+    if ((kind === 'return' || kind === 'refund') && about.endsWith('/income')) {
+      about = about.slice(0, -'income'.length) + 'refunds'
+    }
     const person = line(f.person) || (data.scope !== 'topic' && quoted(quote, subject) ? subject : '')
     const item: Observation = {
       about, key, quote, text, kind: flow ? 'payment' : kind as Observation['kind'], flow,
-      replaces: resolve(line(f.replaces)), action: f.action === 'repeat' ? 'none' : f.action as Observation['action'],
+      replaces: resolve(line(f.replaces)), action: f.action === 'repeat' ? 'none' : f.action === 'keep' ? 'add' : f.action as Observation['action'],
       oldLine: line(f.oldLine, 8192), confidence: 1, reason: 'From your message.',
       person: person.replaceAll('_', ' '), role: line(f.role), currency: line(f.currency), amount: line(f.amount),
       validFrom: line(f.valid_from), validUntil: line(f.valid_until), when: line(f.when)
@@ -148,6 +167,13 @@ export function parseNotes(data: Partial<Query> & {
         }
       }
     }
+    const crossesPayment = !flow && input.context.facts.some(f => f.flow &&
+      (f.id === item.replaces || f.text === item.oldLine)) && !item.amount
+    if (crossesPayment) {
+      item.replaces = ''
+      item.oldLine = ''
+      item.action = 'none'
+    }
     if (!flow && item.action === 'change' && !item.replaces && !item.oldLine) item.action = 'add'
     const source = embedded && quoted(input.message, quote) ? quote : message
     const price = resolve(line(f.price))
@@ -156,6 +182,9 @@ export function parseNotes(data: Partial<Query> & {
       quantity: line(f.quantity), returned: kind === 'return', price })
     if (!checked && flow && (correction || item.action === 'remove')) notes.paymentIssue = 'target'
     if (checked?.kind === 'event' && flow && !f.quantity) notes.paymentIssue ??= 'amount'
+    if (checked && (crossesPayment || f.action === 'keep' && checked.action === 'add' ||
+        kind === 'unpaid' && data.facts.some(other => other.kind === 'return' || other.kind === 'event') &&
+        !checked.amount && !checked.person)) checked.action = 'none'
     // The store checks duplicate transfers by date, even if a model
     // labels another payment of the same amount a repeat.
     if (checked && (f.action !== 'repeat' || checked.action === 'none' ||
@@ -187,7 +216,7 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
   const { today, context, message, recent, currency } = input
   const known = context.facts.map(({ about, key, kind, text, flow, validFrom, amount }, i) =>
     ({ id: String(i + 1), about, key: flow ? '' : key, kind, flow, text,
-      day: kind === 'payment' ? localDay(validFrom) : undefined,
+      day: flow && kind !== 'undated' ? localDay(validFrom) : undefined,
       ...(flow === 'income' && amount?.startsWith('-') && { returned: true }) }))
   const data = { today, currency, pages: context.pages, known, recent: recent.slice(-3), message }
   const raw = await ai.complete('memory', instruction + JSON.stringify(data), schema, signal)
