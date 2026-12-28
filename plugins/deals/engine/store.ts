@@ -306,11 +306,18 @@ class Store {
   }
 
   approve(key: string) {
-    const request = this.take(key)
+    const { change, summary } = this.take(key)
     // A previous request for a deals-only CSV did not authorize exporting contacts.
-    if (request.change.command === 'export' && request.summary !== exportSummary)
+    if (change.command === 'export' && summary !== exportSummary)
       throw new DealsError('The export now includes contact details. Cancel this request and review a new one.')
-    return this.prepare(request.change).apply()
+    // Check the saved target before filtering out records moved to or from the trash.
+    if ('version' in change) {
+      const target = 'id' in change ? change.id : change.client
+      const row = this.db.prepare('SELECT version FROM ' + table(target) + ' WHERE id=?').get(target)
+      if (!row || row.version !== change.version)
+        throw new DealsError('This record changed after the request. Cancel it and ask again.')
+    }
+    return this.prepare(change).apply()
   }
 
   take(key: string) {
