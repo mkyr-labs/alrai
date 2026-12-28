@@ -69,7 +69,7 @@
       "required": ["id", "version", "text"]
     },
     "stage": {
-      "description": "Move a piece to scripting or ready. This removes it from the schedule. To plan or record publication use schedule or posted.",
+      "description": "Move a piece to scripting or ready. This clears its planned day, posting day and published link. It never changes a live post.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": { "type": "string" },
@@ -90,14 +90,15 @@
       "required": ["id", "version", "day"]
     },
     "posted": {
-      "description": "Record a piece posted today or correct its link. Does not publish anything.",
+      "description": "Record a published piece with its link and an optional posting day. Correct the day or link of a previous entry. Does not publish anything.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": { "type": "string" },
         "version": { "type": "integer", "minimum": 1 },
-        "link": { "type": "string", "description": "Full http or https link to the published piece" }
+        "link": { "type": "string", "description": "Full http or https link. Required when first marking a piece as posted." },
+        "day": { "type": "string", "format": "date", "description": "Local YYYY-MM-DD, today or earlier. Defaults to the existing posting day or today." }
       },
-      "required": ["id", "version", "link"]
+      "required": ["id", "version"]
     },
     "calendar": {
       "description": "Show planned and posted pieces by local day, optionally for one platform. Defaults to this Monday through Sunday.",

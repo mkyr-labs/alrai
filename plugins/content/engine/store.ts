@@ -177,26 +177,36 @@ class Store {
       case 'schedule':
       case 'posted': {
         if (before.stage === 'idea') throw new Error('Develop this idea first to choose a format and platform.')
-        if (before.stage === 'posted' && change.command !== 'posted')
-          throw new Error('This piece is already posted. Its posting date and link are saved.')
         if (change.command === 'stage') {
           if (change.stage !== 'scripting' && change.stage !== 'ready')
             throw new Error('Choose scripting or ready. Use schedule for a date or posted for a link.')
           after.stage = change.stage
           after.plannedDay = null
+          after.postedDay = null
+          after.link = null
         } else if (change.command === 'schedule') {
+          if (before.stage === 'posted')
+            throw new Error('Move this posted piece back to ready or scripting before scheduling it again.')
           date(change.day)
           after.stage = 'scheduled'
           after.plannedDay = change.day
           if (change.platform !== undefined) after.platform = label(change.platform, 'platform')
         } else {
-          const link = label(change.link, 'link', 2048)
+          const link = change.link === undefined ? before.link : label(change.link, 'link', 2048)
+          if (!link) throw new Error('Provide the full link to the published piece.')
+          if (change.link === undefined && change.day === undefined) throw new Error('Choose a posting day or link to correct.')
           const url = URL.parse(link)
           if (!url || !/^https?:\/\/[^/]/i.test(link) || /[\s\\]/.test(link) || url.username || url.password)
             throw new Error('Enter the full http or https link to the published piece.')
+          const today = localDay(now(this.home))
+          const day = change.day === undefined ? before.postedDay ?? today : change.day
+          date(day)
+          if (day > today) throw new Error('Choose today or an earlier posting day.')
           after.stage = 'posted'
           after.link = link
-          after.postedDay ??= localDay(now(this.home))
+          after.postedDay = day
+          // Approval may happen on a later local day. Keep the date the member reviewed.
+          change = { ...change, day, link }
         }
         break
       }

@@ -23,7 +23,9 @@ Choose `post`, `short-video`, `long-video` or `thread`. Developing an idea start
 
 Use `alrai content edit ID --title "A better hook" --tag trading --version NUMBER` to correct an idea or piece. Include only the details you want to change. Use `--tag=` to clear the tag. A developed piece also accepts `--format` and `--platform`. Renaming a piece keeps the original script filename and its previous drafts.
 
-Use `stage ID scripting` to return to drafting or `stage ID ready` when you finish. Either removes a planned date. Use `schedule` to set or change the day. The current platform stays unless you specify another. Run `posted` after publishing to record today's local date and the link. Run it again to correct the link while keeping the original posting date.
+Use `stage ID scripting` to return to drafting or `stage ID ready` when you finish. Either clears the planned day. Use `schedule` to set or change the day. The current platform stays unless you specify another.
+
+After publishing, record the link with `posted ID --link https://example.org/my-video`. Add `--day YYYY-MM-DD` for an earlier local date. Otherwise the first posting date is the day you requested the change, even if approval comes later. Correct an existing entry with `posted ID --day 2027-01-05` or `posted ID --link https://example.org/corrected`. To undo a mistaken entry, use `stage ID ready` or `stage ID scripting`. This clears the posting date, link and planned day in Content Studio. The public post stays untouched.
 
 The calendar starts on Monday for a week and on the first day for a month. Use `--day YYYY-MM-DD` to see the period containing that date. A posted piece appears once on its actual posting day. Its original planned day stays in the record.
 

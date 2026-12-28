@@ -27,7 +27,7 @@ export type Change =
     | { command: 'develop', format: Format, platform: string }
     | { command: 'stage', stage: 'scripting' | 'ready' }
     | { command: 'schedule', day: string, platform?: string }
-    | { command: 'posted', link: string }
+    | { command: 'posted', link?: string, day?: string }
     | { command: 'delete' | 'restore' }
   ))
 export type Request = { id: string, summary: string, change: Change }
@@ -64,6 +64,10 @@ export function describe(piece: Piece) {
 }
 
 export function summary(change: Change, before: Piece | undefined, after: Piece) {
+  if (change.command === 'stage' && before?.stage === 'posted') {
+    const planned = before.plannedDay ? `, planned day (${before.plannedDay})` : ''
+    return `Move back to ${after.stage} and remove the posted day (${before.postedDay})${planned} and link · ${after.title} · ${before.link}`
+  }
   switch (change.command) {
     case 'idea': return 'Save idea · ' + after.title + (after.tag && ' · #' + after.tag)
     case 'delete': return (after.scriptPath ? 'Move to trash and keep the script' : 'Move to trash') + ' · ' + describe(after)

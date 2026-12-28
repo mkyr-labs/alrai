@@ -13,7 +13,7 @@ alrai content script ID [--json]
 alrai content script-write ID --file draft.md [--version SCRIPT_VERSION]
 alrai content stage ID scripting|ready
 alrai content schedule ID YYYY-MM-DD [--platform name]
-alrai content posted ID --link https://...
+alrai content posted ID --link https://... [--day YYYY-MM-DD]
 alrai content calendar [--week|--month] [--day YYYY-MM-DD] [--platform name]
 alrai content delete ID --confirm | trash | restore ID
 alrai content pending | approve ID | cancel ID
@@ -108,9 +108,8 @@ export function runContent(home: string, args: string[], json: boolean) {
       result = content(home, { command, id, version, day: value, platform })
       break
     case 'posted':
-      check(1, 'link', 'version')
-      if (!values.link) throw new Error('Provide the published link with --link https://...')
-      result = content(home, { command, id, version, link: values.link })
+      check(1, 'link', 'day', 'version')
+      result = content(home, { command, id, version, link: values.link, day: values.day })
       break
     case 'calendar': {
       check(0, 'week', 'month', 'day', 'platform')
