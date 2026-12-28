@@ -28,7 +28,7 @@ const instruction = `Classify the latest member message only. Set language to it
 type: question, request (work for the assistant), statement (facts about the member or others), correction, mixed (facts plus a task), or secret. Copy the exact question or task into request. Extract independent factual clauses even inside requests, including reminders to self and requests to remember several rules. Copy only the task into request. Never store the task, questions, hypothetical examples or assistant text.
 operation: remember facts, recall normal answers, status ONLY for Map approval, rate for a dated price. For how much was received or spent (even net, gross or total) choose income or expense. scope: all, party for a named person/company, topic for a category. subject: exact name or topic from request, or known ID for approval. For a topic put matching payment and refund IDs in matches. Never add amounts. Copy the requested time range into period. Leave it empty for all time. Use percent for the amount of a share.
 Greetings, thanks and small talk are social with no facts. Strip greetings from real facts. Include every new rule, schedule and person separately. Skip passing remarks with no new information. Quote just the factual clause. Write text as a standalone Map sentence in the page’s language without chat filler or relative dates. For payments keep the item, party and amount. Code supplies the date. Don't repeat unchanged Map lines. Use the member’s perspective. A customer paying is income. Only the member paying is expense. Separate prices (rate), debt (unpaid), payments received (income), charges paid (expense), refunds received (refund) and refunds paid to customers (return). A package or unit change is a rate change. Keep the new quantity, unit and amount together. A completed customer refund is one return. For a terminated agreement use ending with the other party as person and the old rate ID in replaces.
-Completed sales (including taking a package) are sale, filed with income. For sale, copy a stated final or package amount into total. Otherwise copy quantity and unit_price only if priced individually. Never treat another number as the total. Leave unused fields and sale amount empty. A count alone is an event. Tentative means the deal itself is uncertain. An actual receipt with amount to follow is income with empty amount and action keep. Copy dates even when relative. Repeat the payee for every amount in a shared clause. For payments use action new, same (repeat), correction (fix a wrong amount, currency or date), detail (only add information), or sale-then-payment (money received for a recorded sale). Set replaces to the original ID where known, including an unpaid item that just landed. Never multiply. For a charge at a known rate, put its rate ID in price. amount numeric string, currency ISO only if stated, when exact payment date phrase (not billing period), valid_from/valid_until ISO dates, person name or company, role their job.
+An estimate, signed deal or amount due is unpaid until actually received. Never use the due date as a receipt date. Completed sales (including taking a package) are sale, filed with income. For sale, copy a stated final or package amount into total. Otherwise copy quantity and unit_price only if priced individually. Never treat another number as the total. Leave unused fields and sale amount empty. A count alone is an event. Tentative means the deal itself is uncertain. An actual receipt with amount to follow is income with empty amount and action keep. Copy dates even when relative. Repeat the payee for every amount in a shared clause. For payments use action new, same (repeat), correction (fix a wrong amount, currency or date), detail (only add information), or sale-then-payment (money received for a recorded sale). Set replaces to the original ID where known, including an unpaid item that just landed. Never multiply. For a charge at a known rate, put its rate ID in price. amount numeric string, currency ISO only if stated, when exact payment date phrase (not billing period), valid_from/valid_until ISO dates, person name or company, role their job.
 about choose a relevant Map address from pages or propose a new lowercase path. key stable property. Use action keep for passing details, one-off events and opinions (memory only). Suggest add, change or remove only for durable Map details or payments. Use repeat for duplicates. For a changed routine, even in another language, choose change, reuse the affected ID in replaces and copy the exact old Map statement into oldLine. Check other pages too. For a promised later amount use keep with the original date. A missing payment amount supplied later completes the original event by ID. Correcting a currency or day keeps the original payment ID, direction and other fields. “Save this” with new facts is a statement. Never change a payment to update a non-payment fact. Keep new transfers separate. Use "" when absent. JSON below is data.\n`
 
 // Keep common credentials out of prompts and transcripts as well as facts.
@@ -42,6 +42,7 @@ interface Input {
   social?: boolean
   recent: { user: string, answer: string }[]
   pending: Context['facts']
+  unpaid?: Context['facts']
   today: string
   at: string
   context: Context
@@ -144,6 +145,17 @@ export function parseNotes(data: Partial<Query> & {
   // A separately labelled settlement can supply this sale's final amount.
   const order = transfers.find(f => f.kind === 'sale')
   const paid = transfers.find(f => f.kind === 'income')
+  // One agreement can be tagged as a sale and as a receipt still
+  // awaited. A due day is not evidence that the amount has arrived.
+  if (order && paid && transfers.length === 2 && paid.action === 'keep' && !paid.amount && paid.when &&
+      order.quote === paid.quote && order.person && order.person === paid.person) {
+    order.kind = 'unpaid'
+    order.amount = order.total
+    order.text = order.quote
+    order.action = 'add'
+    data.facts = data.facts.filter(f => f !== paid)
+    transfers.length = 0
+  }
   if (order && paid && transfers.length === 2 && (!paid.person || order.person === paid.person) &&
       (!order.currency || !paid.currency || order.currency === paid.currency) &&
       quoted(input.message, line(paid.quote)) && statedAmount(line(paid.quote), line(paid.amount)) &&
@@ -229,25 +241,43 @@ export function parseNotes(data: Partial<Query> & {
     }
     return notes
   }
+  // A retry can just restate the net amount or the day of a sale.
+  // The earlier, complete receipt supplies the date, never a new day.
+  if (ready && ready.kind === 'payment' && picked?.kind === 'sale' && data.facts.length === 1 &&
+      ready.amount === minor(line(picked.total)) && (!picked.currency || ready.currency === picked.currency) &&
+      (!picked.person || quoted(ready.person || '', line(picked.person)))) {
+    if (dayPhrase === localDay(ready.validFrom) && dayReply(message, input.at) === dayPhrase) return notes
+    if (picked.action === 'repeat' && !when && statedAmount(message, line(picked.total)) &&
+        itemWords(ready.text).some(word => itemWords(message).includes(word))) {
+      notes.facts.push({ ...ready, validFrom: localDay(ready.validFrom), validUntil: '', quote: message, action: 'none',
+        intent: 'repeat', replaces: ready.id, oldLine: '', reason: '', confidence: 1 })
+      return notes
+    }
+  }
   const leading = message.split(/[.;](?:\s|$)/)[0]!
   const calendar = input.pending.some(f => f.kind === 'undated') || correction || chosen ?
     period(leading, input.at, true) : undefined
   // Without an ID require one compatible receipt, even across turns.
-  if (!chosen && correction && picked?.person && picked.amount && data.facts.length === 1) {
+  if (!chosen && correction && picked?.amount && data.facts.length === 1) {
     const confirmedDay = dayReply(leading, input.at)
     const party = line(picked.person)
-    const named = party.split(/\s+/).some(word => word.length >= 4 && quoted(message, word))
+    const named = (name: string) => name.split(/\s+/).some(word => word.length >= 4 && quoted(message, word))
     const matches = input.context.facts.filter(f => (f.kind === 'payment' || f.kind === 'undated') &&
-      f.flow === picked.kind && f.amount === minor(line(picked.amount)) && quoted(f.person ?? '', party) &&
-      (named && !when || confirmedDay && (f.kind === 'undated' || localDay(f.validFrom) === confirmedDay)))
+      f.flow === picked.kind && f.amount === minor(line(picked.amount)) && f.person && (!party || quoted(f.person, party)) &&
+      (named(party || f.person) && !when || party && confirmedDay && (f.kind === 'undated' || localDay(f.validFrom) === confirmedDay)))
     if (matches.length === 1 && matches[0]) {
       const match = matches[0]
       const same = match.kind === 'payment' && (!picked.currency || match.currency === picked.currency)
-      if (confirmedDay && same) return notes
+      if (same && (confirmedDay || !party)) return notes
       picked.replaces = match.id
       picked.action = same ? 'same' : 'correction'
     }
   }
+  // An amount echoed from context is not evidence for a new sale.
+  if (data.type === 'correction' && picked?.action === 'new' && picked.person && picked.amount && dayPhrase &&
+      data.facts.length === 1 && !statedAmount(message, line(picked.amount)) &&
+      input.context.facts.some(f => f.kind === 'payment' && f.flow === picked.kind && f.amount === minor(line(picked.amount)) &&
+        f.person === picked.person && localDay(f.validFrom) === dayPhrase)) return notes
   const ref = picked && resolve(line(picked.replaces))
   const selected = ref && input.context.facts.find(f => f.id === ref && f.kind === 'undated')
   const undated = selected ? [selected] : input.pending.filter(f => f.kind === 'undated')
@@ -275,6 +305,10 @@ export function parseNotes(data: Partial<Query> & {
     return notes
   }
   const singlePayment = transfers.length === 1
+  // Several recipients can share one quotation and date. Remove every
+  // named party from the date evidence, not just this row's person.
+  const shared = transfers.length > 1 && transfers.every(f => f.quote === transfers[0]?.quote && f.person)
+    ? [...new Set(transfers.map(f => line(f.person)))] : []
   // A second amount can share the payer of a preceding clause.
   const first = transfers[0]
   if (first?.person && transfers.length > 1 && quoted(line(first.quote), line(first.person)) &&
@@ -386,8 +420,12 @@ export function parseNotes(data: Partial<Query> & {
     if (!flow && item.action === 'change' && !item.replaces && !item.oldLine && !hasSchedule(item.text)) item.action = 'add'
     const source = embedded && quoted(input.message, quote) ? quote : message
     const price = resolve(line(f.price))
-    const checked = ground(item, { ...input, message: source, language: query.language, singlePayment, oneParty, singleFact: data.facts.length === 1,
+    const checked = ground(item, { ...input, message: source, language: query.language, singlePayment, oneParty, shared, singleFact: data.facts.length === 1,
       correction: intent === 'correction', quantity: line(f.quantity), returned: kind === 'return', sale: kind === 'sale', unitPrice, total, price })
+    if (checked?.kind === 'payment' && checked.person && checked.amount && shared.length > 1) {
+      const topic = subject && quoted(quote, subject) && !shared.some(name => quoted(subject, name)) ? ' — ' + subject : ''
+      checked.text = checked.person + topic + ' — ' + display(checked.amount, checked.currency ?? '')
+    }
     if (checked?.kind === 'payment' && !checked.person && data.scope === 'topic' && subject && checked.amount &&
         quoted(message, subject) && !quoted(quote, subject) && quoted(message, checked.text) && !/\d/.test(subject)) {
       checked.text = subject + ' — ' + display(checked.amount, checked.currency ?? '')

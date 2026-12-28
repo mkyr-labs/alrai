@@ -45,6 +45,8 @@ interface Source {
   correction: boolean
   singlePayment: boolean
   oneParty?: boolean
+  shared?: string[]
+  unpaid?: Context['facts']
   singleFact: boolean
   sale?: boolean
   unitPrice: string
@@ -85,6 +87,8 @@ export function statedAmount(text: string, label: string) {
 function saleAmount(order: string, amount: string, input: Source) {
   const values = numbers(order)
   const money = values.filter(v => !v.unit && v.amount)
+  if (input.quantity === '1' && input.total && minor(input.unitPrice) === amount && money.length === 1 &&
+      money[0]?.amount === amount && !values.some(n => n.unit === '%')) return amount
   const count = quantityIn(order, input.quantity)
   if (input.quantity && !count) return
   const index = count ? money.findIndex(n => n.amount === count + '00') : -1
@@ -107,8 +111,15 @@ function saleAmount(order: string, amount: string, input: Source) {
   if (discounts.length > 1 || discounts.length && !discount) return
   const net = product * (10000n - BigInt(discount ?? 0))
   if (input.total) {
+    if (count === 1 && price === amount && !discount) return amount
     if (price === amount && money.filter(n => n.amount === amount).length < 2) return
-    return BigInt(amount) * 10000n === net ? amount : undefined
+    if (BigInt(amount) * 10000n === net) return amount
+    // A stated net can differ by one fixed discount. Require all four
+    // figures, including the exact difference in whole hundredths.
+    const extra = money.filter(n => n.amount !== price && n.amount !== amount)
+    if (!discount && money.length === 3 && extra.length === 1 && extra[0]?.amount &&
+        product - BigInt(extra[0].amount) === BigInt(amount)) return amount
+    return
   }
   return discount ? undefined : String(product)
 }
@@ -178,8 +189,13 @@ export function ground(item: Observation, input: Source) {
   if (!quoted(message, item.quote)) return
   let transfer = item.action === 'add' ? undefined : context.facts.find(f => f.flow &&
     (item.replaces ? f.id === item.replaces : input.correction && f.text === item.oldLine))
-  const request = item.kind === 'payment' && item.flow === 'income' && !input.returned && item.replaces && item.person &&
-    context.facts.find(f => f.kind === 'unpaid' && f.id === item.replaces && f.person && words(f.person) === words(item.person!))
+  // An estimate and its settlement need not have the same value.
+  // Never pick between several open agreements by name alone.
+  const outstanding = item.kind === 'payment' && item.flow === 'income' && !input.returned && !transfer &&
+    item.person && quoted(item.quote, item.person) ? (input.unpaid ?? context.facts).filter(f =>
+      f.kind === 'unpaid' && !f.validUntil && f.person && words(f.person) === words(item.person!)) : []
+  const request = item.replaces ? outstanding.find(f => f.id === item.replaces) :
+    outstanding.length === 1 && item.intent !== 'same' ? outstanding[0] : undefined
   if (item.kind === 'payment' && input.correction && item.replaces && !transfer && !request) return
   if (item.kind === 'payment' && item.amount && !request && (!transfer || transfer.kind === 'event')) transfer = openReceipt(item, input)
   if (transfer && item.kind === 'detail' && (item.amount || item.action === 'remove')) {
@@ -306,7 +322,8 @@ export function ground(item: Observation, input: Source) {
     const rest = source.slice(source.toLowerCase().indexOf(receipt.toLowerCase()) + receipt.length)
     const suffix = !when && input.singlePayment && input.singleFact && source.includes(receipt) && rest.trim() &&
       dayReply(rest.replace(/^[\s,]+/, ''), at)
-    const datedText = withoutParty(suffix ? receipt + rest : receipt, item.person || transfer?.person)
+    const datedText = (input.shared ?? []).reduce((s, name) => withoutParty(s, name),
+      withoutParty(suffix ? receipt + rest : receipt, item.person || transfer?.person))
     const day = completing ? oldDay : outside ? '' : paymentDay(when, datedText, at, item.amount ? fallback : '', start, input.language)
     if (!item.amount) {
       // Keep the dated statement in memory while waiting for the amount.
@@ -320,7 +337,10 @@ export function ground(item: Observation, input: Source) {
     if (!correcting && !(refers && day === oldDay)) transfer = undefined
     // An unpaid item has no receipt date. Bind its ID only after
     // resolving the new transfer's day, never the day it was requested.
-    if (request && day && sameAmount({ amount: item.amount, currency: item.currency ?? null }, request.text)) {
+    const exact = (f: Context['facts'][number]) => sameAmount({ amount: item.amount, currency: item.currency ?? null }, f.text)
+    if (request && day && (exact(request) || !outstanding.some(exact))) {
+      const codes = currencies(request.text)
+      if (!supplied.length && codes.length === 1) item.currency = codes[0]!
       transfer = request
       item.action = 'change'
     } else if (request && input.correction) return
@@ -445,6 +465,17 @@ export function ground(item: Observation, input: Source) {
     item.action = 'none'
     item.replaces = repeated.id
   } else if (item.action === 'none' && !prior) item.action = 'add'
+  // A correction of the amount keeps the item's identity. Reuse a
+  // simple receipt only if there is exactly one figure to replace.
+  const amountChange = transfer?.kind === 'payment' && input.correction && item.amount && transfer.amount &&
+    item.amount !== transfer.amount && item.currency === transfer.currency && !payerChange
+  if (amountChange && transfer && item.amount) {
+    const body = receiptDescription(transfer.text, localDay(transfer.validFrom), at)
+    const [value, extra] = numbers(body)
+    if (value && !extra && value.amount === transfer.amount) {
+      item.text = body.replace(value.raw, display(item.amount))
+    }
+  }
   if (unitChange && transfer && item.currency && item.amount) {
     const original = receiptDescription(transfer.text, localDay(transfer.validFrom), at)
     const changed = original.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g,
@@ -476,7 +507,7 @@ export function ground(item: Observation, input: Source) {
       }
     }
     if (!numbers(item.text).some(n => n.amount === item.amount)) item.text += ' — ' + unit
-    if (input.sale) {
+    if (input.sale && !unitChange) {
       const body = receiptDescription(input.singleFact ? message : item.quote, item.validFrom || '', at)
       const order = withoutParty(body, item.when)
       const values = numbers(order).filter(n => n.amount && !n.unit)

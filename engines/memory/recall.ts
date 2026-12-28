@@ -65,7 +65,7 @@ export function recall(memory: Memory, question: string, budget: number, related
     const { id, about, key, kind, validFrom, validUntil, amount, flow, person, role } = f
     const text = measureText(f, currency)
     include(result.facts, { id, about, key, kind, text, validFrom, validUntil,
-      ...((amount || flow) && { amount, currency: f.currency, flow }), ...(person && { person, role }) })
+      ...(f.pending && { pending: f.pending }), ...((amount || flow) && { amount, currency: f.currency, flow }), ...(person && { person, role }) })
   }
 
   const declined = memory.declinedCopies(at)

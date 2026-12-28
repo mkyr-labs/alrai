@@ -128,7 +128,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     // Numbered steps are ordinary text. Hold other digits until a
     // potential price, card number or payment has been checked.
     const body = text.replace(/^\s*\d{1,2}[.)]\s+/gm, '')
-    if (signal?.aborted || /[\[{\d£€$]/.test(body) || sensitive(text) || safeReply(text, undefined, true) !== text) return
+    if (signal?.aborted || /[\[{\d£€$]/.test(body) || sensitive(text) || safeReply(text, 'partial') !== text) return
     options.onPartial?.(text)
   } : undefined
   const beforeReply = performance.now()
@@ -137,7 +137,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const replied = performance.now()
   const privateTurn = privateInput || sensitive(draft)
   const marker = draft.includes('[STATUS]') ? '[STATUS]' : draft.trim()
-  const input = { at, today, context, recent, message, currency, pending, knownCurrencies, currencyTarget, unit, trace,
+  const input = { at, today, context, recent, message, currency, pending, unpaid: facts.filter(f => f.kind === 'unpaid'), knownCurrencies, currencyTarget, unit, trace,
     confirmations: memory.confirmations(name),
     social: draft.includes('[SOCIAL]') }
   const prose = input.social || marker.startsWith('[DRAFT]')
@@ -161,7 +161,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const { map, versions } = snapshot
   const pages = lookup?.operation === 'rate' || checkFigure ? memory.pricePages(map, period(withoutParty(message, lookup?.subject), at)?.until) : []
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
-    marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[(?:SOCIAL|DRAFT)\]\s*/g, ''))
+    marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[(?:SOCIAL|DRAFT)\]\s*/g, ''), prose ? 'draft' : 'reply')
   let lookupIds: string[] | undefined
   if (statement) answer = 'Understood.'
   else if (lookup) {

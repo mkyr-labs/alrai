@@ -124,7 +124,7 @@ test('specific receipts survive unrelated previous questions and missing topic I
   }
 })
 
-test('a period overview lists every dated transfer, separating spending and refunds from receipts', async t => {
+test('a period earnings overview excludes spending and refunds', async t => {
   const { send, ask } = trial(t)
   const rate = 'glowfit deal: 1200 EUR per sponsored post, 2 posts a month'
   await send(1, rate, [fact(rate, '1200', 'glowfit', 'rate', '')])
@@ -146,12 +146,13 @@ test('a period overview lists every dated transfer, separating spending and refu
   await send(14, software, [fact(software, '40', '', 'expense', 'this month')])
   await send(14, 'today, 14 march', [], { type: 'correction' })
   const overview = await ask('how much did i earn in march?', '[INCOME]{"scope":"all","period":"march"}')
-  assert.equal(overview.answer.match(/• 2027-03-/g)?.length, 10)
-  assert.match(overview.answer, /2027-03-03 .*£45/)
-  assert.match(overview.answer, /2027-03-14 .*€40/)
+  assert.equal(overview.answer.match(/• /g)?.length, 4)
+  assert.doesNotMatch(overview.answer, /£45|€40|backdrop|refund/i)
   assert.match(overview.answer, /Money plugin/)
-  assert.match(overview.answer, /backdrop/i)
-  assert.match(overview.answer, /Refund/)
+  const spent = await ask('What did I spend in March?', '[EXPENSE]{"scope":"all","period":"march"}')
+  assert.match(spent.answer, /2027-03-03 .*£45/)
+  assert.match(spent.answer, /2027-03-14 .*€40/)
+  assert.match(spent.answer, /backdrop/i)
   assert.equal(overview.preview, overview.answer)
 })
 

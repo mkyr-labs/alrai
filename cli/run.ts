@@ -16,6 +16,8 @@ alrai logout chatgpt | openrouter
 alrai memory suggestions | show | profile | episodes | reflect
 “Waiting for your OK” means Map changes are ready to review.
 Run alrai memory suggestions to see the cards and their IDs.
+A pending payment appears in memory show only after you accept it.
+Rejecting it removes that payment from answers.
 alrai memory accept CARD_ID ["edited line"] | reject CARD_ID | forget FACT_ID
 Accept prints the fact ID. You can also find it in alrai memory show.
 alrai map list | show address | set address "page body" [links...]

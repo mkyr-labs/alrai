@@ -699,7 +699,7 @@ replay('shop diary: orders, clarifications and the May list', 23, async (t, chec
     ['When did Lindqvist Store pay me, and how much?', 'income', customer, 'party', '', ['04-30', '860']],
     ['What came in on April 30?', 'income', '', 'all', 'April 30', ['1,050', '860']],
     ['How much was the sewing machine and what day did I pay?', 'expense', 'sewing machine', 'topic', '', ['05-08', '2,350']],
-    ['how much did I make in May?', 'income', '', 'all', 'May', ['05-07', '1,140', '05-08', '2,350', 'Money plugin']]
+    ['how much did I make in May?', 'income', '', 'all', 'May', ['05-07', '1,140', 'Money plugin']]
   ] as const) {
     const result = await send(10, question, [], { operation, scope, subject, period },
       marker(operation.toUpperCase(), subject, scope, { period, total: period === 'May' }), 'exam')
@@ -1913,9 +1913,8 @@ replay('business diary surviving labels and exam', 16, async (t, check) => {
     'Priya Raman', [/strategiegesprekken/]), includes('07-07', '300', '07-06', '150'))
   both(check, '33 lens', await exam('what did the new lens cost and when did I buy it', 'new lens', [/lens/],
     'topic', {}, { matches: ['1'] }, 'EXPENSE'), s => includes('07-08', 'new lens', '1,200')(s) && !/gekocht|euro/.test(s))
-  both(check, '34 separate returns', await exam('how much did I make in July?', '', [], 'all', { total: true },
-    { operation: 'income', period: 'July' }), s => includes('Money plugin', 'Refund', '249')(s) &&
-    !s.split('Other payments')[0]!.includes('249'))
+  both(check, '34 exclude returns from earnings', await exam('how much did I make in July?', '', [], 'all', { total: true },
+    { operation: 'income', period: 'July' }), s => s.includes('Money plugin') && !/Refund|249/.test(s))
   both(check, '35 all three payments', await exam('list the payments from May Jansen', 'May Jansen',
     [/07-01.*strategy call/, /06-27.*May Jansen/], 'party', {}, { type: 'request', scope: 'party', operation: 'recall' }),
   s => s.match(/150/g)?.length === 3 && includes('06-27', 'follow-up notes')(s))
@@ -2707,7 +2706,8 @@ replay('Hana payments and lookups', 17, async (t, check) => {
     k => marker('INCOME', '', 'all', { total: true, matches: k.filter(f => ['Tom', 'Sophie', 'Elif', 'Jonas Keller', 'the broker'].includes(f.person!)).map(f => f.id) }), 'exam')
   both(check, '111 overview ignores partial picks', all, includes('Ruben', '1,200', '600', 'broker', august(16), august(17), 'Money'))
   both(check, '111 confirmed direction', all, includes('From Jonas Keller'))
-  both(check, '111 every stored payment once', all, s => s.match(/^• /gm)?.length === memory.facts().filter(f => f.flow).length)
+  both(check, '111 only incoming payments', all, s => s.match(/^• /gm)?.length ===
+    memory.facts().filter(f => f.flow === 'income' && !f.amount?.startsWith('-')).length)
   both(check, '112', await send(august(23), 'Wann hat Mira Adler bezahlt und wie viel?', [],
     { operation: 'recall', scope: 'party', language: 'de', subject: 'Mira Adler', matches: [1] },
     marker('INCOME', 'Mira Adler', 'party', { language: 'de', matches: [1] }), 'exam'), includes('Zahlungen', 'Mira Adler', august(13)))
@@ -3048,4 +3048,213 @@ replay('r6-sale stated units and repeat labels', 14, async (t, check) => {
       memory.facts().length === 1 && (action === 'same' ? result.answer.includes('counted once') : memory.openPayments().length === 1),
     result.answer)
   }
+})
+
+// Rafa replay. Numbers refer to the real trace. Rejoin quoted spans to
+// the transcript, resolve picks by subject, and use stored text where
+// available. Free-form model text is not part of the trace.
+const sep = (day: number) => '2027-09-' + String(day).padStart(2, '0')
+const rafaIncome = 'map:business/finance/income'
+const rafaExpenses = 'map:business/finance/spending'
+
+replay('Rafa payment approval and rejection', 15, async (t, check) => {
+  const { home, page, send, memory, accept } = trial(t)
+  page('business/finance/income', '# Income')
+  const payers = ['Domingo Reis', 'Ana Souza']
+  const aug = 'Domingo Reis and Ana Souza each paid their Patreon 25 USD on Aug 1'
+  const first = await send('2027-08-30', aug + ', same as always', payers.map(p =>
+    fact(aug, '25', p, 'income', '', { currency: 'USD', action: 'new', about: rafaIncome })),
+  { scope: 'topic', subject: 'Patreon' }, 'OK', 'patreon')
+  const cards = memory.suggestions()
+  check('5 shared Aug 1', cards.length === 2 && !first.answer.includes('What day') &&
+    cards.every(s => s.afterText.includes('2027-08-01')), first.answer)
+  check('5 distinct receipts', new Set(cards.map(s => s.afterText)).size === 2 &&
+    cards.every(s => payers.filter(p => s.afterText.includes(p)).length === 1), cards.map(s => s.afterText))
+  check('5 not yet saved', !memory.visibleFacts().length)
+  check('5 cards read the fact', !memory.db.prepare("SELECT 1 FROM suggestions WHERE status='pending' AND afterText<>''").get())
+  accept()
+  memory.reflect()
+  const accepted = memory.visibleFacts()
+  check('5 no second write', accepted.length === 2 && cards.every(s => accepted.some(f => f.id === s.fact)) &&
+    !memory.suggestions().length && readPage(home, rafaIncome)?.text.match(/25/g)?.length === 2)
+  const q = 'Domingo Reis and Ana Souza paid their Patreon 25 each today, the 1st, same as last month'
+  await send(sep(1), q, k => payers.map(p => fact(q, '25', p, 'income', 'today, the 1st',
+    { action: 'repeat', replaces: k.find(f => f.person === p)?.id, currency: 'USD', about: rafaIncome })),
+  { scope: 'party', subject: 'Patreon' }, 'OK', 'patreon')
+  memory.reflect()
+  const next = memory.suggestions()
+  check('17 each gets one approval', next.length === 2 && new Set(next.map(s => s.fact)).size === 2 &&
+    next.every(s => s.status === 'pending') && new Set(next.map(s => s.afterText)).size === 2, next.map(s => s.afterText))
+  const list = (name: string, period: string, session: string) =>
+    send(sep(13), name === payers[0] ? 'What did Domingo Reis pay me on September 1st?' : 'What did Ana Souza pay me in August?',
+      [], { operation: name === payers[0] ? 'recall' : 'income', scope: 'party', subject: name, period },
+      k => marker('INCOME', name, 'party', { matches: name === payers[0] ? [] : k.map(f => f.id) }), session)
+  const pending = await list(payers[0]!, 'September 1st', 'preview')
+  check('20 pending identified', !pending.answer.includes('25') || /pending|approval/i.test(pending.answer), pending.answer)
+  const reject = next.find(s => s.afterText.includes('Ana Souza'))
+  if (reject) memory.decide(reject.id, 'reject')
+  check('22 reject just Ana', memory.suggestions().length === 1 && memory.visibleFacts().length === 2)
+  accept()
+  check('21 alternative accept Domingo', memory.visibleFacts().length === 3 && memory.facts().filter(f => f.person === 'Ana Souza').length === 1)
+  both(check, '108', await list(payers[0]!, 'September 1st', 'exam'), includes('Domingo Reis', sep(1), '$25'))
+  both(check, '109', await list(payers[1]!, 'August', 'exam'), includes('Ana Souza', '2027-08-01', '$25'))
+
+  const fan = 'sold a hoodie today to a fan, 159 USD'
+  await send(sep(1), fan, [fact(fan, '', '', 'sale', 'today', { total: '159' })],
+    { operation: 'income', scope: 'topic', subject: 'hoodie' }, 'OK', 'merch')
+  const [original] = memory.suggestions()
+  const edit = 'the hoodie was 159 BRL, not USD'
+  const change = await send(sep(1), 'sorry typo, ' + edit, k => [fact(edit, '', '', 'sale', '', {
+    action: 'correction', total: '159', currency: 'BRL', replaces: k.find(f => f.text.includes('fan'))?.id
+  })], { type: 'correction', scope: 'topic' }, 'OK', 'merch')
+  const [corrected] = memory.suggestions()
+  check('18/19 one pending correction', memory.suggestions().length === 1 && !!corrected &&
+    corrected.id === original?.id && corrected.fact === original.fact &&
+    memory.facts(true).filter(f => f.amount === '15900').length === 1 &&
+    includes('fan', 'BRL', '159')(corrected.afterText) && !/typo|USD/i.test(corrected.afterText), corrected?.afterText)
+  check('19 pending versions hidden', !memory.visibleFacts().some(f => f.text.includes('159')) &&
+    !change.answer.includes('Waiting for your OK'), change.answer)
+  accept()
+  const lookup = await send(sep(13), 'What did the fan pay for the hoodie on September 1?', [],
+    { operation: 'recall', scope: 'topic', subject: 'hoodie', period: 'September 1' }, marker('INCOME', 'hoodie'), 'exam')
+  both(check, '110', lookup, s => includes('BRL 159', sep(1))(s) && !/typo|USD/.test(s))
+  check('19 only approved version', memory.visibleFacts().filter(f => f.text.includes('159')).length === 1)
+})
+
+replay('Rafa estimates and settlements', 13, async (t, check) => {
+  for (const byId of [true, false]) {
+    const { memory, page, home, send, accept } = trial(t)
+    page('business/finance/income', '# Income')
+    const q = 'YouTube shows my July ad money as estimated 1,400 USD, not paid yet'
+    await send('2027-08-30', q, [fact(q, '1400', 'YouTube', 'unpaid', '', {
+      about: rafaIncome, currency: 'USD', text: 'My YouTube ad revenue for July is estimated at 1,400 USD and has not been paid yet.'
+    })], { scope: 'topic', period: 'July' })
+    accept()
+    const landed = 'the YouTube payout landed, 1,380 USD'
+    await send(sep(5), landed, k => [fact(landed, '1380', 'YouTube', 'income', '', { currency: 'USD', action: 'new',
+      replaces: byId ? k[0]?.id : '', about: rafaIncome, text: 'I received 1,380 USD from YouTube for ad revenue.'
+    })], { operation: 'income', scope: 'topic', matches: byId ? ['1'] : [] })
+    check('3/42 approval ' + byId, memory.suggestions()[0]?.beforeText.includes('1,400') === true)
+    accept()
+    check('42 one final amount ' + byId, memory.facts().length === 1 && memory.facts()[0]?.amount === '138000' &&
+      !readPage(home, rafaIncome)?.text.includes('1,400'))
+    if (!byId) continue
+    for (const [q, language, period] of [
+      ['How much did YouTube actually pay me for July?', 'en', 'July'],
+      ['Quanto o YouTube me pagou de fato referente a julho?', 'pt', 'julho']
+    ]) {
+      const result = await send(sep(13), q!, [], { operation: 'income', language, scope: 'party', subject: 'YouTube', period },
+        k => marker('INCOME', 'YouTube', 'party', { language, matches: [k.find(f => f.flow)?.id] }), 'exam')
+      both(check, '93/104 ' + language, result, includes('1,380', sep(5)))
+    }
+  }
+
+  const { memory, page, home, send, accept } = trial(t)
+  page('business/finance/income', '# Income')
+  const company = 'Março Games'
+  const q = "Março Games signed the sponsored segment for the first week of September, 800 USD, they'll pay Saturday"
+  const first = await send(sep(7), q, [fact(q, '', company, 'sale', '', { total: '800', about: rafaIncome }),
+    fact(q, '', company, 'income', 'Saturday', { action: 'keep', currency: 'USD', about: rafaIncome })],
+  { scope: 'party', subject: company })
+  const [signed] = memory.suggestions()
+  check('54 signed is unpaid', memory.facts()[0]?.kind === 'unpaid' && !memory.facts().some(f => f.flow) &&
+    !first.answer.includes('How much') && !!signed && !signed.afterText.includes('09-04'), first.answer)
+  const edit = '2027-09-07: Março Games signed a sponsored segment for the first week of September, 800 USD. Due Saturday 2027-09-11. Not paid yet.'
+  if (signed) memory.decide(signed.id, 'accept', edit)
+  check('54 edited agreement', !memory.facts().some(f => f.flow) && memory.facts()[0]?.person === company)
+  const received = 'Março Games paid the 800 for the sponsored segment today'
+  await send(sep(11), received, k => [fact(received, '800', company, 'income', 'today', { action: 'sale-then-payment',
+    currency: 'USD', about: rafaIncome, replaces: k.find(f => f.text.includes('signed'))?.id })], { scope: 'party', subject: company })
+  check('81 linked', memory.suggestions()[0]?.beforeText === edit)
+  accept()
+  const [paid] = memory.facts()
+  check('81 one receipt', memory.facts().length === 1 && paid?.currency === 'USD' &&
+    localDay(paid.validFrom) === sep(11) && !readPage(home, rafaIncome)?.text.includes('signed'))
+  for (const language of ['en', 'pt']) {
+    const result = await send(sep(13), language === 'en' ?
+      'Did Março Games pay me for the sponsored segment? How much and when?' : 'Quanto o Março Games me pagou e quando?',
+    [], { operation: 'income', language, scope: 'party', subject: company, matches: ['1'] },
+    language === 'en' ? 'Yes.' : '[INCOME]', 'exam')
+    check('128/131 ' + language, result.answer.includes(sep(11)) && result.answer.match(/\$800/g)?.length === 1 &&
+      !result.answer.includes(sep(7)), result.answer)
+  }
+  check('81 active Map line', readPage(home, rafaIncome)?.text.match(/800/g)?.length === 1)
+})
+
+replay('Rafa sales, currency and earnings', 14, async (t, check) => {
+  const { memory, page, send, accept } = trial(t)
+  page('business/finance/income', '# Income')
+  const buyer = 'Anabel Prado'
+  const sale = 'Anabel Prado paid 159 BRL for a hoodie today'
+  const first = await send(sep(3), sale, [fact(sale, '', buyer, 'sale', '',
+    { action: 'new', quantity: '1', unit_price: '159', total: '159', currency: 'BRL' })], { operation: 'income', scope: 'topic' })
+  check('30 one amount', memory.facts()[0]?.amount === '15900' && !first.answer.includes('How much'), first.answer)
+  const repeat = 'got the 159 reais from Anabel for her hoodie'
+  const retry = () => [fact(repeat, '159', '', 'income', '', { currency: 'BRL', action: 'repeat' })]
+  const draft = 'Yes, you mentioned it earlier. Anabel Prado paid 159 for her hoodie today. Same payment, not a second one.'
+  const q = repeat + ', I think I said that earlier'
+  const { answer } = await send(sep(3), q, retry(), { scope: 'party' }, draft)
+  check('31 once', memory.facts().length === 1 && memory.suggestions().length === 1 && answer.includes('counted once'), answer)
+  const empty = trial(t)
+  const unmatched = await empty.send(sep(3), q, retry(), { scope: 'party' }, draft)
+  both(check, '31 no unsupported repeat claim', unmatched, s => !/same payment|second one|mentioned it earlier/i.test(s))
+  const fix = "oh, it was one hoodie so the total is 159 BRL. that's the Anabel payment"
+  const corrected = await send(sep(3), fix, [fact('it was one hoodie so the total is 159 BRL', '159', '', 'income', '',
+    { action: 'correction', quantity: '1', unit_price: '159', total: '159', currency: 'BRL' })],
+  { type: 'correction', operation: 'income', scope: 'topic', subject: 'hoodie' })
+  check('35 known payment', !corrected.answer.includes('Which payment'), corrected.answer)
+  const clarify = "Anabel Prado's hoodie today, not the fan one from Wednesday. it's a new one"
+  await send(sep(3), clarify, [fact(clarify, '159', buyer, 'income', 'today', { action: 'new', quantity: '1',
+    total: '159', currency: 'BRL' })], { type: 'correction', scope: 'topic' })
+  check('36 no raw note', memory.facts().length === 1 && !memory.facts().some(f => f.text.includes('fan one')))
+  accept()
+  const lookup = await send(sep(13), 'How many times did Anabel Prado pay me for her hoodie?', [],
+    { operation: 'recall', scope: 'party', subject: buyer }, marker('INCOME', buyer, 'party'), 'exam')
+  both(check, '99', lookup, s => s.match(/BRL 159/g)?.length === 1 && s.includes(sep(3)))
+
+  const order = 'sold 3 hoodies at 159 each, gave 50 off the total, so 427 total today'
+  const paid = await send(sep(10), order, [fact(order, '', '', 'sale', 'today',
+    { quantity: '3', unit_price: '159', total: '427' })], { operation: 'income', scope: 'topic' })
+  check('76 flat discount', !paid.answer.includes('How much') && memory.suggestions()[0]?.afterText.includes(sep(10)) === true, paid.answer)
+  const again = 'total is 427, after the 50 off, the 3 hoodies'
+  const retried = await send(sep(10), again, [fact(again, '', '', 'sale', '',
+    { quantity: '3', total: '427', action: 'repeat' })], { scope: 'topic' })
+  check('79 original date', !retried.answer.includes('What day') && memory.facts().filter(f => f.amount === '42700').length === 1, retried.answer)
+  const confirm = 'today, September 10'
+  await send(sep(10), confirm, [fact(confirm, '', '', 'sale', confirm, { quantity: '3', unit_price: '159', total: '427' })],
+    { scope: 'topic' })
+  check('80 one card', memory.suggestions().length === 1 && memory.facts().filter(f => f.amount === '42700').length === 1)
+  accept()
+  both(check, '129', await send(sep(13), 'How much did the 3 hoodies bring in on September 10?', [],
+    { operation: 'income', scope: 'topic', subject: 'hoodies', period: 'September 10' },
+    k => marker('INCOME', '3 hoodies', 'topic', { total: true, matches: [k.find(f => f.text.includes('427'))?.id] }), 'exam'),
+  s => includes('427', sep(10), '3 × 159', '−50')(s) && !s.includes('total is'))
+
+  const taxes = 'anteontem paguei o Bruno Alves 400 reais pelo imposto'
+  await send(sep(11), taxes, [fact(taxes, '400', 'Bruno Alves', 'expense', '',
+    { action: 'new', currency: 'BRL', about: rafaExpenses })], { language: 'pt', operation: 'expense', scope: 'topic', subject: 'imposto' })
+  check('82 reais', memory.facts().some(f => f.currency === 'BRL' && f.amount === '40000'))
+  accept()
+  both(check, '105', await send(sep(13), 'Quando eu paguei o Bruno Alves pelo imposto e quanto foi?', [],
+    { operation: 'expense', language: 'pt', scope: 'party', subject: 'Bruno Alves' },
+    marker('EXPENSE', 'Bruno Alves', 'party', { language: 'pt' }), 'exam'), includes('BRL 400', sep(9)))
+  const thumbnail = 'thanks Julia, the thumbnail is perfect! paid her 120 BRL today'
+  await send(sep(2), thumbnail, [
+    fact('the thumbnail is perfect', '', '', 'detail', '', { action: 'keep', text: 'The thumbnail is perfect.', about: rafaExpenses }),
+    fact('paid her 120 BRL today', '120', '', 'expense', 'today', { text: 'I paid Julia Nunes 120 BRL for thumbnail design.',
+      currency: 'BRL', about: rafaExpenses })
+  ], { type: 'mixed', operation: 'expense', scope: 'party' }, 'OK', 'thumbs')
+  const [julia] = memory.suggestions()
+  if (julia) memory.decide(julia.id, 'accept', '2027-09-03: I paid Julia Nunes 120 BRL for thumbnail design.')
+  const edited = memory.visibleFacts().filter(f => f.amount === '12000')
+  check('24 member edit keeps one payment', edited.length === 1 && edited[0]?.id === julia?.fact &&
+    localDay(edited[0]!.validFrom) === sep(3), edited)
+  const out = 'I paid Bruno Lima the 200 BRL yesterday for the Saturday edit'
+  await send(sep(9), out, [fact(out, '200', 'Bruno Lima', 'expense', 'yesterday', { action: 'new', currency: 'BRL' })])
+  const returned = 'refunded a merch order, 89 BRL, wrong size'
+  await send(sep(7), returned, [fact(returned, '89', '', 'return', '', { currency: 'BRL' })])
+  accept()
+  both(check, '107 only incoming', await send(sep(13), 'How much did I make in September?', [],
+    { operation: 'income', scope: 'all', period: 'September' }, marker('INCOME', '', 'all', { total: true }), 'exam'),
+  s => includes('427', '159', 'Money')(s) && !/Bruno|Julia|120|200|400|89|Refund/i.test(s))
 })

@@ -18,6 +18,7 @@ for (const code of codes) {
   }
 }
 function namedCurrency(word: string) {
+  if (/^reais$/i.test(word)) return 'BRL'
   if (/^pounds?$/i.test(word)) return 'GBP'
   if (/^dollars?$/i.test(word)) return 'USD'
   return currencyNames.get(word.toLowerCase())
@@ -96,38 +97,43 @@ export const unknownPrice = 'I don’t have a confirmed price for that.'
 
 const translations = {
   de: {
+    pending: 'Freigabe ausstehend',
     waiting: 'warten noch auf deine Antwort.',
     heading: 'Gespeicherte Zahlungen', none: 'Keine passenden Zahlungen gefunden.', unknown: 'Währung unbekannt',
     income: 'Von', expense: 'An', refund: 'Erstattung von', returned: 'Erstattung an',
-    other: 'Weitere Zahlungen', total: 'Für Summen nutze das Money-Plugin.',
+    total: 'Für Summen nutze das Money-Plugin.',
     price: 'Dafür habe ich keinen bestätigten Preis.'
   },
   es: {
+    pending: 'Pendiente de aprobación',
     waiting: 'más pendientes de tu respuesta.',
     heading: 'Pagos que recuerdo', none: 'No recuerdo ningún pago que coincida.', unknown: 'moneda desconocida',
     income: 'Recibido de', expense: 'Pagado a', refund: 'Reembolso de', returned: 'Reembolso a',
-    other: 'Otros pagos en este período', total: 'Para calcular los totales, usa el plugin Money.',
+    total: 'Para calcular los totales, usa el plugin Money.',
     price: 'No tengo un precio confirmado.'
   },
   nl: {
+    pending: 'Wacht op goedkeuring',
     waiting: 'wachten nog op je antwoord.',
     heading: 'Betalingen die ik onthouden heb', none: 'Ik heb geen bijpassende betalingen gevonden.', unknown: 'valuta onbekend',
     income: 'Ontvangen van', expense: 'Betaald aan', refund: 'Teruggekregen van', returned: 'Terugbetaald aan',
-    other: 'Andere betalingen', total: 'Gebruik de Money-plugin voor totalen.',
+    total: 'Gebruik de Money-plugin voor totalen.',
     price: 'Ik heb daar geen bevestigde prijs voor.'
   },
   fr: {
+    pending: 'En attente d’approbation',
     waiting: 'en attente de ta réponse.',
     heading: 'Paiements mémorisés', none: 'Aucun paiement correspondant.', unknown: 'devise inconnue',
     income: 'Reçu de', expense: 'Payé à', refund: 'Remboursement de', returned: 'Remboursement à',
-    other: 'Autres paiements', total: 'Pour les totaux, utilise le plugin Money.',
+    total: 'Pour les totaux, utilise le plugin Money.',
     price: 'Je n’ai pas de tarif confirmé.'
   },
   pt: {
+    pending: 'Aguardando aprovação',
     waiting: 'a aguardar a tua resposta.',
     heading: 'Pagamentos registados', none: 'Nenhum pagamento correspondente.', unknown: 'moeda desconhecida',
     income: 'Recebido de', expense: 'Pago a', refund: 'Reembolso de', returned: 'Reembolso a',
-    other: 'Outros pagamentos', total: 'Para os totais, usa o plugin Money.',
+    total: 'Para os totais, usa o plugin Money.',
     price: 'Não tenho um preço confirmado.'
   }
 }
@@ -224,6 +230,11 @@ export function possibleTotal(question: string, draft: string, facts: Context['f
   return false
 }
 
+function namesParty(text: string, name: string) {
+  const tokens = (s: string) => ' ' + s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') + ' '
+  return tokens(text).includes(tokens(name))
+}
+
 // A near match is not proof of a price. Check unsupported monetary
 // claims against their source, even if the provider skipped its marker.
 export function verifyAmount(message: string, draft: string, versions: Fact[], at: string, pages: Context['pages']) {
@@ -262,11 +273,20 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
     if (versions.some(f => f.kind === 'rate' && f.amount === amount && f.currency === currency &&
         related(f) && differentBasis(f.text))) return unknownPrice
     const old = versions.find(f => f.kind === 'payment' && f.replacedBy && f.amount === amount && f.currency === currency &&
-      related(f) && (!f.person || message.toLowerCase().includes(f.person.toLowerCase())))
+      related(f) && (!f.person || namesParty(message, f.person)))
     if (old) {
       const current = active.find(f => f.kind === 'payment' && f.person === old.person && f.flow === old.flow)
       return current ? answerFromMemory({ operation: old.flow === 'income' ? 'income' : 'expense',
         subject: current.person ?? '', scope: 'party' }, versions, at, message, '')?.answer : 'That payment was corrected.'
+    }
+    // A pending receipt is corrected in place. There is no superseded
+    // amount to look up. Only check a direct answer naming the same payer.
+    const corrected = active.filter(f => f.corrected && f.kind === 'payment' && !isRefund(f) &&
+      f.person && f.currency === currency && namesParty(message, f.person) && namesParty(draft, f.person))
+    if (corrected.length === 1 && corrected[0] && !source.length && /[?？]/.test(message)) {
+      const current = corrected[0]
+      return answerFromMemory({ operation: current.flow === 'income' ? 'income' : 'expense',
+        subject: current.person!, scope: 'party' }, versions, at, message, '')?.answer
     }
     if (refundWord.test(message)) continue
     // A provider can also explicitly cite a refund as its only source,
@@ -447,12 +467,15 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
 export function orderTerms(f: Pick<Fact, 'text' | 'amount'>) {
   const text = f.text.replace(/\b\d{4}-\d\d-\d\d\b/g, '')
   const values = numbers(text)
-  const [count, price, total, other] = values.filter(v => !v.unit)
+  const [count, price, third, fourth, other] = values.filter(v => !v.unit)
+  const total = fourth ?? third
   const discount = values.find(v => v.unit === '%')
   if (other || !count || !/^\d{1,9}$/.test(count.raw) || !price?.amount || !total?.amount || total.amount !== f.amount) return
+  const fixed = fourth && third?.amount
+  if (fixed && discount) return
   const factor = 10000n - BigInt(discount?.amount ?? 0)
-  if (BigInt(count.raw) * BigInt(price.amount) * factor !== BigInt(f.amount) * 10000n) return
-  return { count: count.raw, unit: price.amount, discount: discount?.raw, item: itemWords(text.slice(count.index, price.index)) }
+  if (BigInt(count.raw) * BigInt(price.amount) * factor !== (BigInt(f.amount) + BigInt(fixed ?? 0)) * 10000n) return
+  return { count: count.raw, unit: price.amount, discount: discount?.raw, fixed, item: itemWords(text.slice(count.index, price.index)) }
 }
 
 export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string,
@@ -507,10 +530,20 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     const day = localDay(f.validFrom)
     return (!query.from || query.from <= day) && (!query.until || query.until >= day)
   }
-  const dated = transfers.filter(inPeriod)
+  // A named payout can settle a prior billing month. Require a link
+  // to the actual estimate and the same period in its source text.
+  const settled = new Set(versions.filter(f => {
+    if (!subject || query.scope !== 'party' || !query.from || query.from === query.until ||
+        !f.replacedBy || f.kind !== 'unpaid' || !party(f)) return false
+    const bill = period(withoutParty(f.text, f.person), at, true)
+    return bill?.from === query.from && bill.until === query.until
+  }).map(f => f.replacedBy))
+  const dated = transfers.filter(f => inPeriod(f) || settled.has(f.id))
   const refunds = query.refund ?? refundWord.test(message)
+  const earnings = query.operation === 'income' && !topic && query.scope !== 'party' && !subject
   const included = (f: Receipt) => refunds ? isRefund(f) :
-    !(query.refund === false && isRefund(f)) && (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund')
+    !((earnings || query.refund === false) && isRefund(f)) &&
+    (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund')
   const direction = dated.filter(included)
   const ids = direction.filter(f => matches.has(f.id))
   const candidates = topic ? direction : direction.filter(party)
@@ -573,20 +606,16 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   // language. Keep it alongside direct matches, even with no shared words.
   const relevant = candidates.filter((f, i) => best && scores[i] === best || matches.has(f.id))
   const items = specific ? ids : topic ? (ids.length ? ids : direct) : narrow && (direct.length || named) ? relevant : candidates
-  const overview = !refunds && query.operation === 'income' && query.from && query.until && query.from !== query.until &&
-    !topic && query.scope !== 'party' && !subject
-  const other = overview ? dated.filter(f => f.flow !== 'income' || query.refund === false && isRefund(f)) : []
-  // Keep the item visible when two lines would otherwise look identical.
-  const receipts = [...items, ...other]
+  const overview = earnings && !refunds && query.from && query.until && query.from !== query.until
   const signature = (f: Fact) => [localDay(f.validFrom), f.flow, f.currency, f.amount, f.person].join('|')
   const counts = new Map<string, number>()
-  for (const f of receipts) counts.set(signature(f), (counts.get(signature(f)) ?? 0) + 1)
+  for (const f of items) counts.set(signature(f), (counts.get(signature(f)) ?? 0) + 1)
   const wordsFor = translation(query)
-  const lines = items.length || other.length ?
+  const lines = items.length ?
     [wordsFor?.heading ?? (overview && items.length ? 'Incoming payments' : 'Payments I remember')] :
     [wordsFor?.none ?? 'I don’t remember any matching payments.']
-  for (const f of receipts) {
-    if (items.length && f === other[0]) lines.push(wordsFor?.other ?? 'Other payments in this period')
+  for (const f of items) {
+    const bullet = f.pending ? '• (' + (wordsFor?.pending ?? 'pending approval') + ') ' : '• '
     const day = f.key.match(/^\S+ (\d{4}-\d{2}) /)?.[1] ?? localDay(f.validFrom)
     const units = currencies(f.text)
     const code = f.currency || (units.length === 1 ? units[0] : '')
@@ -597,19 +626,19 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     const showItem = counts.get(signature(f))! > 1
     const order = orderTerms(f)
     const quantity = order ? ' (' + order.count + ' × ' + display(order.unit, code) +
-      (order.discount ? ', −' + order.discount + '%' : '') + ')' : ''
+      (order.discount ? ', −' + order.discount + '%' : order.fixed ? ', −' + display(order.fixed, code) : '') + ')' : ''
     if (!showItem && !person && quantity) {
-      lines.push('• ' + day + ' — ' + amount + quantity)
+      lines.push(bullet + day + ' — ' + amount + quantity)
       continue
     }
     if (wordsFor && !showItem && (person || topic && query.subject)) {
       const direction = f.amount!.startsWith('-') ? 'returned' : f.flow ?? query.operation
       const what = person ? wordsFor[direction] + ' ' + person : query.subject
-      lines.push('• ' + day + ' — ' + what + ' — ' + amount + quantity)
+      lines.push(bullet + day + ' — ' + what + ' — ' + amount + quantity)
       continue
     }
     if (!showItem && !refunds && !isRefund(f) && !person && topic && query.subject && numbers(query.subject).length === 0) {
-      lines.push('• ' + day + ' — ' + query.subject + ' — ' + amount + quantity)
+      lines.push(bullet + day + ' — ' + query.subject + ' — ' + amount + quantity)
       continue
     }
     const label = person ? action + ' ' + person : f.flow === 'refund' ? 'Refund received' :
@@ -621,7 +650,7 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
       numbers(raw)[0]?.amount === f.amount!.replace(/^-/, '') ? amount : raw).replace(/(\d)\s+(\p{L}+)\b/gu,
         (phrase, digit, word) => code && namedCurrency(word) === code ? digit : phrase) : ''
     const detail = line.includes(amount) ? line : amount + ' — ' + (refunds ? text : label || text)
-    lines.push('• ' + day + ' — ' + detail + (line ? '' : quantity))
+    lines.push(bullet + day + ' — ' + detail + (line ? '' : quantity))
   }
   const total = query.total ?? (/\b(?:totals?|sum)\b/i.test(message) ||
     !refunds && !subject && !topic && query.from && /\bhow much\b/i.test(message))
@@ -629,5 +658,5 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     ? subjectWords.every(w => itemWords(f.text).includes(w)) : party(f))).length
   if (waiting) lines.push(waiting + ' ' + (wordsFor?.waiting ?? 'more waiting for your answer.'))
   if (total) lines.push(wordsFor?.total ?? financeNotice)
-  return { answer: lines.join('\n'), ids: receipts.map(f => f.id) }
+  return { answer: lines.join('\n'), ids: items.map(f => f.id) }
 }

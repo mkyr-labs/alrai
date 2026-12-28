@@ -201,7 +201,7 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
         address, title, modified, text, headerLinks: headerLinks(header).filter(link => link.startsWith("map:")),
         related: memory.index.links(address).map(({ address, missing }) => ({ address, missing })),
       })),
-      facts: memory.facts(true), episodes: memory.episodes(), suggestions,
+      facts: memory.visibleFacts(), episodes: memory.episodes(), suggestions,
     };
   }
 

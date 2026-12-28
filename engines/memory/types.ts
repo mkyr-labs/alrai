@@ -55,6 +55,9 @@ export interface Notes {
 }
 
 export interface Fact extends Measures {
+  // Derived from the approval for this version, never stored on a second row.
+  pending?: number
+  corrected?: number
   id: string
   about: string
   key: string
@@ -101,7 +104,7 @@ export interface Episode {
 export interface Context {
   profile: string[]
   pages: {address: string, text: string}[]
-  facts: Pick<Fact, 'id' | 'about' | 'key' | 'text' | 'validFrom' | 'validUntil' | 'kind' | keyof Measures>[]
+  facts: Pick<Fact, 'id' | 'about' | 'key' | 'text' | 'validFrom' | 'validUntil' | 'kind' | 'pending' | keyof Measures>[]
   episodes: {at: string, summary: string}[]
   corrections: {id: string, about: string, text: string}[]
 }
