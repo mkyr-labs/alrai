@@ -2,12 +2,17 @@ import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
+import { displayDate } from '@alrai/kit/day'
 import {
-  amount, clientFields, date, DealsError, decimal, matchName, pipeline, price, stage, text,
+  amount, clientFields, closed, date, DealsError, decimal, dueRows, duplicateGroups, matchName, pipeline, price, stage, text,
   type Change, type Client, type ClientRow, type Deal, type DealRow, type Entry, type Interaction, type Request,
 } from './fields.ts'
 
 const file = 'deals/deals.sqlite'
+type Choice = ClientRow & { clue?: string }
+const choiceName = (c: Choice) => c.clue ? c.name + ' · ' + c.clue : c.name
+const startsWithName = (c: ClientRow, name: string) => (matchName(c.name) + ' ').startsWith(name + ' ')
+
 export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store) => T) {
   let db: DatabaseSync | undefined
   try {
@@ -18,6 +23,10 @@ export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store
       if (existsSync(path)) {
         db = new DatabaseSync(path, { readOnly: true })
         db.exec('PRAGMA busy_timeout=5000; BEGIN')
+        // The first write creates all tables together. A rejected first change
+        // rolls them back but can leave the SQLite file behind.
+        if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='clients'").get())
+          return run(new Store(home, undefined, at))
       }
       return run(new Store(home, db, at))
     }
@@ -36,6 +45,8 @@ export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store
         client TEXT NOT NULL REFERENCES clients, note TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS byClient ON deals(client);
         CREATE INDEX IF NOT EXISTS timeline ON interactions(client,createdAt);
+        CREATE TABLE IF NOT EXISTS client_followups(client TEXT PRIMARY KEY REFERENCES clients, day TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, proposal TEXT NOT NULL);`)
       return run(new Store(home, writer, at))
     })
@@ -52,33 +63,42 @@ function table(key: string) {
   return tables[prefix]
 }
 
-function label(row: Entry) {
-  return ('name' in row ? row.name : 'title' in row ? row.title : row.note) + ' (' + row.id + ')'
-}
-
-function dateSummary(fields: Pick<DealRow, 'deliverBy' | 'paymentDue' | 'followUp'>) {
-  return ['deliver by ' + (fields.deliverBy || '—'), 'payment due ' + (fields.paymentDue || '—'),
-    'follow up ' + (fields.followUp || '—')].join(' · ')
-}
-
 function checkVersion(row: Entry, version?: number) {
   if (version !== undefined && version !== row.version)
     throw new DealsError('This record changed. Read the latest version and try again.')
 }
 
-const exportSummary = 'Save deals, clients and interactions as CSV files on this PC. These files contain contact details and notes.'
-type Export = { file: string, clientsFile: string, interactionsFile: string, count: number, message: string }
+function followDate(stage: Deal['stage'], day: string) {
+  if (day && closed(stage)) throw new DealsError('Reopen this deal before setting a follow-up.')
+  return date(day)
+}
+
+const exportSummary = 'Save CSV files in a new export folder under Alrai → deals on this PC. These files contain contact details and notes.'
+type Export = { folder: string, file: string, clientsFile: string, interactionsFile: string, count: number, message: string }
 type Plan = { change: Change, summary: string, apply: () => Entry | Export }
 
 function csv<T>(rows: T[], keys: (keyof T & string)[]) {
   function cell(value: unknown) {
     let s = String(value)
     // Keep spreadsheet formulas inert, including in an interaction pasted from elsewhere.
-    if (/^\s*[=+@-]/u.test(s)) s = "'" + s
+    const phone = /\d/.test(s) && /^[+\d ()\[\]-]+$/.test(s)
+    if (!phone && /^\s*[=+@-]/u.test(s)) s = "'" + s
     return /[",\r\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s
   }
   // Excel uses the UTF-8 marker to recognize accented names when opening a CSV.
   return '\ufeff' + [keys.join(','), ...rows.map(row => keys.map(k => cell(row[k])).join(','))].join('\r\n') + '\r\n'
+}
+
+// Reserve space for IDs, counts and group headings in the 16,000-character
+// chat response. Keep whole records, including JSON escaping.
+function takeWhole<T>(rows: T[], limit: number, budget: number) {
+  const selected: T[] = []
+  for (const row of rows) {
+    budget -= JSON.stringify(row).length + 1
+    if (budget < 0 || selected.length === limit) break
+    selected.push(row)
+  }
+  return selected
 }
 
 class Store {
@@ -103,10 +123,67 @@ class Store {
     return (this.source?.prepare(sql).all(...args) ?? []) as unknown as T[]
   }
 
+  private hasTable(name: string) {
+    return this.rows("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?", name).length > 0
+  }
+
+  private clientDate() {
+    return this.hasTable('client_followups')
+      ? "COALESCE((SELECT day FROM client_followups WHERE client=clients.id),'') AS followUp" : "'' AS followUp"
+  }
+
+  private saveClientDate(client: string, day: string) {
+    if (day) this.db.prepare('INSERT OR REPLACE INTO client_followups VALUES (?,?)').run(client, day)
+    else this.db.prepare('DELETE FROM client_followups WHERE client=?').run(client)
+  }
+
+  private rememberCurrency(currency?: string) {
+    if (currency) this.db.prepare("INSERT OR REPLACE INTO preferences VALUES ('currency',?)").run(currency)
+  }
+
   clients(query = '') {
     const filter = matchName(text(query, 'the client name', 200, true))
-    return this.rows<ClientRow>('SELECT id,version,name,kind FROM clients WHERE deletedAt IS NULL ORDER BY name COLLATE NOCASE,rowid')
+    return this.rows<ClientRow>(`SELECT id,version,name,kind,${this.clientDate()} FROM clients
+      WHERE deletedAt IS NULL ORDER BY name COLLATE NOCASE,rowid`)
       .filter(row => matchName(row.name).includes(filter))
+  }
+
+  dueClients(clients = this.clients()) {
+    return dueRows(clients, this.today)
+  }
+
+  directory() {
+    const clients = this.clients()
+    // Keep contact hints local to the picker and trash.
+    const hint = this.source?.prepare(`SELECT COALESCE(NULLIF(email,''), (SELECT title FROM deals
+      WHERE client=clients.id AND deletedAt IS NULL ORDER BY rowid DESC LIMIT 1),phone) AS hint FROM clients WHERE id=?`)
+    for (const group of duplicateGroups(clients, c => matchName(c.name))) {
+      for (const c of group) c.hint = String(hint!.get(c.id)!.hint)
+    }
+    const saved = this.hasTable('preferences')
+      ? this.rows<{ value: string }>("SELECT value FROM preferences WHERE key='currency'")[0]?.value : ''
+    const currency = saved || this.rows<{ currency: string }>(
+      "SELECT currency FROM deals WHERE currency<>'' ORDER BY rowid DESC LIMIT 1")[0]?.currency || ''
+    return { clients, currency }
+  }
+
+  // Use one stable order and the same public clues in the question, ID lookup
+  // and approval. The local picker's contact hint must never enter chat.
+  private chatClients() {
+    const clients: Choice[] = this.clients()
+    const latest = this.source?.prepare(`SELECT title FROM deals
+      WHERE client=? AND deletedAt IS NULL ORDER BY rowid DESC LIMIT 1`)
+    for (const group of duplicateGroups(clients, c => matchName(c.name).split(' ')[0]!)) {
+      for (const c of group) {
+        const title = latest?.get(c.id)?.title
+        c.clue = typeof title === 'string' ? title : c.followUp ? 'follow up ' + displayDate(c.followUp, this.today)
+          : c.kind || 'no deals yet'
+      }
+      for (const same of duplicateGroups(group, c => matchName(choiceName(c)))) {
+        same.forEach((c, i) => { c.clue += ' (' + (i + 1) + ')' })
+      }
+    }
+    return clients
   }
 
   private client(reference: string) {
@@ -114,13 +191,27 @@ class Store {
     let key = ref
     if (!/^c[a-f0-9]{32}$/.test(ref)) {
       const name = matchName(ref)
-      const rows = this.clients(ref).filter(row => matchName(row.name) === name || matchName(row.name).startsWith(name + ' '))
-      if (rows.length > 1) throw new DealsError('Which client? More than one matches. Run alrai deals clients and use the client ID.')
+      const rows = this.chatClients().filter(row => startsWithName(row, name))
+      if (rows.length > 1) {
+        const choices = takeWhole(rows, 10, 3400).map((c, i) => (i + 1) + '. ' + choiceName(c))
+        if (rows.length > choices.length) choices.push('And ' + (rows.length - choices.length) + ' more. Try a longer name.')
+        throw new DealsError('Which client?\n' + choices.join('\n'))
+      }
       key = rows[0]?.id ?? ''
     }
-    const row = this.rows<Client>('SELECT * FROM clients WHERE id=? AND deletedAt IS NULL', key)[0]
-    if (!row) throw new DealsError('Client not found. Run alrai deals clients and check the ID.')
+    const row = this.rows<Client>(`SELECT *,${this.clientDate()} FROM clients WHERE id=? AND deletedAt IS NULL`, key)[0]
+    if (!row) throw new DealsError('Client not found. Check the name in Clients.')
     return row
+  }
+
+  private label(row: Entry) {
+    const key = 'client' in row ? row.client : row.id
+    const owner: Choice = this.chatClients().find(c => c.id === key)
+      ?? this.rows<ClientRow>('SELECT name,kind FROM clients WHERE id=?', key)[0]!
+    const client = choiceName(owner)
+    if ('title' in row) return row.title + ' · ' + (owner.clue === row.title ? owner.name : client)
+    if ('note' in row) return client + ' · ' + row.note
+    return !owner.clue && owner.kind ? client + ' · ' + owner.kind : client
   }
 
   detail(ref: string) {
@@ -138,42 +229,85 @@ class Store {
 
   deals(client?: string) {
     return this.rows<DealRow>(`SELECT d.*,c.name AS clientName FROM deals d JOIN clients c ON c.id=d.client
-      WHERE d.deletedAt IS NULL AND c.deletedAt IS NULL AND (?='' OR d.client=?) ORDER BY d.rowid`, client ?? '', client ?? '')
+      WHERE d.deletedAt IS NULL AND c.deletedAt IS NULL AND (?='' OR d.client=?)
+      ORDER BY d.stage IN ('paid','lost'), d.rowid`, client ?? '', client ?? '')
+      // Older versions allowed follow-ups to survive closing the deal.
+      .map(d => closed(d.stage) && d.followUp ? { ...d, followUp: '' } : d)
   }
 
   due(rows = this.deals()) {
-    return rows.filter(d => d.followUp && d.followUp <= this.today)
-      .sort((a, b) => a.followUp.localeCompare(b.followUp))
+    return dueRows(rows, this.today)
   }
 
   // Names and titles identify deals in chat. Keep contact fields, notes and
   // timeline entries out of the overview, even when filtered to one client.
-  overview(client?: string) {
+  overview(client?: string, query = '', view = 'open') {
+    if (!['open', 'due', 'paid', 'lost', 'all'].includes(view)) throw new DealsError('Choose open, due, paid, lost or all.')
     const key = client === undefined ? undefined : this.client(client).id
-    const rows = this.deals(key)
-    const clients = this.clients().filter(c => !key || c.id === key)
-      .map(({ id, name, kind, version }) => ({ id, name, kind, version }))
-    const groups = pipeline(rows).map(group => ({
-      stage: group.stage,
-      totals: group.totals.map(total => ({ ...total, amount: amount(total) })),
-      deals: group.deals.map(deal => {
+    const filter = matchName(text(query, 'the search', 200, true))
+    const matches = this.deals(key).reverse().filter(d =>
+      (view === 'all' || (view === 'open' || view === 'due' ? !closed(d.stage) : d.stage === view)) &&
+      matchName(d.title + ' ' + d.clientName).includes(filter))
+    const urgent = this.due(matches)
+    const dueIds = new Set(urgent.map(d => d.id))
+    const rows = view === 'due' ? urgent : [...urgent, ...matches.filter(d => !dueIds.has(d.id))]
+    const owners = new Set(rows.map(d => d.client))
+    const people = this.chatClients().filter(c => (!key || c.id === key) &&
+      (owners.has(c.id) || (view !== 'paid' && view !== 'lost' && matchName(c.name).includes(filter))))
+    const dueClients = this.dueClients(people.filter(c => !filter || matchName(c.name).includes(filter)))
+    const duePeople = new Set(dueClients.map(c => c.id))
+    // Keep name matches in question order ahead of substring and title hits.
+    // An overdue reminder must never move Sam #2 into Sam #1's position.
+    const contacts = view === 'due' ? dueClients : filter
+      ? [...people.filter(c => startsWithName(c, filter)), ...people.filter(c => !startsWithName(c, filter))]
+      : people
+    const clients = takeWhole(contacts, 12, 3400)
+    const selected = takeWhole(rows, 16, 8000)
+    const shown = new Set(selected.map(d => d.id))
+    let remainingTotals = 0
+    let budget = 2200
+    // Totals cover all matching deals, even when only some records fit.
+    const groups = pipeline(rows).filter(group => group.deals.length).map(group => {
+      const amounts = group.totals.map(total => ({ ...total, amount: amount(total) }))
+      const totals = takeWhole(amounts, amounts.length, budget)
+      budget -= JSON.stringify(totals).length
+      remainingTotals += amounts.length - totals.length
+      const deals = group.deals.filter(d => shown.has(d.id)).map(deal => {
         const { id, title, client, clientName, version, stage, valueMinor, currency, deliverBy, paymentDue, followUp } = deal
         return { id, title, client, clientName, version, stage, valueMinor, currency,
           amount: amount(deal), deliverBy, paymentDue, followUp }
-      }),
-    }))
-    return { today: this.today, due: this.due(rows).map(d => d.id), clients, pipeline: groups }
+      })
+      return { stage: group.stage, count: group.deals.length, totals, deals }
+    })
+    const due = [...clients.filter(c => duePeople.has(c.id)), ...selected.filter(d => dueIds.has(d.id))].map(d => d.id)
+    return { today: this.today, due, dueCount: urgent.length + dueClients.length, clients, pipeline: groups,
+      remaining: { deals: rows.length - selected.length, clients: contacts.length - clients.length, totals: remainingTotals } }
   }
 
   trash() {
-    return Object.values(tables).flatMap(name => this.rows<Entry>('SELECT * FROM ' + name + ' WHERE deletedAt IS NOT NULL'))
-      .sort((a, b) => b.deletedAt!.localeCompare(a.deletedAt!))
+    const clients = this.rows<Client & { latest: string }>(`SELECT *,${this.clientDate()},
+      (SELECT title FROM deals WHERE client=clients.id ORDER BY rowid DESC LIMIT 1) AS latest
+      FROM clients WHERE deletedAt IS NOT NULL`)
+    const deals = this.rows<DealRow>(`SELECT d.*,c.name AS clientName FROM deals d JOIN clients c ON c.id=d.client
+      WHERE d.deletedAt IS NOT NULL`)
+    const notes = this.rows<Interaction & { clientName: string }>(`SELECT i.*,c.name AS clientName FROM interactions i
+      JOIN clients c ON c.id=i.client WHERE i.deletedAt IS NOT NULL`)
+    return [...clients, ...deals, ...notes].sort((a, b) => b.deletedAt!.localeCompare(a.deletedAt!))
   }
 
   private record(key: string, deleted = false) {
-    const row = this.rows<Entry>('SELECT * FROM ' + table(key) + ' WHERE id=?', key)[0]
+    const fields = table(key) === 'clients' ? '*,' + this.clientDate() : '*'
+    const row = this.rows<Entry>('SELECT ' + fields + ' FROM ' + table(key) + ' WHERE id=?', key)[0]
     if (!row || Boolean(row.deletedAt) !== deleted) throw new DealsError('Record not found. Check the ID or look in the trash.')
     return row
+  }
+
+  private hasDeals(client: string) {
+    return this.rows('SELECT 1 FROM deals WHERE client=? AND deletedAt IS NULL LIMIT 1', client).length > 0
+  }
+
+  private activeClient(client: string) {
+    return this.rows('SELECT 1 FROM clients WHERE id=? AND deletedAt IS NULL', client).length > 0
   }
 
   // Column names come only from the fixed field sets below. Bind every value.
@@ -186,33 +320,34 @@ class Store {
   }
 
   private update(row: Entry, fields: Record<string, string | null>) {
-    const assignments = Object.keys(fields).map(column => column + '=?').join(',')
-    this.db.prepare(`UPDATE ${table(row.id)} SET version=version+1,updatedAt=?,${assignments} WHERE id=? AND version=?`)
+    const assignments = Object.keys(fields).map(column => ',' + column + '=?').join('')
+    this.db.prepare(`UPDATE ${table(row.id)} SET version=version+1,updatedAt=?${assignments} WHERE id=? AND version=?`)
       .run(this.at, ...Object.values(fields), row.id, row.version)
     return this.record(row.id, Boolean(fields.deletedAt))
   }
 
   private export() {
-    const clients = this.rows<Client>('SELECT * FROM clients WHERE deletedAt IS NULL ORDER BY rowid')
-    const deals = this.rows<Deal>('SELECT * FROM deals WHERE deletedAt IS NULL ORDER BY rowid')
-      .map(deal => ({ ...deal, value: decimal(deal) }))
-    const interactions = this.rows<Interaction>(`SELECT i.* FROM interactions i JOIN clients c ON c.id=i.client
+    const clients = this.rows<Client>(`SELECT *,${this.clientDate()} FROM clients WHERE deletedAt IS NULL ORDER BY rowid`)
+    const deals = this.deals().map(deal => ({ ...deal, value: decimal(deal) }))
+    const interactions = this.rows<Interaction & { clientName: string }>(`SELECT i.*,c.name AS clientName FROM interactions i JOIN clients c ON c.id=i.client
       WHERE i.deletedAt IS NULL AND c.deletedAt IS NULL ORDER BY i.createdAt,i.rowid`)
-    const folder = 'deals/export-' + this.today + '-' + id('')
-    const temp = pathIn(this.home, folder + '.tmp')
+    const base = 'deals/export-' + this.today
+    let folder = base
+    for (let n = 2; existsSync(pathIn(this.home, folder)); n++) folder = base + '-' + n
+    const temp = pathIn(this.home, folder + '-' + id('') + '.tmp')
     // Publish the three files together. Never replace an earlier export.
     mkdirSync(temp)
     try {
-      save(pathIn(temp, 'clients.csv'), csv(clients, ['id', 'name', 'kind', 'email', 'phone', 'notes', 'createdAt', 'updatedAt']))
-      save(pathIn(temp, 'deals.csv'), csv(deals, ['id', 'client', 'title', 'stage', 'value', 'currency', 'valueMinor',
+      save(pathIn(temp, 'clients.csv'), csv(clients, ['id', 'name', 'kind', 'email', 'phone', 'notes', 'followUp', 'createdAt', 'updatedAt']))
+      save(pathIn(temp, 'deals.csv'), csv(deals, ['id', 'client', 'clientName', 'title', 'stage', 'value', 'currency', 'valueMinor',
         'deliverBy', 'paymentDue', 'followUp', 'stageSince', 'createdAt', 'updatedAt']))
-      save(pathIn(temp, 'interactions.csv'), csv(interactions, ['id', 'client', 'note', 'createdAt', 'updatedAt']))
+      save(pathIn(temp, 'interactions.csv'), csv(interactions, ['id', 'client', 'clientName', 'note', 'createdAt', 'updatedAt']))
       renameSync(temp, pathIn(this.home, folder))
     } catch (error) {
       rmSync(temp, { recursive: true, force: true })
       throw error
     }
-    return { file: folder + '/deals.csv', clientsFile: folder + '/clients.csv', interactionsFile: folder + '/interactions.csv',
+    return { folder, file: folder + '/deals.csv', clientsFile: folder + '/clients.csv', interactionsFile: folder + '/interactions.csv',
       count: deals.length, message: 'Saved CSV files to ' + folder + '. These files contain contact details and notes.' }
   }
 
@@ -220,17 +355,24 @@ class Store {
   // ID and version now, so a later approval cannot resolve a name differently.
   prepare(input: Change): Plan {
     if (input.command === 'export') return { change: input, summary: exportSummary, apply: () => this.export() }
+    const when = (day: string) => day ? displayDate(day, this.today) : 'none'
+    const changed = (field: string, from: string, to: string) => from === to ? '' : field + ' ' + from + ' → ' + to
 
     if (input.command === 'client-add' || input.command === 'client-edit') {
       const before = input.command === 'client-edit' ? this.client(input.id) : undefined
       if (before && input.command === 'client-edit') checkVersion(before, input.version)
-      const fields = clientFields({ ...before, ...input })
+      const { followUp, ...fields } = clientFields({ ...before, ...input })
       const change = before ? { ...input, id: before.id, version: before.version } : input
-      const summary = before ? 'Edit client ' + label(before) : [
+      const summary = before ? 'Edit client ' + this.label(before) : [
         'Add client ' + fields.name, fields.kind, fields.email && 'Email ' + fields.email,
         fields.phone && 'Phone ' + fields.phone, fields.notes && 'Notes ' + fields.notes,
+        followUp && 'Follow up ' + when(followUp),
       ].filter(Boolean).join(' · ')
-      return { change, summary, apply: () => before ? this.update(before, fields) : this.insert('c', fields) }
+      return { change, summary, apply: () => {
+        const client = before ? this.update(before, fields) : this.insert('c', fields)
+        this.saveClientDate(client.id, followUp)
+        return { ...client, followUp }
+      } }
     }
 
     if (input.command === 'add' || input.command === 'log') {
@@ -239,24 +381,34 @@ class Store {
       const change = { ...input, client: client.id, version: client.version }
       if (input.command === 'log') {
         const note = text(input.note, 'the interaction', 5000)
-        return { change, summary: 'Log for ' + label(client) + ' · ' + note,
+        return { change, summary: 'Log for ' + this.label(client) + ' · ' + note,
           apply: () => this.insert('i', { client: client.id, note }) }
       }
+      const initial = stage(input.stage ?? 'lead')
+      if (initial !== 'lead' && !input.value) throw new DealsError('Enter an amount like 1500.00')
       const fields = { title: text(input.title, 'the deal title'), client: client.id,
-        ...price(input.value, input.currency), stage: stage(input.stage ?? 'lead'), stageSince: this.today,
-        deliverBy: date(input.deliverBy ?? ''), paymentDue: date(input.paymentDue ?? ''), followUp: date(input.followUp ?? '') }
-      return { change, summary: ['Add ' + fields.title + ' for ' + label(client), amount(fields), fields.stage, dateSummary(fields)].join(' · '),
-        apply: () => this.insert('d', fields) }
+        ...price(input.value, input.currency), stage: initial, stageSince: this.today,
+        deliverBy: date(input.deliverBy ?? ''), paymentDue: date(input.paymentDue ?? ''), followUp: followDate(initial, input.followUp ?? '') }
+      return { change, summary: ['Add ' + fields.title + ' for ' + this.label(client), amount(fields), fields.stage,
+          fields.deliverBy && 'Deliver by ' + when(fields.deliverBy), fields.paymentDue && 'Payment due ' + when(fields.paymentDue),
+          fields.followUp && 'Follow up ' + when(fields.followUp)].filter(Boolean).join(' · '),
+        apply: () => { this.rememberCurrency(fields.currency); return this.insert('d', fields) } }
     }
 
     const key = text(input.id, 'the ID').replace(/^deals:/, '')
     const before = input.command === 'client-delete' ? this.client(key) : this.record(key, input.command === 'restore')
     checkVersion(before, input.version)
     const change = { ...input, id: before.id, version: before.version }
-    const name = label(before)
+    const name = this.label(before)
     switch (input.command) {
+      case 'log-edit': {
+        if (!('note' in before)) throw new DealsError('Choose an interaction from the timeline.')
+        this.client(before.client)
+        const note = text(input.note, 'the interaction', 5000)
+        return { change, summary: 'Edit timeline note', apply: () => this.update(before, { note }) }
+      }
       case 'client-delete':
-        if (this.rows(`SELECT 1 FROM deals WHERE client=? AND deletedAt IS NULL LIMIT 1`, before.id).length)
+        if (this.hasDeals(before.id))
           throw new DealsError('This client has deals. Move those deals to the trash first.')
         return { change, summary: 'Move client ' + name + ' to the trash with their timeline',
           apply: () => this.update(before, { deletedAt: this.at }) }
@@ -265,21 +417,53 @@ class Store {
         if ('note' in before) this.client(before.client)
         return { change, summary: 'Move ' + name + ' to the trash', apply: () => this.update(before, { deletedAt: this.at }) }
       case 'restore':
-        if ('client' in before && !this.rows('SELECT 1 FROM clients WHERE id=? AND deletedAt IS NULL', before.client).length)
+        if ('client' in before && !this.activeClient(before.client))
           throw new DealsError('Restore the client first.')
         return { change, summary: 'Restore ' + name, apply: () => this.update(before, { deletedAt: null }) }
     }
 
-    if (!('title' in before)) throw new DealsError('Choose a deal from the pipeline.')
-    if (input.command === 'move') {
-      const next = stage(input.stage)
-      return { change, summary: 'Move ' + name + ' from ' + before.stage + ' to ' + next,
-        apply: () => this.update(before, { stage: next, stageSince: next === before.stage ? before.stageSince : this.today }) }
+    if ('note' in before) throw new DealsError('Choose a client or a deal.')
+    const clientId = 'name' in before ? before.id : before.client
+    const saveFollowUp = (followUp: string) => {
+      if ('title' in before) return this.update(before, { followUp })
+      this.saveClientDate(clientId, followUp)
+      return this.update(before, {})
+    }
+    const currentStage = 'title' in before ? before.stage : 'lead'
+    if (input.command === 'undo-follow-up') {
+      const followUp = followDate(currentStage, input.day)
+      const entry = this.record(text(input.interaction, 'the interaction ID'))
+      if (!('note' in entry) || entry.client !== clientId)
+        throw new DealsError('Choose the interaction for this client.')
+      // Only remove the untouched note created by the original save.
+      checkVersion(entry, 1)
+      return { change, summary: 'Undo follow-up', apply: () => {
+        this.update(entry, { deletedAt: this.at })
+        return saveFollowUp(followUp)
+      } }
     }
     if (input.command === 'follow-up') {
-      const followUp = date(input.day)
-      return { change, summary: (followUp ? 'Follow up on ' + followUp + ' for ' : 'Clear the follow-up for ') + name,
-        apply: () => this.update(before, { followUp }) }
+      const followUp = followDate(currentStage, input.day)
+      const note = text(input.note ?? '', 'the interaction', 5000, true)
+      const summary = name + ' · ' + (changed('Follow-up', when(before.followUp), when(followUp)) || 'Keep follow-up ' + when(followUp))
+      return { change, summary: summary + (note ? ' · Log ' + note : ''), apply: () => {
+        const saved = saveFollowUp(followUp)
+        if (!note) return saved
+        const interaction = this.insert('i', { client: clientId, note })
+        return { ...saved, interaction: interaction.id }
+      } }
+    }
+    if (!('title' in before)) throw new DealsError('Choose a deal from the pipeline.')
+    if (input.command === 'move' || input.command === 'undo-move') {
+      const next = stage(input.stage)
+      const stageSince = input.command === 'undo-move' ? date(input.stageSince)
+        : next === before.stage ? before.stageSince : this.today
+      if (!stageSince) throw new DealsError('The original stage date is missing.')
+      const followUp = followDate(next, input.followUp ?? (closed(next) || closed(before.stage) ? '' : before.followUp))
+      const reminder = changed('Follow-up', when(before.followUp), when(followUp))
+      const move = [before.stage, next].map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(' → ')
+      return { change, summary: [name, move, reminder].filter(Boolean).join(' · '),
+        apply: () => this.update(before, { stage: next, followUp, stageSince }) }
     }
     if (input.command !== 'edit') throw new DealsError('Unknown deal change.')
     if ((input.value === undefined) !== (input.currency === undefined))
@@ -287,15 +471,41 @@ class Store {
     const fields = { title: text(input.title ?? before.title, 'the deal title'),
       ...(input.value === undefined ? {} : price(input.value, input.currency!)),
       deliverBy: date(input.deliverBy ?? before.deliverBy), paymentDue: date(input.paymentDue ?? before.paymentDue),
-      followUp: date(input.followUp ?? before.followUp) }
-    return { change, summary: ['Edit ' + name, amount(before), dateSummary(before)].join(' · ') + ' → ' +
-      [fields.title, amount({ ...before, ...fields }), dateSummary(fields)].join(' · '),
-      apply: () => this.update(before, fields) }
+      followUp: followDate(before.stage, input.followUp ?? (closed(before.stage) ? '' : before.followUp)) }
+    const summary = [name, changed('Title', before.title, fields.title),
+      changed('Value', amount(before), amount({ ...before, ...fields })),
+      changed('Deliver by', when(before.deliverBy), when(fields.deliverBy)),
+      changed('Payment due', when(before.paymentDue), when(fields.paymentDue)),
+      changed('Follow-up', when(before.followUp), when(fields.followUp))].filter(Boolean).join(' · ')
+    return { change, summary,
+      apply: () => { this.rememberCurrency(fields.currency); return this.update(before, fields) } }
+  }
+
+  // Check the saved ID, including items in the trash. A restore expects the
+  // item to still be there. Never resolve a name again while reviewing.
+  private staleReason({ change, summary }: Request) {
+    if (change.command === 'export') return summary === exportSummary ? undefined : 'Exports now include contact details.'
+    if (change.command === 'client-add') return
+    if (change.version === undefined) return 'This request has no saved version.'
+    const target = 'id' in change ? change.id : change.client
+    const source = table(target)
+    const subject = source === 'clients' ? 'This client' : source === 'deals' ? 'This deal' : 'This interaction'
+    const columns = source === 'clients' ? 'version,deletedAt' : 'version,deletedAt,client'
+    const row = this.db.prepare(`SELECT ${columns} FROM ${source} WHERE id=?`).get(target)
+    if (!row) return subject + ' no longer exists.'
+    if (row.deletedAt && change.command !== 'restore') return subject + ' is in the trash.'
+    if (change.command === 'restore' && !row.deletedAt) return subject + ' was already restored.'
+    if (row.version !== change.version) return subject + ' changed after the request.'
+    if (change.command === 'client-delete' && this.hasDeals(target)) return 'This client now has deals.'
+    if (typeof row.client === 'string' && !this.activeClient(row.client)) return 'The client is in the trash.'
   }
 
   pending() {
-    return this.rows<{ proposal: string }>('SELECT proposal FROM requests ORDER BY rowid')
-      .map(row => JSON.parse(row.proposal) as Request)
+    return this.rows<{ proposal: string }>('SELECT proposal FROM requests ORDER BY rowid').map(row => {
+      const request = JSON.parse(row.proposal) as Request
+      const stale = this.staleReason(request)
+      return stale ? { ...request, stale } : request
+    })
   }
 
   propose(input: Change, session = '', turn = '') {
@@ -311,18 +521,13 @@ class Store {
   }
 
   approve(key: string) {
-    const { change, summary } = this.take(key)
-    // A previous request for a deals-only CSV did not authorize exporting contacts.
-    if (change.command === 'export' && summary !== exportSummary)
-      throw new DealsError('The export now includes contact details. Cancel this request and review a new one.')
-    // Check the saved target before filtering out records moved to or from the trash.
-    if ('version' in change) {
-      const target = 'id' in change ? change.id : change.client
-      const row = this.db.prepare('SELECT version FROM ' + table(target) + ' WHERE id=?').get(target)
-      if (!row || row.version !== change.version)
-        throw new DealsError('This record changed after the request. Cancel it and ask again.')
+    const request = this.take(key)
+    if (this.staleReason(request)) {
+      if (request.change.command === 'export')
+        throw new DealsError('The export now includes contact details. Cancel this request and review a new one.')
+      throw new DealsError('This record changed after the request. Cancel it and ask again.')
     }
-    return this.prepare(change).apply()
+    return this.prepare(request.change).apply()
   }
 
   take(key: string) {

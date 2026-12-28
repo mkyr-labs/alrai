@@ -1,25 +1,27 @@
 import { localDay } from '@alrai/kit'
+import { deadlines } from '../engine/fields.ts'
 import {
   amount, cliCommand, manifest, type ClientDetail, type ClientRow, type Deal, type DealRow,
   type Entry, type Group, type Input, type Interaction, type Request,
 } from '../index.ts'
 
-export const help = `alrai deals client-add "name" [--kind person|company] [--email address] [--phone number] [--notes "text"]
+export const help = `alrai deals client-add "name" [--kind person|company] [--email address] [--phone number] [--notes "text"] [--follow-up DATE]
 alrai deals clients ["name"] | client ID | client-edit ID [--name "name"] [contact options]
 alrai deals contact CLIENT email|phone
-alrai deals add "title" --client ID --value 1500.00 --currency USD [--stage lead] [--deliver-by DATE] [--payment-due DATE] [--follow-up DATE]
+alrai deals add "title" --client ID [--value 1500.00 --currency USD] [--stage lead] [--deliver-by DATE] [--payment-due DATE] [--follow-up DATE]
 alrai deals pipeline | move ID lead|talking|agreed|delivering|delivered|paid|lost
 alrai deals edit ID [--title "title"] [--value amount --currency code] [date options]
-alrai deals log CLIENT "note" | follow-up ID DATE|clear | due
+alrai deals log CLIENT "note" | log-edit ID "note" | follow-up ID DATE|clear [--note "text"] | due
 alrai deals delete DEAL-OR-LOG --confirm | client-delete ID --confirm | trash | restore ID
-alrai deals export | overview [CLIENT] | pending | approve ID | cancel ID
+alrai deals export | overview [CLIENT] [--query text] [--view open|due|paid|lost|all] | pending | approve ID | cancel ID
 Use YYYY-MM-DD or clear for dates. Add --version NUMBER to check an edit against a previous read.`
 
-type Command = Exclude<Input['command'], 'propose'>
+type Command = Exclude<Input['command'], 'propose' | 'undo-follow-up' | 'undo-move' | 'directory'>
 const positions: Record<Command, string[]> = {
   'client-add': ['name'], 'client-edit': ['id'], 'client-delete': ['id'], clients: ['query'], client: ['id'],
   contact: ['id', 'field'],
   add: ['title'], edit: ['id'], move: ['id', 'stage'], 'follow-up': ['id', 'day'], log: ['client', 'note'],
+  'log-edit': ['id', 'note'],
   pipeline: [], due: [], overview: ['client'], delete: ['id'], trash: [], restore: ['id'], export: [],
   pending: [], approve: ['id'], cancel: ['id'],
 }
@@ -53,7 +55,7 @@ function parse(command: string, args: string[]): Input {
 }
 
 function clientLine(c: ClientRow) {
-  return [c.name, c.kind, c.id].filter(Boolean).join('  ')
+  return [c.name, c.kind, c.followUp && 'Follow up ' + c.followUp, c.id].filter(Boolean).join('  ')
 }
 
 function dealLine(d: Deal | DealRow) {
@@ -89,21 +91,31 @@ export function runDeals(home: string, args: string[], json: boolean) {
   if (Array.isArray(result)) {
     if (command === 'clients') return (result as ClientRow[]).map(clientLine).join('\n') || 'No clients found.'
     if (command === 'pipeline') return groupLines(result as Group[])
-    if (command === 'pending') return (result as Request[]).map(r => r.id + '  ' + r.summary).join('\n') || 'No changes waiting.'
+    if (command === 'pending') return (result as Request[]).map(r =>
+      r.id + '  ' + r.summary + (r.stale ? '  Out of date: ' + r.stale : '')).join('\n') || 'No changes waiting.'
     return (result as Entry[]).map(line).join('\n') || 'The trash is empty.'
   }
   if (command === 'client') return detail(result as ClientDetail)
   if ('pipeline' in result && result.pipeline) {
     const groups = result.pipeline.filter(g => g.deals.length)
     const due = new Set(result.due)
-    return ['Today  ' + result.today, 'Follow-ups due  ' + due.size,
+    const { remaining } = result
+    return ['Today  ' + result.today, 'Due  ' + result.dueCount,
+      ...result.clients.filter(c => due.has(c.id)).map(clientLine),
       ...groups.flatMap(g => [g.stage + '  ' + g.totals.map(t => t.amount).join(' · '),
-        ...g.deals.map(d => '  ' + [d.title, d.clientName, d.amount, due.has(d.id) && 'Follow up ' + d.followUp]
+        ...g.deals.map(d => '  ' + [d.title, d.clientName, d.amount, due.has(d.id) &&
+          deadlines(d).filter(item => item.day <= result.today).map(item => item.label + ' ' + item.day).join(' · ')]
           .filter(Boolean).join('  '))]),
-      !groups.length && 'No deals yet.'].filter(Boolean).join('\n')
+      !groups.length && 'No matching deals.',
+      remaining.deals > 0 && remaining.deals + ' more deals.',
+      remaining.clients > 0 && remaining.clients + ' more clients.',
+      remaining.totals > 0 && remaining.totals + ' more currency totals.'].filter(Boolean).join('\n')
   }
-  if ('deals' in result && result.deals) return result.deals.map(d =>
-    (d.followUp < result.today ? 'Overdue  ' : 'Today  ') + dealLine(d)).join('\n') || 'No follow-ups due.'
+  if ('deals' in result && result.deals) return [
+    ...result.deals.map(d => ({ day: deadlines(d)[0]!.day, line: dealLine(d) })),
+    ...result.clients.map(c => ({ day: c.followUp, line: clientLine(c) })),
+  ].sort((a,b) => a.day.localeCompare(b.day)).map(d =>
+    (d.day < result.today ? 'Overdue  ' : 'Today  ') + d.line).join('\n') || 'Nothing due.'
   if ('file' in result) return result.message
   if ('cancelled' in result) return 'Cancelled.'
   if ('version' in result) return (result.deletedAt ? 'Moved to trash  ' : '') + line(result)

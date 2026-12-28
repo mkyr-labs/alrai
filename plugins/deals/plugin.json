@@ -2,8 +2,16 @@
   "name": "Deals & clients",
   "id": "deals",
   "version": "0.1.0",
+  "screen": "@alrai/deals/screen",
+  "review": "@alrai/deals/screen/Review",
+  "icon": "M3 7h18v13H3z M8 7V4h8v3 M3 11l9 3 9-3 M12 12v4",
   "reads": [],
   "commands": {
+    "directory": {
+      "description": "Local client picker with clues for matching names and the last currency used.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
     "clients": {
       "description": "List clients and their IDs. Optionally filter by name.",
       "tool": false, "requiresApproval": false, "readOnly": true,
@@ -32,7 +40,7 @@
       "arguments": {}, "required": []
     },
     "due": {
-      "description": "List follow-ups due today or overdue, oldest first.",
+      "description": "List open deals with follow-ups, deliveries or payments due today or overdue, oldest first.",
       "tool": false, "requiresApproval": false, "readOnly": true,
       "arguments": {}, "required": []
     },
@@ -42,10 +50,12 @@
       "arguments": {}, "required": []
     },
     "overview": {
-      "description": "Read client names, deal titles, IDs, versions, stages, amounts by currency, dates and IDs of due deals. Filter by client ID or unambiguous name. Excludes contact fields, notes and timeline entries.",
+      "description": "Open deals and clients with IDs, versions, dates and currency totals. Use view due for deadlines. For a name set query. Match a chosen client by clue, never list position. The clue can name a closed deal. Report omitted counts. No contacts or notes.",
       "tool": true, "requiresApproval": false, "readOnly": true,
       "arguments": {
-        "client": {"type": "string"}
+        "client": {"type": "string", "description": "One client ID or unambiguous name."},
+        "query": {"type": "string", "description": "Match part of a deal title or client name."},
+        "view": {"type": "string", "enum": ["open", "due", "paid", "lost", "all"]}
       }, "required": []
     },
     "client-add": {
@@ -56,7 +66,8 @@
         "kind": {"type": "string", "enum": ["person", "company", ""]},
         "email": {"type": "string"},
         "phone": {"type": "string"},
-        "notes": {"type": "string"}
+        "notes": {"type": "string"},
+        "followUp": {"type": "string", "description": "Optional local follow-up date for this client, YYYY-MM-DD."}
       }, "required": ["name"]
     },
     "client-edit": {
@@ -69,11 +80,12 @@
         "kind": {"type": "string", "enum": ["person", "company", ""]},
         "email": {"type": "string"},
         "phone": {"type": "string"},
-        "notes": {"type": "string"}
+        "notes": {"type": "string"},
+        "followUp": {"type": "string"}
       }, "required": ["id", "version"]
     },
     "add": {
-      "description": "Create a deal for a client. Defaults to lead. Use the client version if available.",
+      "description": "Create a deal for a client. Defaults to lead. Omit both value and currency for an unpriced lead. Use the client version if available.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "client": {"type": "string"},
@@ -85,7 +97,7 @@
         "paymentDue": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
         "followUp": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
         "stage": {"type": "string", "enum": ["lead", "talking", "agreed", "delivering", "delivered", "paid", "lost"]}
-      }, "required": ["client", "title", "value", "currency"]
+      }, "required": ["client", "title"]
     },
     "edit": {
       "description": "Update a deal. To change the amount, give both value and currency.",
@@ -102,22 +114,54 @@
       }, "required": ["id", "version"]
     },
     "move": {
-      "description": "Move a deal to a stage. Paid only changes the stage.",
+      "description": "Move a deal to a stage. Paid and lost clear the follow-up. No payments are recorded.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": {"type": "string"},
         "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
-        "stage": {"type": "string", "enum": ["lead", "talking", "agreed", "delivering", "delivered", "paid", "lost"]}
+        "stage": {"type": "string", "enum": ["lead", "talking", "agreed", "delivering", "delivered", "paid", "lost"]},
+        "followUp": {"type": "string", "description": "Optional follow-up date to restore when reopening."}
       }, "required": ["id", "version", "stage"]
     },
+    "undo-move": {
+      "description": "Restore the previous stage, its start date and its follow-up in one step.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1},
+        "stage": {"type": "string"},
+        "stageSince": {"type": "string"},
+        "followUp": {"type": "string"}
+      }, "required": ["id", "version", "stage", "stageSince", "followUp"]
+    },
     "follow-up": {
-      "description": "Set or clear a follow-up date for a deal.",
+      "description": "Set or clear a follow-up date for a client or open deal. Optionally log what happened for the client.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": {"type": "string"},
         "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
-        "day": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."}
+        "day": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
+        "note": {"type": "string", "maxLength": 5000}
       }, "required": ["id", "version", "day"]
+    },
+    "undo-follow-up": {
+      "description": "Restore a follow-up and move its new note to trash together.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1},
+        "day": {"type": "string"},
+        "interaction": {"type": "string"}
+      }, "required": ["id", "version", "day", "interaction"]
+    },
+    "log-edit": {
+      "description": "Edit a timeline note without changing its original date.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1},
+        "note": {"type": "string", "maxLength": 5000}
+      }, "required": ["id", "version", "note"]
     },
     "log": {
       "description": "Add one interaction to a client timeline. Use the client version if available.",
@@ -153,7 +197,7 @@
       }, "required": ["id"]
     },
     "export": {
-      "description": "Save deals, clients and interactions as CSV files on this PC. These files contain contact details and notes.",
+      "description": "Save CSV files to a new export folder in Alrai/deals on this PC. These files contain contact details and notes.",
       "tool": true, "requiresApproval": true,
       "arguments": {}, "required": []
     },

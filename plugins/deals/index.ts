@@ -4,13 +4,13 @@ import { DealsError, pipeline, type Change } from './engine/fields.ts'
 
 export { manifest }
 export type * from './engine/fields.ts'
-export { amount, stages } from './engine/fields.ts'
+export { amount, openTotals, stages } from './engine/fields.ts'
 type Read =
   | { command: 'clients', query?: string }
   | { command: 'client', id: string }
   | { command: 'contact', id: string, field: 'email' | 'phone' }
-  | { command: 'pipeline' | 'due' | 'trash' | 'pending' }
-  | { command: 'overview', client?: string }
+  | { command: 'pipeline' | 'due' | 'trash' | 'pending' | 'directory' }
+  | { command: 'overview', client?: string, query?: string, view?: string }
 type Proposal = { command: 'propose', change: Change, session?: string, turn?: string }
 export type Input = Read | Change | Proposal | { command: 'approve' | 'cancel', id: string }
 
@@ -44,11 +44,12 @@ function execute(home: string, input: Input, cli: boolean) {
   return withDeals(home, 'readOnly' in spec && spec.readOnly, store => {
     switch (input.command) {
       case 'clients': return store.clients(input.query)
+      case 'directory': return store.directory()
       case 'client': return store.detail(input.id)
       case 'contact': return store.contact(input.id, input.field)
       case 'pipeline': return pipeline(store.deals())
-      case 'due': return { today: store.today, deals: store.due() }
-      case 'overview': return store.overview(input.client)
+      case 'due': return { today: store.today, deals: store.due(), clients: store.dueClients() }
+      case 'overview': return store.overview(input.client, input.query, input.view)
       case 'trash': return store.trash()
       case 'propose': {
         const change = input.change
