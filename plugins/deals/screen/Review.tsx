@@ -8,6 +8,7 @@ export default function Review({ item, run, change, busy, setNotice }: Props) {
     const deal = item.change.command === "add";
     let message = "Deals & clients updated.";
     if (item.restoreClient) message = deal ? "Client restored and deal added." : "Client restored.";
+    else if (item.change.command === "client-edit") message = "Client updated.";
     else if (item.newClient && deal) message = "Client and deal added.";
     const saved = await change(async () => {
       const result = await run("approve", { id: item.id });

@@ -195,7 +195,8 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
   };
   const newClient = tab === "Clients" || !clients.length;
   const proposals = !data || error ? [] : data.proposals.filter(item =>
-    tab === "Pipeline" ? item.change.command === "add" : tab === "Clients" && (item.newClient || item.restoreClient));
+    tab === "Pipeline" ? item.change.command === "add" : tab === "Clients" &&
+      (item.change.command === "client-add" || item.change.command === "client-edit" || item.newClient || item.restoreClient));
   const proposalList = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const list = proposalList.current;
