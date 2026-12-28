@@ -52,6 +52,8 @@ function Details({ client, actions, open }: { client: ClientDetail; actions: Act
         <i className="diamond" />
         <div><time>{displayDate(localDay(item.createdAt), actions.today)} · {displayTime(new Date(item.createdAt))}</time>
           <p className="dl-copy">{item.note}</p></div>
+        <button className="icon-button" title="Edit interaction" aria-label="Edit interaction"
+          onClick={() => open({ kind: "log", client, entry: item })}><Icon name="edit" /></button>
         <button className="icon-button" title="Move interaction to trash" aria-label="Move interaction to trash"
           onClick={() => open({ kind: "delete", row: item })}><Icon name="trash" /></button>
       </div>)}</Page> : <Empty heading="No interactions yet" hint="Log a call, message or meeting here." />}
@@ -147,8 +149,7 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
     follow: deal => open({ kind: "follow", deal }),
     move: (deal, stage) => apply({ command: "move", ...target(deal), stage }, "Moved to " + title(stage) + ".",
       row => ({ command: "move", ...target(row), stage: deal.stage, followUp: deal.followUp })),
-    done: deal => apply({ command: "follow-up", ...target(deal), day: "" }, "Follow-up cleared.",
-      row => ({ command: "follow-up", ...target(row), day: deal.followUp })),
+    done: deal => open({ kind: "done", deal }),
   };
   const newClient = tab === "Clients" || !clients.length;
   const isDue = tab === "Follow-ups";

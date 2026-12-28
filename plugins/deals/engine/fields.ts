@@ -28,8 +28,10 @@ export type Change =
   | { command: 'add', title: string, client: string, stage?: Stage, version?: number } & Price & Dates
   | { command: 'edit', title?: string } & Target & Partial<Price> & Dates
   | { command: 'move', stage: Stage, followUp?: string } & Target
-  | { command: 'follow-up', day: string } & Target
+  | { command: 'follow-up', day: string, note?: string } & Target
+  | { command: 'undo-follow-up', day: string, interaction: string } & Target
   | { command: 'log', client: string, note: string, version?: number }
+  | { command: 'log-edit', note: string } & Target
   | { command: 'delete' | 'client-delete' | 'restore' } & Target
   | { command: 'export' }
 export type Request = { id: string, summary: string, change: Change, session?: string, turn?: string }

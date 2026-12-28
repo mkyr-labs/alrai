@@ -1,6 +1,6 @@
 import { useState, type ComponentType, type ReactNode } from "react";
 import {
-  closed, decimal, matchName, stages, type Change, type Client, type ClientRow, type DealRow, type Entry, type Stage,
+  closed, decimal, matchName, stages, type Change, type Client, type ClientRow, type DealRow, type Entry, type Interaction, type Stage,
 } from "../engine/fields";
 import { Icon, matches, title } from "./Lists";
 
@@ -12,7 +12,8 @@ export type EditorComponent = ComponentType<{
 export type Form =
   | { kind: "client"; client?: Client }
   | { kind: "deal"; deal?: DealRow; client?: ClientRow; stage?: Stage }
-  | { kind: "log"; client: Client }
+  | { kind: "log"; client: Client; entry?: Interaction }
+  | { kind: "done"; deal: DealRow }
   | { kind: "follow"; deal: DealRow }
   | { kind: "delete"; row: Entry }
   | { kind: "export" };
@@ -32,7 +33,7 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
   const client = form.kind === "client" ? form.client : undefined;
   const deal = form.kind === "deal" || form.kind === "follow" ? form.deal : undefined;
   const [remove, setRemove] = useState(form.kind === "delete" ? form.row : undefined);
-  const [note, setNote] = useState("");
+  const [note, setNote] = useState(form.kind === "log" ? form.entry?.note ?? "" : "");
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
   const [selected, select] = useState(form.kind === "deal" ? form.client : undefined);
@@ -97,13 +98,35 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
     </Editor>;
   }
 
-  if (form.kind === "log") return <Editor {...base} title="Log interaction" submit="Add to timeline"
-    dirty={!!note} save={() => save({ command: "log", client: form.client.id, version: form.client.version, note },
-      "Added to timeline.", row => ({ command: "delete", ...target(row) }))}>
-    <b>{labels.get(form.client.id) ?? form.client.name}</b>
-    <label>What happened?<textarea rows={5} required maxLength={5000} value={note} onChange={e => setNote(e.target.value)}
-      placeholder="Call, message or meeting notes" data-error="Enter a note about this interaction." /></label>
-  </Editor>;
+  if (form.kind === "log") {
+    const entry = form.entry;
+    return <Editor {...base} title={entry ? "Edit interaction" : "Log interaction"} submit={entry ? "Save changes" : "Add to timeline"}
+      dirty={note !== (entry?.note ?? "")} disabled={busy || note === entry?.note}
+      save={() => entry
+        ? save({ command: "log-edit", ...target(entry), note }, "Interaction updated.",
+            row => ({ command: "log-edit", ...target(row), note: entry.note }))
+        : save({ command: "log", client: form.client.id, version: form.client.version, note },
+            "Added to timeline.", row => ({ command: "delete", ...target(row) }))}>
+      <b>{labels.get(form.client.id) ?? form.client.name}</b>
+      <label>What happened?<textarea rows={5} required maxLength={5000} value={note} onChange={e => setNote(e.target.value)}
+        placeholder="Call, message or meeting notes" data-error="Enter a note about this interaction." /></label>
+    </Editor>;
+  }
+
+  if (form.kind === "done") {
+    const d = form.deal;
+    return <Editor {...base} title="Complete follow-up" submit="Done" dirty={!!note || !!followUp}
+      save={() => save({ command: "follow-up", ...target(d), day: followUp, note },
+        followUp ? "Next follow-up saved." : "Follow-up completed.", row =>
+          "interaction" in row && typeof row.interaction === "string"
+            ? { command: "undo-follow-up", ...target(row), day: d.followUp, interaction: row.interaction }
+            : { command: "follow-up", ...target(row), day: d.followUp })}>
+      <p>{d.title} · {labels.get(d.client) ?? d.clientName}</p>
+      <label>What happened? (optional)<textarea rows={3} maxLength={5000} value={note}
+        placeholder="Add a note to the client’s timeline" onChange={e => setNote(e.target.value)} /></label>
+      <Day label="Next follow-up (optional)" value={followUp} set={setFollowUp} />
+    </Editor>;
+  }
 
   if (form.kind === "follow") {
     const d = form.deal;

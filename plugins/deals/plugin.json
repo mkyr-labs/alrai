@@ -114,13 +114,33 @@
       }, "required": ["id", "version", "stage"]
     },
     "follow-up": {
-      "description": "Set or clear a follow-up date for a deal.",
+      "description": "Set or clear a follow-up date for an open deal. Optionally log what happened for the client.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": {"type": "string"},
         "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
-        "day": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."}
+        "day": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
+        "note": {"type": "string", "maxLength": 5000}
       }, "required": ["id", "version", "day"]
+    },
+    "undo-follow-up": {
+      "description": "Restore a follow-up and move its new note to trash together.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1},
+        "day": {"type": "string"},
+        "interaction": {"type": "string"}
+      }, "required": ["id", "version", "day", "interaction"]
+    },
+    "log-edit": {
+      "description": "Edit a timeline note without changing its original date.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1},
+        "note": {"type": "string", "maxLength": 5000}
+      }, "required": ["id", "version", "note"]
     },
     "log": {
       "description": "Add one interaction to a client timeline. Use the client version if available.",

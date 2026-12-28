@@ -11,16 +11,17 @@ alrai deals contact CLIENT email|phone
 alrai deals add "title" --client ID --value 1500.00 --currency USD [--stage lead] [--deliver-by DATE] [--payment-due DATE] [--follow-up DATE]
 alrai deals pipeline | move ID lead|talking|agreed|delivering|delivered|paid|lost
 alrai deals edit ID [--title "title"] [--value amount --currency code] [date options]
-alrai deals log CLIENT "note" | follow-up ID DATE|clear | due
+alrai deals log CLIENT "note" | log-edit ID "note" | follow-up ID DATE|clear [--note "text"] | due
 alrai deals delete DEAL-OR-LOG --confirm | client-delete ID --confirm | trash | restore ID
 alrai deals export | overview [CLIENT] | pending | approve ID | cancel ID
 Use YYYY-MM-DD or clear for dates. Add --version NUMBER to check an edit against a previous read.`
 
-type Command = Exclude<Input['command'], 'propose'>
+type Command = Exclude<Input['command'], 'propose' | 'undo-follow-up'>
 const positions: Record<Command, string[]> = {
   'client-add': ['name'], 'client-edit': ['id'], 'client-delete': ['id'], clients: ['query'], client: ['id'],
   contact: ['id', 'field'],
   add: ['title'], edit: ['id'], move: ['id', 'stage'], 'follow-up': ['id', 'day'], log: ['client', 'note'],
+  'log-edit': ['id', 'note'],
   pipeline: [], due: [], overview: ['client'], delete: ['id'], trash: [], restore: ['id'], export: [],
   pending: [], approve: ['id'], cancel: ['id'],
 }

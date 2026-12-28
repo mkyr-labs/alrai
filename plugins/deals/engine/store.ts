@@ -267,6 +267,12 @@ class Store {
     const change = { ...input, id: before.id, version: before.version }
     const name = label(before)
     switch (input.command) {
+      case 'log-edit': {
+        if (!('note' in before)) throw new DealsError('Choose an interaction from the timeline.')
+        this.client(before.client)
+        const note = text(input.note, 'the interaction', 5000)
+        return { change, summary: 'Edit timeline note', apply: () => this.update(before, { note }) }
+      }
       case 'client-delete':
         if (this.rows(`SELECT 1 FROM deals WHERE client=? AND deletedAt IS NULL LIMIT 1`, before.id).length)
           throw new DealsError('This client has deals. Move those deals to the trash first.')
@@ -290,10 +296,28 @@ class Store {
       return { change, summary: 'Move ' + name + ' from ' + before.stage + ' to ' + next + reminder,
         apply: () => this.update(before, { stage: next, followUp, stageSince: next === before.stage ? before.stageSince : this.today }) }
     }
+    if (input.command === 'undo-follow-up') {
+      const followUp = followDate(before.stage, input.day)
+      const entry = this.record(text(input.interaction, 'the interaction ID'))
+      if (!('note' in entry) || entry.client !== before.client)
+        throw new DealsError('Choose the interaction for this client.')
+      // Only remove the untouched note created by the original save.
+      checkVersion(entry, 1)
+      return { change, summary: 'Undo follow-up', apply: () => {
+        this.update(entry, { deletedAt: this.at })
+        return this.update(before, { followUp })
+      } }
+    }
     if (input.command === 'follow-up') {
       const followUp = followDate(before.stage, input.day)
-      return { change, summary: (followUp ? 'Follow up on ' + followUp + ' for ' : 'Clear the follow-up for ') + name,
-        apply: () => this.update(before, { followUp }) }
+      const note = text(input.note ?? '', 'the interaction', 5000, true)
+      const summary = (followUp ? 'Follow up on ' + followUp + ' for ' : 'Clear the follow-up for ') + name
+      return { change, summary: summary + (note ? ' · Log ' + note : ''), apply: () => {
+        const saved = this.update(before, { followUp })
+        if (!note) return saved
+        const interaction = this.insert('i', { client: before.client, note })
+        return { ...saved, interaction: interaction.id }
+      } }
     }
     if (input.command !== 'edit') throw new DealsError('Unknown deal change.')
     if ((input.value === undefined) !== (input.currency === undefined))
