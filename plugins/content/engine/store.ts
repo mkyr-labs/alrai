@@ -32,7 +32,7 @@ export function withContent<T>(home: string, run: (store: Store) => T) {
 }
 
 function label(value: string, field: string, limit = 50) {
-  if (typeof value !== 'string' || !value.trim() || value.trim().length > limit || /[\p{Cc}]/u.test(value))
+  if (typeof value !== 'string' || !value.trim() || value.trim().length > limit || /[\p{Cc}\p{Cs}]/u.test(value))
     throw new Error(`Enter a ${field} on one line, up to ${limit} characters.`)
   return value.trim()
 }
@@ -58,6 +58,21 @@ export function readDraft(path: string) {
   }
 }
 
+export function list(input: List, store?: Store) {
+  const rows = store?.rows(input.command) ?? []
+  if (input.command === 'trash') return rows
+  if (input.command === 'ideas') {
+    if (input.tag === undefined) return rows
+    const tag = label(input.tag, 'tag').toLowerCase()
+    return rows.filter(p => p.tag.toLowerCase() === tag)
+  }
+  const { stage, platform } = input
+  if (stage !== undefined && !['scripting', 'ready', 'scheduled', 'posted'].includes(stage))
+    throw new Error('Choose scripting, ready, scheduled or posted.')
+  const filter = platform === undefined ? undefined : label(platform, 'platform').toLowerCase()
+  return rows.filter(p => (!filter || p.platform?.toLowerCase() === filter) && (!stage || p.stage === stage))
+}
+
 class Store {
   private db
   private home
@@ -67,23 +82,12 @@ class Store {
     this.home = home
   }
 
-  list(input: List) {
-    const records = (sql: string, ...args: number[]) =>
-      this.db.prepare(sql).all(...args).map(row => ({ ...row }) as Piece)
-    if (input.command === 'trash')
-      return records('SELECT * FROM pieces WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC')
-    const ideas = input.command === 'ideas'
-    const rows = records("SELECT * FROM pieces WHERE deletedAt IS NULL AND (stage='idea')=? ORDER BY rowid DESC", Number(ideas))
-    if (ideas) {
-      if (input.tag === undefined) return rows
-      const tag = label(input.tag, 'tag').toLowerCase()
-      return rows.filter(p => p.tag.toLowerCase() === tag)
-    }
-    const { stage, platform } = input
-    if (stage !== undefined && !['scripting', 'ready', 'scheduled', 'posted'].includes(stage))
-      throw new Error('Choose scripting, ready, scheduled or posted.')
-    const filter = platform === undefined ? undefined : label(platform, 'platform').toLowerCase()
-    return rows.filter(p => (!filter || p.platform?.toLowerCase() === filter) && (!stage || p.stage === stage))
+  rows(command: List['command']) {
+    const rows = command === 'trash'
+      ? this.db.prepare('SELECT * FROM pieces WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC').all()
+      : this.db.prepare("SELECT * FROM pieces WHERE deletedAt IS NULL AND (stage='idea')=? ORDER BY rowid DESC")
+        .all(Number(command === 'ideas'))
+    return rows.map(row => ({ ...row }) as Piece)
   }
 
   get(key: string, deleted = false) {
@@ -116,7 +120,7 @@ class Store {
     if (change.command === 'script-write') {
       if (this.script(before).version !== change.version)
         throw new Error('The script or piece changed. Read the latest script before saving again.')
-      if (typeof change.text !== 'string' || !change.text.trim() || !change.text.isWellFormed() || change.text.includes('\0'))
+      if (typeof change.text !== 'string' || !change.text.trim() || /[\p{Cs}\0]/u.test(change.text))
         throw new Error('Provide a non-empty Markdown draft.')
       return { change, before, after }
     }

@@ -31,8 +31,8 @@ function draft(home: string, file: string) {
   try {
     source = realpathSync(path)
     const rel = relative(realpathSync(home), source)
-    const outside = rel.startsWith('..' + sep) || isAbsolute(rel)
-    if ((!outside && !rel.startsWith('content' + sep)) || !/\.md$/i.test(source) || !statSync(source).isFile())
+    const otherFolder = rel.includes(sep) && !rel.startsWith('..' + sep) && !isAbsolute(rel) && !rel.startsWith('content' + sep)
+    if (otherFolder || !/\.md$/i.test(source) || !statSync(source).isFile())
       throw new Error(error)
   } catch {
     throw new Error('Could not open the draft. ' + error)
@@ -61,7 +61,9 @@ export function runContent(home: string, args: string[], json: boolean) {
     case 'ideas':
     case 'pieces':
     case 'trash': {
-      check(0, ...command === 'ideas' ? ['tag'] : command === 'pieces' ? ['platform', 'stage'] : [])
+      if (command === 'ideas') check(0, 'tag')
+      if (command === 'pieces') check(0, 'platform', 'stage')
+      if (command === 'trash') check(0)
       const rows = command === 'ideas' ? content(home, { command, tag })
         : command === 'trash' ? content(home, { command })
         : content(home, { command, platform, stage: values.stage as Exclude<Stage, 'idea'> })

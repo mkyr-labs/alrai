@@ -63,10 +63,10 @@ export function describe(piece: Piece) {
 
 export function summary(change: Change, before: Piece | undefined, after: Piece) {
   switch (change.command) {
-    case 'idea': return 'Save idea · ' + describe(after)
-    case 'delete': return 'Move to trash and keep the script · ' + describe(after)
+    case 'idea': return 'Save idea · ' + after.title + (after.tag && ' · #' + after.tag)
+    case 'delete': return (after.scriptPath ? 'Move to trash and keep the script' : 'Move to trash') + ' · ' + describe(after)
     case 'restore': return 'Restore from trash · ' + describe(after)
-    case 'script-write': return 'Replace the entire script for “' + after.title + '” with the following text\n' + change.text
+    case 'script-write': return 'Replace the entire script for ' + describe(after) + '\n' + change.text
     default: return describe(before!) + ' → ' + describe(after)
   }
 }

@@ -1,7 +1,7 @@
 import { localDay, now } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
 import { calendar, type Calendar, type CalendarQuery, type Change, type List, type Piece, type Request, type Script } from './content.ts'
-import { readContent, withContent } from './engine/store.ts'
+import { list, readContent, withContent } from './engine/store.ts'
 
 export type * from './content.ts'
 export { manifest }
@@ -20,9 +20,9 @@ export function content(home: string, input: Input) {
   switch (input.command) {
     case 'ideas':
     case 'pieces':
-    case 'trash': return readContent(home, store => store?.list(input) ?? [])
+    case 'trash': return readContent(home, store => list(input, store))
     case 'calendar': return readContent(home, store =>
-      calendar(input, localDay(now(home)), store?.list({ command: 'pieces', platform: input.platform }) ?? []))
+      calendar(input, localDay(now(home)), list({ command: 'pieces', platform: input.platform }, store)))
     case 'script': return readContent(home, store => {
       if (!store) throw new Error('No pieces yet. Develop an idea first.')
       return store.script(store.get(input.id))
