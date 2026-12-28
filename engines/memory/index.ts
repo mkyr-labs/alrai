@@ -101,8 +101,15 @@ function linkDebt(debt: Fact, items: Observation[], all: Fact[]) {
     if (!debt.person) {
       const words = itemWords(p.quote, [p.when, p.currency].join(' '))
       const phrases = words.slice(1).map((w, i) => words[i] + ' ' + w)
+      // A selected topic can itself be the brand. Require the exact
+      // named subject at the head of both receipts and a unique debt.
+      const subject = p.settlementSubject
+      const named = subject && /^\p{Lu}\p{L}{2,}$/u.test(subject) && p.quote.startsWith(subject + ' ') &&
+        debt.text.startsWith(subject + ' ')
       const matches = all.filter(f => {
-        if (f.kind !== 'unpaid' || f.validUntil || f.person) return false
+        if (f.kind !== 'unpaid' || f.validUntil) return false
+        if (named && quoted(f.text, subject)) return true
+        if (f.person) return false
         const topic = itemWords(f.text, terms.currency).join(' ')
         return phrases.some(phrase => quoted(topic, phrase))
       })

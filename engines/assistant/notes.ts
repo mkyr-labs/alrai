@@ -247,7 +247,11 @@ export function parseNotes(data: Partial<Query> & {
       ready.amount === minor(line(picked.total)) && (!picked.currency || ready.currency === picked.currency) &&
       (!picked.person || quoted(ready.person || '', line(picked.person)))) {
     if (dayPhrase === localDay(ready.validFrom) && dayReply(message, input.at) === dayPhrase) return notes
-    if (picked.action === 'repeat' && !when && statedAmount(message, line(picked.total)) &&
+    const retry = picked.action === 'sale-then-payment' && !chosen && !picked.person && !picked.unit_price &&
+      picked.quantity === '1' && ready.flow === 'income' && ready.person && localDay(ready.validFrom) === input.today &&
+      !period(message, input.at, true) && itemWords(message).length <= 2
+    if ((picked.action === 'repeat' || retry) &&
+        !when && statedAmount(message, line(picked.total)) &&
         itemWords(ready.text).some(word => itemWords(message).includes(word))) {
       notes.facts.push({ ...ready, validFrom: localDay(ready.validFrom), validUntil: '', quote: message, action: 'none',
         intent: 'repeat', replaces: ready.id, oldLine: '', reason: '', confidence: 1 })
@@ -360,8 +364,8 @@ export function parseNotes(data: Partial<Query> & {
         action: 'none', replaces: '', oldLine: '', confidence: 1, reason: 'Unconfirmed.' })
       continue
     }
-    if ((kind === 'return' || kind === 'refund') && about.endsWith('/income')) {
-      about = about.slice(0, -'income'.length) + 'refunds'
+    if ((kind === 'return' || kind === 'refund') && /\/(?:income|spending)$/.test(about)) {
+      about = about.slice(0, about.lastIndexOf('/') + 1) + 'refunds'
     }
     const person = line(f.person) || (data.scope !== 'topic' && quoted(quote, subject) ? subject : '')
     // Older calls used "change" plus a turn-level correction even for
@@ -427,6 +431,8 @@ export function parseNotes(data: Partial<Query> & {
     const price = resolve(line(f.price))
     const checked = ground(item, { ...input, message: source, language: query.language, singlePayment, oneParty, shared, singleFact: data.facts.length === 1,
       correction: intent === 'correction', quantity: line(f.quantity), returned: kind === 'return', sale: kind === 'sale', unitPrice, total, price })
+    if (checked?.replaces && checked.flow === 'income' && !checked.person && data.scope === 'topic' &&
+        query.matches?.includes(checked.replaces) && quoted(quote, subject)) checked.settlementSubject = subject
     if (checked?.kind === 'payment' && checked.person && checked.amount && shared.length > 1) {
       const topic = subject && quoted(quote, subject) && !shared.some(name => quoted(subject, name)) ? ' — ' + subject : ''
       checked.text = checked.person + topic + ' — ' + display(checked.amount, checked.currency ?? '')
@@ -501,6 +507,15 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
       const picked = Array.isArray(labels.confirmations)
         ? labels.confirmations.filter((v: { id?: string }) => v?.id === String(i + 1)) : undefined
       const value = picked ? picked.length === 1 && picked[0].decision : labels.confirmation
+      // The classifier can echo the questioned sale on the answer to
+      // "same or new". Its amount is already in the stored snapshot.
+      const sale = labels.facts?.length === 1 && labels.facts[0]
+      if (pending.length === 1 && (value === 'same' || value === 'new') && notes.paymentIssue === 'total' &&
+          sale?.kind === 'sale' && !sale.person && !sale.when && line(sale.total) &&
+          !statedAmount(input.message, sale.total) && statedAmount(s.afterText, sale.total)) {
+        delete notes.paymentIssue
+        delete notes.missingFact
+      }
       return { id: s.id, decision: value === 'new' || value === 'same' ? value : 'unclear' }
     })
   }

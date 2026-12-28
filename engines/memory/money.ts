@@ -1,6 +1,6 @@
 import { label, localDay, terms } from '@alrai/kit'
 import { itemWords } from './items.ts'
-import { locales, lookupText, period, receiptDescription, selectVersions } from './dates.ts'
+import { locales, lookupText, period, receiptDescription, selectVersions, spelledCount } from './dates.ts'
 import { statements } from './statements.ts'
 import type { Context, Fact, Observation, Query } from './types.ts'
 
@@ -639,7 +639,14 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
       subjectWords.every(w => itemWords(f.text).includes(w)))
     if (open) return { answer: 'I don’t have a confirmed amount for that payment.', ids: [open.id] }
   }
-  const direct = candidates.filter((_, i) => best && scores[i] === best)
+  let direct = candidates.filter((_, i) => best && scores[i] === best)
+  // The item may be in another language. On one exact day the
+  // spelled-out count can identify a single receipt. Show its own text.
+  const count = requested.length === 1 && requested[0]?.raw
+  if (!best && !ids.length && count && query.from && query.from === query.until && subjectWords.length) {
+    const counted = candidates.filter(f => !f.person && spelledCount(f.text, Number(count)))
+    if (counted.length === 1) direct = counted
+  }
   const narrow = query.scope === 'party' || !query.scope && !query.from
   // An item named for a season or weekday is not interchangeable with
   // the same client's unrelated receipts.

@@ -3932,3 +3932,101 @@ replay('r9-recall caption rules survive a busy income page', 1, async (t, check)
     memory.facts().filter(f => f.flow).length === 19 && includes(rule, 'Nike paid')(prompt),
     { payments: memory.facts().filter(f => f.flow).length, rule: prompt.includes(rule), nike: prompt.includes('Nike paid') })
 })
+
+const oct = (day: number) => '2027-10-' + day
+replay('Priya payouts and October statement', 6, async (t, check) => {
+  const { send, accept, memory, home } = trial(t)
+  const estimate = 'AdSense estimate for September is 410 EUR, not paid yet'
+  const about = 'map:finance/income'
+  await send(oct(14), estimate, [fact(estimate, '410', '', 'unpaid', '', { about, currency: 'EUR',
+    key: 'adsense_september_2027', text: 'AdSense estimated 410 EUR for September; it has not been paid.' })], { scope: 'topic' })
+  accept()
+  const receipt = 'AdSense came in, 388'
+  await send(oct(20), receipt, k => [fact(receipt, '388', '', 'income', '', { action: 'change',
+    replaces: k[0]!.id, text: 'AdSense paid me 388.' })],
+    { operation: 'income', matches: ['1'], subject: 'AdSense', scope: 'topic' })
+  const card = memory.suggestions()[0]
+  check('24/81 visible settlement', card?.action === 'change' && card.beforeText.includes('410'), card?.reason)
+  accept()
+  const line = readPage(home, about)?.text ?? ''
+  check('81 closes estimate on approval', line.includes('388') && !line.includes('410') &&
+    !memory.facts().some(f => f.kind === 'unpaid'), line)
+  const sponsor = 'Friday Labs confirmed the dedicated video, 2,400. invoice goes out next week'
+  await send(oct(17), sponsor, [fact(sponsor.split('.')[0]!, '2400', 'Friday Labs', 'unpaid', '', { about }),
+    fact('invoice goes out next week', '', 'Friday Labs', 'tentative', 'next week', { action: 'keep' })], { scope: 'party' })
+  accept()
+  const friday = 'Friday Labs paid 2,400 for the dedicated video this morning'
+  await send(oct(22), friday, k => [fact(friday, '2400', 'Friday Labs', 'income', 'this morning',
+    { action: 'sale-then-payment', replaces: k.find(f => f.person === 'Friday Labs')!.id })],
+    { operation: 'income', scope: 'party', subject: 'Friday Labs' })
+  accept()
+  const q = 'How much did AdSense pay me for September?'
+  const result = await send(oct(25), q, [], { operation: 'income', scope: 'party', period: 'September',
+    subject: 'AdSense', matches: ['1', '3'], request: q }, k => marker('INCOME', 'AdSense', 'party',
+    { matches: k.filter(f => f.flow && f.text.includes('388')).map(f => f.id) }), 'exam')
+  both(check, '113 September billing month', result, s => includes('388', oct(20))(s) && !s.includes('410'))
+  const list = 'How much did I make in October?'
+  both(check, '139 full October preview and reply', await send(oct(25), list, [],
+    { operation: 'income', scope: 'topic', period: 'October', request: list },
+    k => marker('INCOME', '', 'all', { matches: k.filter(f => f.flow).map(f => f.id), total: true }), 'exam', true),
+    s => includes('Friday Labs', '2,400', oct(22), '388', 'Money')(s) && !s.includes('410'))
+  const second = trial(t)
+  for (const month of ['August', 'September']) {
+    const text = estimate.replace('September', month)
+    await second.send(oct(14), text, [fact(text, '410', '', 'unpaid', '', { about, currency: 'EUR' })])
+    second.accept()
+  }
+  await second.send(oct(20), receipt, k => [fact(receipt, '388', '', 'income', '', { action: 'change', replaces: k[0]!.id })],
+    { operation: 'income', matches: ['1'], subject: 'AdSense', scope: 'topic' })
+  check('ambiguous estimates stay open', second.memory.facts().filter(f => f.kind === 'unpaid').length === 2)
+  check('no early month assignment without settlement', second.memory.suggestions()[0]?.action === 'add')
+})
+
+replay('Priya sale dates, refunds and confirmed seats', 7, async (t, check) => {
+  const { send, accept, memory } = trial(t)
+  const about = 'map:finance/income'
+  const sale = 'gestern habe ich zwei Kurs-Plätze verkauft, 178 bezahlt'
+  const first = await send(oct(15), sale, [fact(sale, '178', '', 'sale', 'gestern',
+    { about, action: 'new', quantity: '2', total: '178' })], { operation: 'income', language: 'de', scope: 'topic' })
+  check('34 first mention has the full amount and date', memory.suggestions()[0]?.afterText.startsWith(oct(14)) === true &&
+    memory.facts()[0]?.amount === '17800' && !first.answer.includes('total?'), first.answer)
+  accept()
+  const q = 'What did the 2 course seats sale on the 14th bring in, and on which day?'
+  both(check, '122 October 14 sale', await send(oct(25), q, [], { operation: 'income', scope: 'topic',
+    matches: ['1'], subject: 'course seats', period: 'the 14th' },
+    marker('INCOME', '2 course seats', 'topic'), 'exam'), includes(oct(14), '178'))
+  const editing = 'yesterday I paid Leon Brandt 300 for the editing'
+  await send(oct(12), editing, [fact(editing, '300', 'Leon Brandt', 'expense', 'yesterday', { action: 'new' })])
+  accept()
+  const refund = 'Leon Brandt sent back 50, I overpaid him'
+  await send(oct(18), refund, k => [fact(refund, '50', 'Leon Brandt', 'refund', '',
+    { action: 'new', about: 'map:finance/spending', replaces: k.find(f => f.person === 'Leon Brandt')!.id })],
+    { operation: 'expense', scope: 'all' })
+  check('64 returned money goes to refunds', memory.suggestions()[0]?.about === 'map:finance/refunds' &&
+    memory.facts().some(f => f.flow === 'refund' && f.amount === '5000'), memory.suggestions()[0]?.about)
+  accept()
+  check('64 original expense survives', memory.facts().some(f => f.flow === 'expense' && f.amount === '30000'))
+  const buyer = 'Mira Kleinert'
+  const handover = 'Ben Hartig is my new editor.'
+  for (const day of [16, 19]) {
+    const message = buyer + (day === 16 ? ' bought a seat, 89' : ' bought a second seat, 89')
+    await send(oct(day), message, [fact(message, '', buyer, 'sale', '', { action: 'new', about, quantity: '1',
+      ...day === 16 ? { total: '89' } : { unit_price: '89' } })],
+      { operation: day === 16 ? 'income' : 'remember', scope: 'party', subject: buyer }, 'OK', 'seats')
+    if (day === 16) accept()
+  }
+  check('73 asks before separating', memory.suggestions()[0]?.status === 'unclear')
+  await send(oct(19), handover, [fact(handover, '', 'Ben Hartig', 'person')], {}, 'OK', 'team')
+  const yes = "no, it's another one. a second seat, not the same as the first one on the 16th"
+  const confirmed = await send(oct(19), yes, [fact(yes.slice(4), '89', '', 'sale', '',
+    { action: 'new', quantity: '1', unit_price: '89', total: '89', about })],
+    { confirmation: 'new', operation: 'income', scope: 'party', matches: ['1'] }, 'OK', 'seats')
+  check('75 confirmation uses known total', !/total\?|repeat/.test(confirmed.answer) &&
+    memory.suggestions().filter(s => s.status === 'pending' && s.about === about).length === 1, confirmed.answer)
+  accept()
+  const followup = '89 total, one seat'
+  await send(oct(19), followup, [fact(followup, '89', '', 'sale', '',
+    { action: 'sale-then-payment', quantity: '1', total: '89', about })], { scope: 'party' }, 'OK', 'seats')
+  check('79 no third sale or pending income', !memory.suggestions().some(s => s.status === 'pending') &&
+    memory.facts().filter(f => f.amount === '8900').length === 2, memory.suggestions().map(s => s.status))
+})

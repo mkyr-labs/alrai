@@ -26,6 +26,7 @@ export interface Query {
 }
 
 export interface Observation extends Measures {
+  settlementSubject?: string
   intent?: 'new' | 'same' | 'repeat' | 'correction' | 'detail' | 'sale-then-payment' | 'partial'
   when?: string
   validFrom?: string

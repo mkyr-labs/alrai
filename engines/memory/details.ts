@@ -1,5 +1,5 @@
 import { localDay, terms } from '@alrai/kit'
-import { dayReply, paymentDay, period, receiptDescription, supportedDay } from './dates.ts'
+import { dayReply, paymentDay, period, receiptDescription, spelledCount, supportedDay } from './dates.ts'
 import { itemWords } from './items.ts'
 import { correctedTime, retimedRule, selectedTime, singleTime, statements } from './statements.ts'
 import { currencies, currencyReply, display, minor, numbers, orderTerms, withoutParty } from './money.ts'
@@ -59,10 +59,11 @@ interface Source {
 const small = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.split(' ')
 const tens = 'zero ten twenty thirty forty fifty sixty seventy eighty ninety'.split(' ')
 
-function quantityIn(quote: string, label: string) {
+function quantityIn(quote: string, label: string, language?: string) {
   const count = /^\d{1,9}$/.test(label) ? Number(label) : small.indexOf(label.toLowerCase())
   if (count < 1) return
   if (numbers(quote).some(n => n.amount === count + '00' && !n.unit)) return count
+  if (language && spelledCount(quote, count, language)) return count
   const spelled = count < 20 ? small[count]! : count < 100
     ? [tens[Math.floor(count / 10)], count % 10 && small[count % 10]].filter(Boolean).join(' ') : ''
   if (quoted(quote, spelled) || count === 1 && /\ban?\b/i.test(quote)) return count
@@ -89,7 +90,7 @@ function saleAmount(order: string, amount: string, input: Source) {
   const money = values.filter(v => !v.unit && v.amount)
   if (input.quantity === '1' && input.total && minor(input.unitPrice) === amount && money.length === 1 &&
       money[0]?.amount === amount && !values.some(n => n.unit === '%')) return amount
-  const count = quantityIn(order, input.quantity)
+  const count = quantityIn(order, input.quantity, input.language)
   if (input.quantity && !count) return
   const index = count ? money.findIndex(n => n.amount === count + '00') : -1
   if (index >= 0) money.splice(index, 1)
@@ -265,7 +266,7 @@ export function ground(item: Observation, input: Source) {
   // Keep the member's words even for older labels that called this income.
   const rate = input.price && context.facts.find(f => f.id === input.price && f.kind === 'rate' && f.amount)
   if (isPayment && !input.sale && input.quantity && (!item.amount || rate && rate.amount === item.amount)) {
-    if (!quantityIn(item.quote, input.quantity)) return
+    if (!quantityIn(item.quote, input.quantity, input.language)) return
     return { ...item, kind: 'event' as const, text: item.quote, amount: null, currency: null, flow: null,
       person: null, role: null, validFrom: '', validUntil: '', action: 'add' as const, replaces: '', oldLine: '' }
   }

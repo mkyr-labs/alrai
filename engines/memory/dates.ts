@@ -8,8 +8,7 @@ const present = new Set<string>()
 const dayLabels = new Set<string>()
 const shortMonths = new Map<string, number>()
 const months = new Map<string, number>(), weekdays = new Map<string, number>()
-// Use the locale's word order and inflections instead of matching
-// English phrases. Keep these spellings local to calendar expressions.
+// Share the locale's small counts with the receipt quantity check.
 const counts = {
   en: 'one two three four five six seven eight nine ten eleven twelve',
   de: 'einem zwei drei vier fünf sechs sieben acht neun zehn elf zwölf',
@@ -18,6 +17,12 @@ const counts = {
   it: 'un due tre quattro cinque sei sette otto nove dieci undici dodici',
   pt: 'um dois três quatro cinco seis sete oito nove dez onze doze',
   nl: 'een twee drie vier vijf zes zeven acht negen tien elf twaalf'
+}
+export function spelledCount(text: string, count: number, language?: string) {
+  if (count < 2 || count > 12) return false
+  const tokens = calendarWords(text).split(' ')
+  return Object.entries(counts).some(([locale, words]) =>
+    (!language || language === locale) && tokens.includes(words.split(' ')[count - 1]!))
 }
 for (const locale of locales) {
   const words = counts[locale as keyof typeof counts]
