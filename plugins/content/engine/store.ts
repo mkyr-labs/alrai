@@ -184,10 +184,19 @@ class Store {
 
     const before = this.get(change.id, change.command === 'restore')
     const after = { ...before, version: before.version + 1 }
-    if (change.command === 'script-write') {
+    if (change.command === 'script-write' || change.command === 'copy') {
       const previous = this.script(before)
       if (previous.version !== change.version)
         throw new Error('The script or piece changed. Read the latest script before saving again.')
+      if (change.command === 'copy') {
+        const platform = this.platform(change.platform)
+        if (platform === before.platform) throw new Error('Choose a different platform for the copy.')
+        const copy: Piece = { ...before, id: id('c').slice(0, 13), version: 1, platform,
+          stage: before.stage === 'scripting' ? 'scripting' : 'ready', plannedDay: null, postedDay: null, link: null }
+        copy.scriptPath = scriptName(copy)
+        if (existsSync(scriptFile(this.home, copy))) throw new Error('This script name is already in use. Try again.')
+        return { change, before, after: copy, previous }
+      }
       if (typeof change.text !== 'string' || !change.text.trim() || /[\p{Cs}\0]/u.test(change.text))
         throw new Error('Write some text for your script.')
       return { change, before, after, previous }
@@ -266,9 +275,10 @@ class Store {
     const { before, after, previous } = this.preview(change)
     if (approved && approved.summary !== summary(change, before, after, approved.requestedDay))
       throw new Error('The details have changed. Review a new request before approving it.')
-    if (!before) {
-      this.db.prepare("INSERT INTO pieces (id, version, title, tag, stage) VALUES (?,1,?,?,'idea')")
-        .run(after.id, after.title, after.tag)
+    if (!before || change.command === 'copy') {
+      this.db.prepare('INSERT INTO pieces (id, version, title, tag, stage, format, platform, scriptPath) VALUES (?,1,?,?,?,?,?,?)')
+        .run(after.id, after.title, after.tag, after.stage, after.format, after.platform, after.scriptPath)
+      if (change.command === 'copy') save(scriptFile(this.home, after), previous!.text)
     } else {
       this.db.prepare(`UPDATE pieces SET version=?, title=?, tag=?, format=?, platform=?, stage=?, plannedDay=?,
         postedDay=?, link=?, scriptPath=?, deletedAt=? WHERE id=?`).run(after.version, after.title, after.tag,

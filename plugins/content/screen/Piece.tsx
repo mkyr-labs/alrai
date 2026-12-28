@@ -32,6 +32,9 @@ export function PieceView({ item, origin, back, run, revision, busy, open, move,
     <div className="cs-focus-head">
       <div className="cs-row">
         <button className="cs-link" onClick={back}><Icon name="back" />{origin}</button>
+        <button className="btn" disabled={busy || !data || !!version}
+          title={version ? "Go back to the current script to copy it" : undefined}
+          onClick={() => data && open({ kind: "copy", piece: item, script: data.current })}>Copy to another platform</button>
         <button className="btn" disabled={busy} onClick={action("edit")}><Icon name="edit" /> Edit details</button>
         <button className="icon-button cs-delete" disabled={busy} onClick={action("delete")}
           aria-label="Move to trash" title="Move to trash"><Icon name="trash" /></button>

@@ -8,10 +8,13 @@ type Props = {
   save(change: Change): Promise<void>; close(): void; pipeline(): void;
 };
 
-function Suggestions({ run, select, value }: { run: ScreenProps["run"]; select(v: string): void; value: string }) {
-  const { data = commonPlatforms } = useRead<string[]>(run, "platforms", {}, "");
+function Suggestions({ run, select, value, exclude }: {
+  run: ScreenProps["run"]; select(v: string): void; value: string; exclude?: string | null;
+}) {
+  const { data: platforms = commonPlatforms } = useRead<string[]>(run, "platforms", {}, "");
+  const data = platforms.filter(v => v !== exclude);
   const custom = data.filter(v => !commonPlatforms.includes(v));
-  const choices = [...custom.slice(-3), ...commonPlatforms].slice(0, 7);
+  const choices = [...custom.slice(-3), ...commonPlatforms.filter(v => v !== exclude)].slice(0, 7);
   return <>
     <datalist id="cs-platforms">{data.map(v => <option key={v} value={v} />)}</datalist>
     <div className="cs-suggestions">{choices.map(v => <button key={v} type="button"
@@ -35,7 +38,7 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
   const [title, setTitle] = useState(piece?.title ?? "");
   const [tag, setTag] = useState(piece?.tag ?? "");
   const [format, setFormat] = useState<Format>(piece?.format ?? "post");
-  const [platform, setPlatform] = useState(piece?.platform ?? "");
+  const [platform, setPlatform] = useState(action.kind === "copy" ? "" : piece?.platform ?? "");
   const [link, setLink] = useState(piece?.link ?? "");
   const [day, setDay] = useState(action.kind === "plan" ? action.day :
     (action.kind === "posted" ? piece?.postedDay : piece?.plannedDay) ?? today);
@@ -52,7 +55,8 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
   const channel = <label>Platform<input required pattern=".*\S.*" data-error="Choose a platform or type its name."
     list="cs-platforms" maxLength={50} placeholder="Choose or type a platform"
     value={platform} onChange={e => setPlatform(e.target.value)} /></label>;
-  const suggestions = <Suggestions run={run} select={setPlatform} value={platform} />;
+  const suggestions = <Suggestions run={run} select={setPlatform} value={platform}
+    exclude={action.kind === "copy" ? piece?.platform : undefined} />;
   const production = <div className="cs-fields">
     <label>Format<select value={format} onChange={e => setFormat(e.target.value as Format)}>
       {Object.entries(formats).map(([v, name]) => <option key={v} value={v}>{name}</option>)}
@@ -87,6 +91,14 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
       return <Editor {...editor} title="Develop idea" submit="Start piece" dirty={!!platform || format !== "post"}
         save={() => save({ command: "develop", ...target, platform, format })}>
         {heading}{production}{suggestions}
+      </Editor>;
+    case "copy":
+      return <Editor {...editor} title="Copy to another platform" submit="Create copy" dirty={!!platform}
+        save={() => save({ command: "copy", id: action.piece.id, version: action.script.version, platform })}>
+        <p className="cs-subject">{action.piece.title} · {action.piece.platform}</p>
+        {channel}{suggestions}
+        <p className="cs-hint">The copy starts in {action.piece.stage === "scripting" ? "Scripting" : "Ready"} with its own script.
+          Dates and links stay with the original.</p>
       </Editor>;
     case "script": {
       const restoring = !!action.previous;

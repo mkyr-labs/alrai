@@ -26,6 +26,7 @@ type Target = { id: string, version?: number }
 export type Change =
   | { command: 'idea', title: string, tag?: string }
   | { command: 'script-write', id: string, version: string, text: string }
+  | { command: 'copy', id: string, version: string, platform: string }
   | (Target & (
     | { command: 'edit', title?: string, tag?: string, format?: Format, platform?: string }
     | { command: 'develop', format: Format, platform: string }
@@ -76,6 +77,9 @@ export function summary(change: Change, before: Piece | undefined, after: Piece,
   switch (change.command) {
     case 'develop':
       return ['Develop idea', after.title, change.format.replace('-', ' '), after.platform].join(' · ')
+    case 'copy':
+      return ['Copy piece and current script', after.title, fromTo(before.platform, after.platform),
+        after.stage === 'ready' ? 'Ready to schedule' : 'Scripting'].join(' · ')
     case 'edit': {
       const details = [before.stage === 'idea' ? 'Edit idea' : 'Edit piece', before.title]
       if (before.title !== after.title) details.push('New title “' + after.title + '”')

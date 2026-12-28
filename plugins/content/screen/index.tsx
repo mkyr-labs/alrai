@@ -11,7 +11,7 @@ type View = "Ideas" | "Pipeline" | "Calendar" | "Trash";
 const saved = {
   idea: "Idea saved.", develop: "Piece started.", edit: "Changes saved.", schedule: "Schedule saved.",
   posted: "Posting details saved.", delete: "Moved to trash.", restore: "Restored.", stage: "Moved to ready.",
-  "script-write": "Script saved.",
+  "script-write": "Script saved.", copy: "Piece and script copied.",
 };
 
 export default function ContentStudio({ run, at, refresh, setNotice, setView, busy, change, Editor }: ScreenProps) {
@@ -84,7 +84,7 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
       throw error;
     });
     if (input.command === "idea") navigate("Ideas");
-    if (input.command === "develop") { navigate("Pipeline"); focus(result.id); }
+    if (input.command === "develop" || input.command === "copy") { navigate("Pipeline"); focus(result.id); }
     if (input.command === "delete") focus("");
     if (input.command === "edit") { search(""); setFilter(""); }
     if (input.command === "schedule" && active && active !== result.platform) setFilter("");

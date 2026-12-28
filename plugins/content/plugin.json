@@ -59,6 +59,16 @@
       },
       "required": ["id", "version", "format", "platform"]
     },
+    "copy": {
+      "description": "Copy a piece and its current script to another platform without any dates or link. Use the script version returned by script. A scripting copy stays in scripting. Other copies start ready.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "string", "description": "Script version from the latest script read" },
+        "platform": { "type": "string", "minLength": 1, "maxLength": 50 }
+      },
+      "required": ["id", "version", "platform"]
+    },
     "script": {
       "description": "Read the entire Markdown script and its current version for script-write.",
       "tool": true, "requiresApproval": false, "readOnly": true,

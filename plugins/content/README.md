@@ -8,6 +8,12 @@ Open **Content Studio** from the rail. In **Ideas**, capture a topic with **New 
 
 On a piece, use **Current script** to preview a previous version. **Restore version** opens it for review. **Save as current** keeps a copy of the draft it replaces. To undo a mistaken posting, choose **Undo posted status** on the piece. **Trash** lets you restore deleted ideas and pieces.
 
+Choose a day in **Calendar** to schedule a ready piece. A missed day shows **Overdue** until you change the schedule or record the post.
+
+Use **Copy to another platform** on a piece or run `alrai content copy ID --platform Instagram`. The copy has its own script, no dates and no link. Work in scripting stays in scripting. Other copies start ready to schedule. Editing one script leaves the other alone.
+
+If a script changed while you were writing, choose **See latest** to compare drafts. **Save mine as current** keeps the other draft in **Previous versions**. The dates there show when each draft was set aside.
+
 You can also ask for a change in chat. Review the proposed change under **Needs your OK**. Approve saves it and Cancel leaves your content unchanged.
 
 ## From idea to post

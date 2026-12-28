@@ -23,6 +23,7 @@ export type Step = keyof typeof stages;
 export type Action =
   | { kind: "idea" }
   | { kind: "plan"; day: string; ready: Piece[] }
+  | { kind: "copy"; piece: Piece; script: Script }
   | { kind: "edit" | "develop" | "delete" | "schedule" | "posted" | "unschedule" | "unpost"; piece: Piece }
   | { kind: "script"; piece: Piece; script: Script; text: string; previous?: number };
 export type Controls = {
