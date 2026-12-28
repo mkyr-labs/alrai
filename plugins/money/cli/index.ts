@@ -37,7 +37,11 @@ function line(item: Entry) {
 function output(result: Entry | Exported | Imported, json: boolean) {
   if (json) return JSON.stringify(result)
   if ('exported' in result) return `Saved ${result.exported} entries to ${result.path}`
-  if ('imported' in result) return `Imported ${result.imported}. Skipped ${duplicates(result.duplicates)}.`
+  if ('imported' in result) {
+    const count = result.skippedInTrash
+    const trash = count ? ` ${count} matched ${count === 1 ? 'an entry' : 'entries'} in Trash.` : ''
+    return `Imported ${result.imported}. Skipped ${duplicates(result.duplicates)}.` + trash
+  }
   return line(result)
 }
 

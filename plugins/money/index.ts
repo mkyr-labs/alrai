@@ -10,7 +10,7 @@ export { FormatQuestion, manifest }
 export type * from './engine/ledger.ts'
 export type { Change, Csv, Question, Request, Write }
 export type Preview = ReturnType<typeof preview>
-export type Imported = { imported: number, duplicates: number, ids?: string[] }
+export type Imported = { imported: number, duplicates: number, skippedInTrash?: number, ids?: string[] }
 export type Exported = { path: string, exported: number }
 type List = { command: 'list', trash?: boolean } & Period
 type Totals = { command: 'totals', by?: Group } & Period
@@ -114,7 +114,9 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
           if (!row.skip) ids.push(store.insert({ ...item, category: row.category }, source).id)
         })
         batch.remember()
-        return { imported: ids.length, duplicates: result.skipped, ...(change.review ? { ids } : {}) }
+        const skippedInTrash = result.rows.filter(row => row.skip && row.match?.trashed).length
+        return { imported: ids.length, duplicates: result.skipped,
+          ...(skippedInTrash ? { skippedInTrash } : {}), ...(change.review ? { ids } : {}) }
       },
     }
   }
