@@ -41,8 +41,10 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
   const [format, setFormat] = useState<Format>(piece?.format ?? "post");
   const [platform, setPlatform] = useState(action.kind === "copy" ? "" : piece?.platform ?? "");
   const [link, setLink] = useState(piece?.link ?? "");
-  const [day, setDay] = useState(action.kind === "plan" ? action.day :
-    (action.kind === "posted" ? piece?.postedDay : piece?.plannedDay) ?? today);
+  const initialDay = action.kind === "plan" ? action.day
+    : action.kind === "posted" ? piece?.postedDay ?? today
+    : piece?.plannedDay && piece.plannedDay >= today ? piece.plannedDay : today;
+  const [day, setDay] = useState(initialDay);
   const [text, setText] = useState(action.kind === "script" ? action.text : "");
   const [latest, setLatest] = useState<Script>();
   const [reviewing, review] = useState(false);
@@ -155,9 +157,9 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
         <p className="cs-hint">This adds the piece to your calendar. You’ll publish it yourself.</p>
       </Editor>;
     case "schedule": {
-      const changed = day !== (action.piece.plannedDay ?? today) || platform !== action.piece.platform;
+      const platformChanged = platform !== action.piece.platform;
       return <Editor {...editor} title={action.piece.plannedDay ? "Edit schedule" : "Schedule piece"} submit="Save schedule"
-        dirty={changed} disabled={busy || past || (!!action.piece.plannedDay && !changed)}
+        dirty={day !== initialDay || platformChanged} disabled={busy || past || (day === action.piece.plannedDay && !platformChanged)}
         save={() => save({ command: "schedule", ...target, day, platform })}>
         {heading}<div className="cs-fields">{date}{channel}</div>{suggestions}
         <p className="cs-hint">This adds the piece to your calendar. You’ll publish it yourself.</p>
