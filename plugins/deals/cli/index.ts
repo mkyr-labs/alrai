@@ -1,38 +1,100 @@
-import { deals, manifest, type Input } from '../index.ts'
+import { localDay } from '@alrai/kit'
+import {
+  amount, cliCommand, manifest, type ClientDetail, type ClientRow, type Deal, type DealRow,
+  type Entry, type Group, type Input, type Interaction, type Request,
+} from '../index.ts'
 
 export const help = `alrai deals client-add "name" [--kind person|company] [--email address] [--phone number] [--notes "text"]
-alrai deals clients ["name"] | client ID`
+alrai deals clients ["name"] | client ID | client-edit ID [--name "name"] [contact options]
+alrai deals add "title" --client ID --value 1500.00 --currency USD [--stage lead] [--deliver-by DATE] [--payment-due DATE] [--follow-up DATE]
+alrai deals pipeline | move ID lead|talking|agreed|delivering|delivered|paid|lost
+alrai deals edit ID [--title "title"] [--value amount --currency code] [date options]
+alrai deals log CLIENT "note" | follow-up ID DATE|clear | due
+alrai deals delete DEAL-OR-LOG --confirm | client-delete ID --confirm | trash | restore ID
+alrai deals export | overview [CLIENT] | pending | approve ID | cancel ID
+Use YYYY-MM-DD or clear for dates. Add --version NUMBER to check an edit against a previous read.`
 
-const positions: Record<Input['command'], string[]> = {
-  'client-add': ['name'], clients: ['query'], client: ['id'],
+type Command = Exclude<Input['command'], 'propose'>
+const positions: Record<Command, string[]> = {
+  'client-add': ['name'], 'client-edit': ['id'], 'client-delete': ['id'], clients: ['query'], client: ['id'],
+  add: ['title'], edit: ['id'], move: ['id', 'stage'], 'follow-up': ['id', 'day'], log: ['client', 'note'],
+  pipeline: [], due: [], overview: ['client'], delete: ['id'], trash: [], restore: ['id'], export: [],
+  pending: [], approve: ['id'], cancel: ['id'],
 }
 
 function parse(command: string, args: string[]): Input {
   if (!Object.hasOwn(positions, command)) throw new Error(help)
-  const name = command as Input['command']
+  const name = command as Command
   const keys = positions[name]
   const spec = manifest.commands[name]
   const flags = new Map(Object.keys(spec.arguments).filter(key => !keys.includes(key))
     .map(key => ['--' + key.replace(/[A-Z]/g, c => '-' + c.toLowerCase()), key]))
-  const fields: Record<string, string> = {}
+  const fields: Record<string, string | number> = {}
   let index = 0
+  if (name === 'delete' || name === 'client-delete') {
+    const confirm = args.indexOf('--confirm')
+    if (confirm < 0) throw new Error('Check the record and add --confirm to move it to the trash.')
+    args.splice(confirm, 1)
+  }
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!
     const flag = arg.startsWith('--')
     const key = flag ? flags.get(arg) : keys[index++]
     const value = flag ? args[++i] : arg
     if (!key || Object.hasOwn(fields, key) || value === undefined || value.startsWith('--')) throw new Error(help)
-    fields[key] = value
+    if (key === 'version' && !/^[1-9]\d*$/.test(value)) throw new Error('Give the version number from the last read.')
+    const clear = value === 'clear' && ['day', 'deliverBy', 'paymentDue', 'followUp'].includes(key)
+    fields[key] = key === 'version' ? Number(value) : clear ? '' : value
   }
-  if (spec.required.some(key => !Object.hasOwn(fields, key))) throw new Error(help)
+  if (spec.required.some(key => key !== 'version' && !Object.hasOwn(fields, key))) throw new Error(help)
   return { command: name, ...fields } as Input
+}
+
+function clientLine(c: ClientRow) {
+  return [c.name, c.kind, c.id].filter(Boolean).join('  ')
+}
+
+function dealLine(d: Deal | DealRow) {
+  return [d.title, 'clientName' in d && d.clientName, amount(d), d.stage, d.deliverBy && 'Deliver by ' + d.deliverBy,
+    d.paymentDue && 'Payment due ' + d.paymentDue, d.followUp && 'Follow up ' + d.followUp, d.id].filter(Boolean).join('  ')
+}
+
+function noteLine(note: Interaction) {
+  return [localDay(note.createdAt), note.note, note.id].join('  ')
+}
+
+function line(row: Entry) {
+  return ('name' in row ? clientLine(row) : 'title' in row ? dealLine(row) : noteLine(row))
+}
+
+function detail(c: ClientDetail) {
+  return [clientLine(c), c.email, c.phone, c.notes, 'Deals', ...c.deals.map(dealLine),
+    !c.deals.length && 'No deals yet.', 'Timeline', ...c.timeline.map(noteLine),
+    !c.timeline.length && 'No interactions yet.'].filter(Boolean).join('\n')
+}
+
+function groupLines(groups: Group[]) {
+  return groups.filter(g => g.deals.length).map(g =>
+    [g.stage + '  ' + g.totals.map(amount).join(' · '), ...g.deals.map(d => '  ' + dealLine(d))].join('\n')
+  ).join('\n') || 'No deals yet.'
 }
 
 export function runDeals(home: string, args: string[], json: boolean) {
   const [command, ...rest] = args
   if (!command || command === '--help' || command === 'help') return json ? JSON.stringify({ help }) : help
-  const result = deals(home, parse(command, rest))
-  if (json) return JSON.stringify(result)
-  if (Array.isArray(result)) return result.map(c => [c.name, c.kind, c.id].filter(Boolean).join('  ')).join('\n') || 'No clients found.'
-  return [result.name, result.kind, result.id, result.email, result.phone, result.notes].filter(Boolean).join('  ')
+  const result = cliCommand(home, parse(command, rest))
+  if (json || command === 'overview') return JSON.stringify(result)
+  if (Array.isArray(result)) {
+    if (command === 'clients') return (result as ClientRow[]).map(clientLine).join('\n') || 'No clients found.'
+    if (command === 'pipeline') return groupLines(result as Group[])
+    if (command === 'pending') return (result as Request[]).map(r => r.id + '  ' + r.summary).join('\n') || 'No changes waiting.'
+    return (result as Entry[]).map(line).join('\n') || 'The trash is empty.'
+  }
+  if (command === 'client') return detail(result as ClientDetail)
+  if ('deals' in result && result.deals) return result.deals.map(d =>
+    (d.followUp < result.today ? 'Overdue  ' : 'Today  ') + dealLine(d)).join('\n') || 'No follow-ups due.'
+  if ('file' in result) return 'Saved ' + result.count + ' deals to ' + result.file
+  if ('cancelled' in result) return 'Cancelled.'
+  if ('version' in result) return (result.deletedAt ? 'Moved to trash  ' : '') + line(result)
+  return JSON.stringify(result)
 }
