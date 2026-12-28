@@ -5,8 +5,7 @@ import type { Turn } from './sessions.ts'
 import { locate, substitute } from './statements.ts'
 import { period, selectVersions } from './dates.ts'
 import { currencyFor, measureText } from './money.ts'
-
-const filler = new Set('a an and are as at be by can do does for from has he her his how i in is it me my of on or our she that the their them they this to was we what when where which who with you'.split(' '))
+import { filler } from './items.ts'
 
 export function recall(memory: Memory, question: string, budget: number, related?: Related, history: Pick<Turn, 'user' | 'answer'>[] = [], day?: string) {
   const result: Context = { profile: [], pages: [], facts: [], episodes: [], corrections: [] }

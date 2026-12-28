@@ -1,5 +1,7 @@
 import { localDay, terms } from '@alrai/kit'
 import { paymentDay, period, supportedDay } from './dates.ts'
+import { itemWords } from './items.ts'
+import { correctedTime } from './statements.ts'
 import { currencies, display, minor, numbers } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
@@ -35,6 +37,31 @@ function quantityIn(quote: string, label: string) {
   if (quoted(quote, spelled) || count === 1 && /\ban?\b/i.test(quote)) return count
 }
 
+// An incomplete transfer is evidence only for the same item. A receipt
+// with its own time or a new payment statement must keep its own date.
+function openReceipt(item: Observation, input: Source) {
+  const { quote, person, flow, replaces } = item
+  if (/\b(?:just|now|today|gerade|heute)\b/i.test(input.singlePayment ? input.message : quote)) return
+  const dated = item.when && quoted(quote, item.when) && period(item.when, input.at, true)?.from
+  const followup = input.correction || dated || /\b(?:was|were|war|waren)\b/i.test(quote)
+  const candidates = input.context.facts.flatMap(f => {
+    const linked = f.id === replaces
+    if (f.kind !== 'event' || f.amount || dated && localDay(f.validFrom) !== dated ||
+        f.flow !== flow && !(linked && input.correction && !f.flow)) return []
+    if (f.person && person && !quoted(f.person, person) && !quoted(person, f.person)) return []
+    const omit = [f.person, person, ...currencies(quote)].join(' ')
+    const words = itemWords(quote, omit)
+    const source = itemWords(f.text, omit)
+    // An amount-only answer can rely on the explicit open receipt ID.
+    if (!words.length && linked && f.flow) return [{ f, score: 1 }]
+    if (!followup || f.person && !quoted(quote, f.person) && !(person && quoted(quote, person))) return []
+    const score = words.filter(w => source.includes(w)).length
+    return score && (score >= 2 || score === words.length || score === source.length) ? [{ f, score }] : []
+  }).sort((a, b) => b.score - a.score)
+  const best = candidates[0]
+  if (best && best.score !== candidates[1]?.score) return { ...best.f, flow }
+}
+
 // Interpretation belongs to the provider. Validate evidence independently
 // before any inferred value can reach a proposal or a payment list.
 export function ground(item: Observation, input: Source) {
@@ -45,17 +72,8 @@ export function ground(item: Observation, input: Source) {
   let transfer = item.action === 'add' ? undefined : context.facts.find(f =>
     f.flow &&
     (item.replaces ? f.id === item.replaces : input.correction && item.oldLine && f.text === item.oldLine))
-  // A dated payment with an unknown amount is an event carrying its
-  // direction. A later receipt can complete it even across sessions.
-  if (!transfer && item.kind === 'payment' && item.amount) {
-    const dated = item.when && quoted(item.quote, item.when) && period(item.when, at, true)?.from
-    const candidates = context.facts.filter(f => f.kind === 'event' && (!dated || localDay(f.validFrom) === dated) &&
-      (f.flow === item.flow || !f.flow && input.correction && f.id === item.replaces) &&
-      (f.person && quoted(item.quote, f.person) || item.person && quoted(f.text, item.person)) &&
-      terms(item.quote).filter(w => w.length >= 4 && quoted(f.text, w)).length >= 2)
-    // Older incomplete events have no flow. Require their explicit ID
-    // as well as a matching party and description before completing one.
-    if (candidates.length === 1) transfer = { ...candidates[0]!, flow: item.flow }
+  if (item.kind === 'payment' && item.amount && (!transfer || transfer.kind === 'event')) {
+    transfer = openReceipt(item, input)
   }
   if (transfer && item.kind === 'detail' && (item.amount || item.action === 'remove')) {
     item.kind = 'payment'
@@ -236,9 +254,9 @@ export function ground(item: Observation, input: Source) {
   const source = new Set(words(item.quote).split(' '))
   const related = words(item.text).split(' ').some(w => source.has(w) && (w.length > 3 || /\d/.test(w)))
   const differs = (a: typeof values, b: typeof values) => a.some(n => !b.some(v => n.unit === v.unit && n.amount === v.amount))
-  const clocks = item.quote.match(/\b\d{1,2}:\d{2}\b/g)
-  const correctedTime = clocks?.length === 2 && clocks.some(time => item.text.includes(time)) && evidence.length === 4
-  if (item.text.length > item.quote.length * 2 + 60 || !related || (!monetary && !correctedTime && differs(evidence, values)) || differs(values, evidence) ||
+  const clockChange = !monetary && correctedTime(item.quote, item.text) !== undefined
+  if (item.text.length > item.quote.length * 2 + 60 || !related ||
+      !clockChange && (!monetary && differs(evidence, values) || differs(values, evidence)) ||
       currencies(item.text).some(u => u !== item.currency && !supplied.includes(u)) ||
       (item.amount && !values.some(n => n.amount === item.amount))) item.text = isPayment && short && input.singleFact ? message : item.quote
   if ((item.kind === 'rate' || item.kind === 'percent') && prior?.amount &&

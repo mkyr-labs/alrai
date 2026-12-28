@@ -4,9 +4,9 @@ import { Lookup, database, id, label, localDay, mapPath, now, pages, pathIn, rea
 import { append, sessions, turns, type Turn } from './sessions.ts'
 import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
-import { changedDay, changedTime, matchStatement, substitute } from './statements.ts'
+import { changedDay, changedTime, hasTime, matchStatement, singleTime, substitute } from './statements.ts'
 import { datedLine, midnight } from './dates.ts'
-import { answerFromMemory, currencies, currencyFor, measureText, sameAmount } from './money.ts'
+import { answerFromMemory, currencies, currencyFor, measureText, sameAmount, unknownPrice } from './money.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
@@ -14,7 +14,7 @@ export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
-export { answerFromMemory, currencies, currencyFor, financeNotice, measureText, possibleTotal, verifyAmount } from './money.ts'
+export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, moneyQuestion, possibleTotal, verifyAmount } from './money.ts'
 export { period, lookupText, dayReply } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
@@ -219,8 +219,8 @@ export class Memory {
       // The member, the transcript and Forget must see the same inputs.
       const query = notes.query
       if (!notes.paymentIssue && query && query.operation !== 'remember' && query.operation !== 'recall') {
-        const result = answerFromMemory(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()))
-        if (result) {
+        const result = answerFromMemory(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()), map)
+        if (result && result.answer !== unknownPrice) {
           turn.answer = result.answer
           notes.usedFacts = result.ids
           turn.links = [...new Set([...turn.links, ...result.ids.map(ref => 'memory:' + ref)])]
@@ -255,6 +255,14 @@ export class Memory {
     const end = item.validUntil ? midnight(item.validUntil) : null
     const all = this.facts(true)
     const payment = item.kind === 'payment' || item.kind === 'undated'
+    // Schedule changes require a matching Map statement and approval.
+    // A guessed ID/key must never retire another rule on its own.
+    const schedule = !payment && ['detail', 'preference', 'pattern'].includes(item.kind) &&
+      item.action !== 'remove' && hasTime(item.text)
+    if (schedule && item.action !== 'none') {
+      item.replaces = item.oldLine = ''
+      item.action = 'add'
+    }
     const current = all.filter(f => f.about === about && (!f.validUntil || !payment && f.validUntil > start))
     const target = current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id) &&
       ((!!f.flow || f.kind === 'payment' || f.kind === 'undated') === payment || payment && f.kind === 'event'))
@@ -272,9 +280,7 @@ export class Memory {
     const receipt = item.kind === 'payment' && !target ? all.find(f => f.kind === 'payment' && !f.validUntil &&
       f.flow === item.flow && f.amount === item.amount && localDay(f.validFrom) === localDay(start) &&
       f.currency === item.currency && f.person && item.person && normalize(f.person) === normalize(item.person)) : undefined
-    const clock = !payment && ['detail', 'preference', 'pattern'].includes(item.kind)
-      ? changedTime(current.filter(f => !f.flow).map(f => f.text).join('\n'), turn.user, item.text) : undefined
-    const prior = target ?? receipt ?? current.find(f => clock && f.text === clock) ??
+    const prior = target ?? receipt ??
       current.find(f => !payment && f.kind === item.kind && normalize(f.text) === normalize(item.text)) ??
       (change || payment || same?.kind === item.kind && same.amount && item.amount ? same : undefined)
     if (prior && !(payment && change) && (normalize(prior.text) === normalize(item.text) || payment && additional ||
@@ -308,7 +314,7 @@ export class Memory {
 
     // Keep incidental events in the timeline without asking the member
     // to maintain a Map page for each observation.
-    if (item.kind === 'undated' || item.action === 'none' || !prior &&
+    if (item.kind === 'undated' || item.action === 'none' || !schedule && !prior &&
         (item.kind === 'event' || item.kind === 'pattern' || item.kind === 'currency')) return next
     const page = map.find(p => p.address === about)
     const body = page?.text ?? ''
@@ -316,12 +322,17 @@ export class Memory {
     // An unverified paragraph or compound sentence is never a safe replacement target.
     const simple = item.oldLine.length <= 240 && !/[,;|]/.test(item.oldLine)
     if (matchStatement(body, [item.text])) return next
+    if (schedule) {
+      const before = changedTime(body, turn.user, item.text)
+      this.propose(next, before ? 'change' : 'add', before ?? '', item.reason, false)
+      return next
+    }
     const mapOnly = !prior && !current.some(f => f.key === normalize(item.key))
     const protectedLine = !payment && all.some(f => f.flow && f.about === about &&
       matchStatement(f.text, [item.oldLine]))
     const old = matchStatement(body, [original, prior?.text, simple && !protectedLine ? item.oldLine : '']) ??
       (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
-        ? changedDay(body, item.text) ?? (!payment && changedTime(body, turn.user, item.text)) : undefined)
+        ? changedDay(body, item.text) : undefined)
     if (item.action === 'remove' && !old) return next
     const reason = item.reason.trim() || 'The member gave an updated detail.'
     const dated = prior && effective > at && item.action !== 'remove'
@@ -375,6 +386,11 @@ export class Memory {
         text = substitute(old, s.beforeText, after)
       }
       writePage(this.home, s.about, text)
+      if (s.action === 'change' && !s.correction && singleTime(s.beforeText) !== undefined) {
+        const prior = this.facts().filter(f => f.about === s.about && f.id !== s.fact && !f.flow &&
+          matchStatement(s.beforeText, [f.text]))
+        if (prior.length === 1) this.replace(prior[0]!.id, s.fact, now(this.home))
+      }
       if (edited !== undefined && after) {
         const fact = this.facts(true).find(f => f.id === s.fact)!
         const keep = (fact.kind === 'payment' || fact.kind === 'rate') && sameAmount(fact, after)

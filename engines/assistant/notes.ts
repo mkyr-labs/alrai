@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { currencies, dayReply, ground, measureText, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { dayReply, ground, measureText, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -44,12 +44,23 @@ interface Input {
   currency: string
   knownCurrencies: ReadonlySet<string>
   currencyTarget?: Context['facts'][number]
-  social?: boolean
+  unit?: string
   message: string
 }
 
 function line(value: unknown, limit = 600) {
   return typeof value === 'string' && value.length <= limit && !/[\r\n\0]/.test(value) ? value.trim() : ''
+}
+
+// Some older classifiers turn acknowledgements into preferences. Check
+// the whole quote, never discard another clause because of the reply.
+function acknowledgement(quote: string) {
+  const text = quote.toLowerCase().replace(/[\p{P}\p{S}\s]+$/u, '').trim()
+  const thanks = text.match(/^(?:thanks|thank you|ty|cheers|danke)\b[!,\s]*(.*)$/u)
+  if (!thanks) return /^(?:haha )?love it$/.test(text)
+  const rest = thanks[1]!
+  return !rest || /^for \w+ing [\p{L} ]*(?:this|that|it)$/u.test(rest) ||
+    /^(?:that (?:helps|worked)|(?:that was|you['’]re|you are|du bist) (?:the )?(?:best|great|perfect|super|helpful))$/.test(rest)
 }
 
 // Keep provider transport out of the store. A later tool can pass the same
@@ -59,10 +70,8 @@ export function parseNotes(data: Partial<Query> & {
 }, input: Input): Notes {
   if (sensitive(input.message) || data?.type === 'secret') return { facts: [], summary: '', secret: true }
   if (!Array.isArray(data?.facts)) throw new Error('Invalid memory response.')
-  if ((input.social || data.type === 'social') && data.facts.every(f =>
-    !f?.amount && !f?.role && !f?.replaces && ['detail', 'preference', 'pattern', 'event'].includes(line(f?.kind)))) {
-    return { facts: [], summary: '' }
-  }
+  data.facts = data.facts.filter(f => !acknowledgement(line(f?.quote)))
+  if (data.type === 'social' && data.facts.length) data.type = 'statement'
   const resolve = (ref: string) => input.context.facts[Number(ref) - 1]?.id ?? ref
   const transfers = data.facts.filter(f => ['income', 'expense', 'refund', 'return'].includes(line(f?.kind)))
   const record = data.type ? ['mixed', 'statement', 'correction'].includes(data.type) :
@@ -83,7 +92,7 @@ export function parseNotes(data: Partial<Query> & {
   }
   const previous = input.currencyTarget
   if (previous && previous.amount && !previous.currency) {
-    const code = currencies(input.message.trim().toUpperCase())[0]
+    const code = input.unit
     if (code) {
       notes.facts.push({ ...previous, currency: code, validFrom: localDay(previous.validFrom), validUntil: '',
         text: measureText(previous, code), quote: input.message, action: 'change', replaces: previous.id,
@@ -214,8 +223,8 @@ export function parseNotes(data: Partial<Query> & {
 
 export async function extract(ai: Provider, input: Input, signal?: AbortSignal) {
   const { today, context, message, recent, currency } = input
-  const known = context.facts.map(({ about, key, kind, text, flow, validFrom, amount }, i) =>
-    ({ id: String(i + 1), about, key: flow ? '' : key, kind, flow, text,
+  const known = context.facts.map(({ about, key, kind, text, person, flow, validFrom, amount }, i) =>
+    ({ id: String(i + 1), about, key: flow ? '' : key, kind, flow, person, text,
       day: flow && kind !== 'undated' ? localDay(validFrom) : undefined,
       ...(flow === 'income' && amount?.startsWith('-') && { returned: true }) }))
   const data = { today, currency, pages: context.pages, known, recent: recent.slice(-3), message }

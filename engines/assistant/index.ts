@@ -1,6 +1,6 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { answerFromMemory, currencies, currencyFor, financeNotice, lookupText, Memory, period, possibleTotal, quoted, verifyAmount,
+import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, lookupText, Memory, moneyQuestion, period, possibleTotal, quoted, verifyAmount,
   type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, safeReply } from './replies.ts'
@@ -36,6 +36,7 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
   const descriptions = facts.filter(f => f.flow || f.kind === 'event').map(f => f.text)
   const calendar = payments ? lookupText(question, descriptions) : question
   const range = period(calendar, at, payments)
+  if (calendar !== question && !range) query.period = ''
   const phrase = payments && query.period
   const verified = phrase && quoted(question, phrase) ? period(phrase, at, true) : undefined
   // A normalized model label (e.g. "Q1 2027") may not be a verbatim
@@ -47,7 +48,7 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
 // The reply call picks the lookup. Resolve IDs only against the facts
 // that call actually saw, before the independent extraction can reorder them.
 function lookupCommand(draft: string, request: string, context: Context): Query | undefined {
-  const command = draft.match(/^\[(INCOME|EXPENSE|PRICE)\]\s*(.*)$/s)
+  const command = draft.match(/\[(INCOME|EXPENSE|PRICE)\]\s*(\{[^{}]*\})?/s)
   if (!command) return
   const operation = command[1] === 'PRICE' ? 'rate' : command[1] === 'INCOME' ? 'income' : 'expense'
   const query: Query = { operation, request }
@@ -83,35 +84,31 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     if (!context.facts.some(known => known.id === f.id)) context.facts.push(f)
   }
   const knownCurrencies = new Set(facts.flatMap(f => f.currency ? [f.currency] : []))
-  const currencyTargets = /^(?:[A-Z]{3}|gbp|usd|eur|chf|[£€$])$/.test(message.trim()) ? facts.filter(f =>
-    f.kind === 'payment' && !f.currency && history.some(t => t.id === f.turn)) : []
-  const currencyTarget = currencyTargets.length === 1 ? currencyTargets[0] : undefined
+  const currencyTargets = facts.filter(f => f.kind === 'payment' && !f.currency && history.some(t => t.id === f.turn))
+  const unit = currencyTargets.length === 1 ? currencyReply(message, knownCurrencies) : undefined
+  const currencyTarget = unit ? currencyTargets[0] : undefined
   if (currencyTarget && !context.facts.some(f => f.id === currencyTarget.id)) context.facts.push(currencyTarget)
   const signal = options?.signal
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const turnId = id('t')
   const { draft, ran } = await reply(ai, prompt, name, turnId, signal, privateInput ? undefined : options?.tools)
   const privateTurn = privateInput || sensitive(draft)
-  const marker = draft.trim()
-  // Require a social response as well as a short acknowledgement for
-  // older providers which don't yet return the dedicated marker.
-  const social = !ran && !/[\d?？]/.test(message) && (marker.startsWith('[SOCIAL]') ||
-    /^(?:thanks?\b|thank you\b|ty\b)/i.test(message.trim()) &&
-    /^(?:you(?:'re|’re| are) welcome|anytime)\b/i.test(marker) && terms(message).length <= 8 && !/[.!;]\s+\p{L}/u.test(message))
-  const input = { at, today, context, recent, message, currency, pending, knownCurrencies, currencyTarget, social }
-  const lookup = !ran && !privateTurn ? lookupCommand(marker, message, context) : undefined
-  const checkFigure = /[?？]/.test(message) && /\d/.test(draft) && currencies(draft).length
-  const versions = !ran && !privateTurn && (lookup || checkFigure) ? memory.evidence(memory.mapPages()) : []
+  const marker = draft.includes('[STATUS]') ? '[STATUS]' : draft.trim()
+  const input = { at, today, context, recent, message, currency, pending, knownCurrencies, currencyTarget, unit }
+  const lookup = !privateTurn ? lookupCommand(marker, message, context) : undefined
+  const checkFigure = !ran && !privateTurn && moneyQuestion(message) && /\d/.test(draft) && currencies(draft).length
+  const pages = lookup || checkFigure ? memory.mapPages() : []
+  const versions = lookup || checkFigure ? memory.evidence(pages) : []
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
-    marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/^\[SOCIAL\]\s*/, ''))
+    marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[SOCIAL\]\s*/g, ''))
   if (lookup) {
     const clarification = prepareQuery(lookup, facts, recent, at)
-    const result = clarification ? undefined : answerFromMemory(lookup, versions, at, message, currency)
+    const result = clarification ? undefined : answerFromMemory(lookup, versions, at, message, currency, pages)
     answer = clarification ?? result?.answer ?? financeNotice
     const known = new Set(context.facts.map(f => f.id))
     for (const f of versions) if (!known.has(f.id) && result?.ids.includes(f.id)) context.facts.push(f)
   } else if (versions.length) {
-    answer = verifyAmount(message, draft, versions, at) ??
+    answer = verifyAmount(message, draft, versions, at, pages) ??
       (possibleTotal(message, draft, context.facts, at) ? financeNotice : answer)
   }
   signal?.throwIfAborted()
@@ -126,7 +123,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }
   // Keep the member's new facts, but don't replace a plugin answer with a memory lookup.
-  if (ran || lookup?.operation === 'rate') delete notes.query
+  if (ran || lookup?.operation === 'rate' || notes.query?.operation === 'rate' && checkFigure) delete notes.query
   const query = notes.query
   if (query && lookup) {
     query.operation = lookup.operation

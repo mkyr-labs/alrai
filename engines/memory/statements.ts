@@ -39,20 +39,47 @@ export function changedDay(text: string, next: string) {
   if (matches.length === 1) return matches[0]!.source
 }
 
-// Match a correction quoting both clock times against a single rule.
-// Never select a line on the strength of the old time alone.
+// Compare wall times independently of spelling. Keep the member's
+// original spelling for the proposed line.
+const clock = /\b(?:([01]?\d|2[0-3])(?::([0-5]\d)|h([0-5]\d)?)|(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])m)\b/gi
+
+function times(text: string) {
+  return [...text.matchAll(clock)].map(m => ({
+    minute: 60 * (m[1] ? Number(m[1]) : Number(m[4]) % 12 + (m[6]?.toLowerCase() === 'p' ? 12 : 0)) +
+      Number(m[2] || m[3] || m[5] || 0),
+    before: text.slice(0, m.index)
+  }))
+}
+
+export function singleTime(text: string) {
+  const values = times(text)
+  return values.length === 1 ? values[0]!.minute : undefined
+}
+
+export function hasTime(text: string) {
+  return times(text).length > 0
+}
+
+export function correctedTime(message: string, next: string) {
+  const [a, b, extra] = times(message)
+  if (!a || !b || extra || a.minute === b.minute || /\d/.test(message.replace(clock, '') + next.replace(clock, ''))) return
+  const forward = /\bfrom\s*$/i.test(a.before) && /\bto\s*$/i.test(b.before)
+  const reverse = /\b(?:not|instead of)\s*$/i.test(b.before)
+  if (forward && singleTime(next) === b.minute) return a.minute
+  if (reverse && singleTime(next) === a.minute) return b.minute
+}
+
+// Only propose changing a unique rule with the same subject. A second
+// platform, weekday or time in the message is not itself a correction.
 export function changedTime(text: string, message: string, next: string) {
-  const clock = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g
-  const times = message.match(clock)
-  if (times?.length !== 2 || times[0] === times[1]) return
-  const words = (s: string): string[] => key(s).replace(clock, '').match(/\p{L}+/gu) ?? []
+  const old = correctedTime(message, next)
+  if (old === undefined && (singleTime(message) === undefined || !/\bfrom now on\b/i.test(message))) return
+  const subject = (line: string) => key(line).replace(clock, '').replace(/\s+/g, ' ').trim()
+  const target = subject(next)
+  if (!target || singleTime(next) === undefined) return
   const matches = statements(text).filter(({ source }) => {
-    const old = source.match(clock)
-    if (old?.length !== 1 || !times.includes(old[0]!)) return false
-    const fresh = times.find(t => t !== old[0])!
-    if (!next.includes(fresh)) return false
-    const subject = words(source)
-    return subject.length && subject.every(w => words(message).includes(w) || words(next).includes(w))
+    const time = singleTime(source)
+    return time !== undefined && (old === undefined || time === old) && subject(source) === target
   })
   return matches.length === 1 ? matches[0]!.source : undefined
 }

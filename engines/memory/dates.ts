@@ -36,13 +36,18 @@ function exact(year: number, month: number, day: number) {
 // requested dates are unclear. No period at all is a different case.
 const season = /\b(?:spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu
 
-// A calendar word can belong to a description such as "Saturday shoot".
-// Strip it only when the same phrase identifies a stored item.
+// Keep explicit seasonal ranges ambiguous, but don't treat a seasonal
+// name as a date constraint. Weekdays can also be part of an item name.
 export function lookupText(text: string, descriptions: string[]) {
-  return text.replace(/\p{L}+(?=\s+\p{L}+)/gu, (word, i) => {
-    if (!season.test(word) && !weekdays.has(word.toLowerCase())) return word
-    const phrase = text.slice(i).match(/^\p{L}+\s+\p{L}+/u)![0].toLowerCase()
-    return descriptions.some(line => line.toLowerCase().includes(phrase)) ? '' : word
+  return text.replace(/\p{L}+/gu, (word, i) => {
+    const before = text.slice(0, i)
+    const after = text.slice(i + word.length)
+    if (season.test(word)) return /\b(?:in|last|this|im|letzten|diesem)\s+$/i.test(before) ||
+      /^\s+\d{4}\b/.test(after) ? word : ''
+    if (!weekdays.has(word.toLowerCase())) return word
+    const phrase = text.slice(i).match(/^\p{L}+\s+\p{L}+/u)?.[0].toLowerCase()
+    return phrase && (descriptions.some(line => line.toLowerCase().includes(phrase)) ||
+      !/\b(?:on|last|this|am)\s+$/i.test(before)) ? '' : word
   })
 }
 
