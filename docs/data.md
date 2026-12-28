@@ -34,6 +34,10 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 - **Plugin tables** belong in one SQLite file per data owner. A row has a stable address, a type, a Map area and optional links. CSV is the interchange format for spreadsheet exports. Each plugin supplies its own records through its commands. It never opens another plugin's database. Adding structure to existing pages is a later member-approved operation.
 - **The shared lookup** in `.index/lookup.sqlite` can be removed while Alrai is closed. It contains searchable copies of titles, text, addresses, relative source paths and edges, including previous facts marked as replaced. It is never the only copy. Back up the source folders together while Alrai is closed.
 
+## Daily brief
+
+`alrai brief today` saves one local-day snapshot in `brief/YYYY-MM-DD.md`. The plugin keeps settings, pending requests and the history of saved dates in `brief/brief.sqlite`. It reads Planner and other plugins only through declared read-only commands. Memory supplies yesterday's new facts and its pending count without refreshing the Map or index. Saved pages keep their text even if a source changes or a fact is forgotten. See [Daily brief](../plugins/brief/README.md).
+
 ## Addresses and links
 
 Addresses start with their owner, for example `map:business/clients/pit`, `memory:f123` or `chat:s45`. Use lower-case Map filenames with hyphens between words. A short Markdown header has a plain title and a JSON array of addresses. The filename determines the address. A page may also use inline links.
