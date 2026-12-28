@@ -530,6 +530,7 @@ export class Memory {
   private settle(turn: Turn, notes: Notes) {
     const choices = notes.confirmations
     if (!choices?.length) return
+    const separateAnswer = !notes.facts.length || itemWords(turn.user, notes.facts.map(f => f.quote).join(' ')).length > 0
     let reminder = false
     for (const s of this.confirmations(turn.session)) {
       let choice = choices.find(c => c.id === s.id)?.decision
@@ -538,11 +539,11 @@ export class Memory {
       // setting confirmation on the open question.
       const prior = this.candidate(s)
       const day = localDay(prior.validFrom)
-      // A counted receipt stays counted once if the whole message is
-      // already explained by another fact. A separate answer can still
-      // accompany a fact, or explicitly restate this receipt as new.
-      if (choice === 'new' && notes.facts.some(f => quoted(f.quote, turn.user) &&
-          (f.intent === 'repeat' || f.intent === 'same' || !sameReceipt(prior, f, day)))) choice = 'unclear'
+      // When all the words belong to other facts, a "new" label has
+      // no independent answer behind it. The receipt itself can still
+      // be restated as new.
+      if (choice === 'new' && !separateAnswer && !notes.facts.some(f =>
+          f.intent !== 'repeat' && f.intent !== 'same' && sameReceipt(prior, f, day))) choice = 'unclear'
       if (choice === 'unclear' && s.status === 'unclear' && notes.facts.some(f =>
         f.intent === 'same' && (!f.replaces || f.replaces === s.fact) && f.person === prior.person &&
         f.currency === prior.currency && f.validFrom === day && sameReceipt(prior, f, day))) choice = 'same'

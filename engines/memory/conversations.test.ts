@@ -3654,7 +3654,7 @@ const hannahReturn = 'refunded one class seat, 45, to Hannah Brooks, she cancell
 const returnedSeat = () => fact(hannahReturn, '45', 'Hannah Brooks', 'return', '', {
   action: 'new', quantity: '1', about: 'map:business/finance/refunds', text: 'I refunded Hannah Brooks 45 for one cancelled class seat.' })
 
-replay('Amara repeats and unrelated confirmations', 6, async (t, check) => {
+replay('Amara repeats and unrelated confirmations', 8, async (t, check) => {
   const { memory, page, send } = trial(t)
   page('business/classes', 'Cooking classes. class seat 45. Kitchen in Peckham, max 8 seats.')
   const party = { operation: 'income', scope: 'party', language: 'en' }
@@ -3672,14 +3672,25 @@ replay('Amara repeats and unrelated confirmations', 6, async (t, check) => {
     rows().length === 1 && rows()[0]?.id === original.fact, cards.map(c => c.afterText))
   memory.decide(cards.find(c => c.afterText.includes('50'))!.id, 'accept')
   const same = "Sam Okafor's 45 class seat is already saved from Friday, same payment, don't add it again"
-  const once = await send('2027-09-25', same, k => [fact(same, '45', 'Sam Okafor', 'income', 'Friday',
-    { action: 'repeat', replaces: k.find(f => f.flow === 'income')!.id, currency: 'GBP', about: amaraIncome })], { scope: 'all' })
+  const already = (k: Known[]) => [fact(same, '45', 'Sam Okafor', 'income', 'Friday',
+    { action: 'repeat', replaces: k.find(f => f.flow === 'income')?.id ?? '1', currency: 'GBP', about: amaraIncome })]
+  const once = await send('2027-09-25', same, already, { scope: 'all' })
   check('47 no new card or invented currency', rows().length === 1 && !rows()[0]?.currency &&
     !memory.suggestions().length && once.answer.includes('counted once'), once)
   await send('2027-09-28', hannahReturn, [returnedSeat()],
     { ...party, operation: 'expense', subject: 'Hannah Brooks', confirmation: 'new' })
   check('63 only Hannah refund waiting', memory.suggestions().length === 1 && memory.facts().some(f => f.amount === '-4500') &&
     rows().length === 1 && !memory.suggestions().some(s => s.afterText.includes('Sam')), memory.suggestions().map(s => s.afterText))
+  const rejected = trial(t)
+  await rejected.send('2027-09-24', seat, [samSeat()])
+  rejected.memory.decide(rejected.memory.suggestions()[0]!.id, 'reject')
+  await rejected.send('2027-09-25', same, already, { scope: 'all' })
+  check('47 stale ID cannot revive a rejected payment', !rejected.memory.suggestions().length && !rejected.memory.facts().length)
+  await send('2027-09-25', same, already, { scope: 'all' })
+  const a = 'Eva Ross paid 35', b = 'Luis Cruz paid 100'
+  await send('2027-09-28', a + '. ' + b, [fact(a, '35', 'Eva Ross'), fact(b, '100', 'Luis Cruz')], { confirmation: 'new' })
+  check('63 two unrelated receipts cannot confirm a repeat', rows().length === 1 &&
+    memory.suggestions().filter(s => /Eva Ross|Luis Cruz/.test(s.afterText)).length === 2)
   const next = 'Sam Okafor paid another 45 for a second seat'
   await send('2027-10-01', next, [fact(next, '45', 'Sam Okafor', 'income', '', { action: 'new', about: amaraIncome })],
     { scope: 'party', subject: 'Sam Okafor' })

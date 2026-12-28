@@ -435,9 +435,13 @@ export function parseNotes(data: Partial<Query> & {
         quoted(message, subject) && !quoted(quote, subject) && quoted(message, checked.text) && !/\d/.test(subject)) {
       checked.text = subject + ' — ' + display(checked.amount, checked.currency ?? '')
     }
-    // Older "repeat" labels also covered a separate item on the same
-    // order. Only an explicit "same" requires an existing receipt.
-    if (checked?.intent === 'same' && f.action === 'repeat') checked.intent = 'repeat'
+    // Older "repeat" labels can describe a different item or a new
+    // billing month. Only allow that interpretation with an actual
+    // matching receipt. A stale pick must never create a payment.
+    if (checked?.intent === 'same' && f.action === 'repeat' && input.context.facts.some(old =>
+      old.id === resolve(line(f.replaces)) && old.kind === 'payment' && old.flow === checked.flow &&
+      old.person === checked.person && old.amount === checked.amount &&
+      (!old.currency || !checked.currency || old.currency === checked.currency))) checked.intent = 'repeat'
     if (!checked && flow && (intent === 'correction' || intent === 'same' || item.action === 'remove')) notes.paymentIssue = 'target'
     if (!checked && kind === 'sale') notes.paymentIssue ??= 'total'
     if (checked?.kind === 'event' && flow && !checked.amount && !f.quantity && f.action !== 'keep') notes.paymentIssue ??= 'amount'
