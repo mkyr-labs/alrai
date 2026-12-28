@@ -4031,7 +4031,7 @@ replay('Priya sale dates, refunds and confirmed seats', 7, async (t, check) => {
     memory.facts().filter(f => f.amount === '8900').length === 2, memory.suggestions().map(s => s.status))
 })
 
-replay('Priya current and scheduled course prices', 9, async (t, check) => {
+replay('Priya current and scheduled course prices', 11, async (t, check) => {
   const { page, send, accept, memory } = trial(t)
   const about = 'map:course/prices'
   const seat = 'Course seat: 89 EUR, lifetime access.'
@@ -4071,6 +4071,12 @@ replay('Priya current and scheduled course prices', 9, async (t, check) => {
     includes('2,400', '600', '€89 (€99 from 2027-12-01)')(s) && !/1,200|then it stays/.test(s) && s.match(/99/g)?.length === 1)
   both(check, '142 minimum still available', await send(oct(25), 'What is my sponsor minimum now?', [], { operation: 'recall' },
     k => marker('PRICE', '', 'topic', { matches: k.filter(f => f.text.includes('1,200')).map(f => f.id) })), includes('1,200'))
+  both(check, '126 German minimum without a pick', await send(oct(25), 'Was ist mein Mindestpreis für Sponsoren?', [],
+    { operation: 'recall', scope: 'topic', language: 'de', subject: 'Mindestpreis für Sponsoren' },
+    marker('PRICE', 'Mindestpreis für Sponsoren', 'topic', { language: 'de' })), s => /minimum/i.test(s) && s.includes('1,200'))
+  both(check, '49 story price despite a minimum pick', await send(oct(25), 'what do I charge for a story this month?', [],
+    { operation: 'rate', scope: 'topic', subject: 'story', period: 'this month' }, k => marker('PRICE', '', 'topic',
+      { matches: k.filter(f => f.text.includes('1,200')).map(f => f.id) })), s => s.includes('600') && !s.includes('1,200'))
   both(check, 'no early activation', await askPrice('2027-11-30', 'course seat price'), current)
   both(check, 'starts December 1', await askPrice('2027-12-01', 'course seat price'), s => s.includes('99') && !s.includes('89'))
 })
@@ -4125,4 +4131,32 @@ replay('Priya stated main currency and editable cards', 12, async (t, check) => 
   await german.send(oct(14), paid, [fact(paid, '150', 'Sven', 'expense'), preference], { scope: 'party' })
   check('removed declaration cannot be reused', !german.memory.facts().find(f => f.person === 'Sven')?.currency &&
     german.memory.facts().every(f => f.kind !== 'currency'))
+})
+
+replay('Priya editor after the handover', 2, async (t, check) => {
+  const { page, send, accept } = trial(t)
+  const about = 'map:team'
+  const first = 'Leon Brandt edits my videos (my video editor).'
+  page('team', first + ' Mira Klein: manager. Sven: thumbnails.')
+  const old = 'Leon Brandt cut his hours.'
+  const next = 'From today my new editor is Ben Hartig.'
+  await send(oct(19), old + ' ' + next, [fact(old, '', 'Leon Brandt', 'detail', '',
+    { action: 'change', key: 'hours', about, oldLine: first }), fact(next, '', 'Ben Hartig', 'person', '',
+    { key: 'video editor', text: 'Ben Hartig is my new editor.', about, valid_from: oct(19) })], { scope: 'all' })
+  accept()
+  for (let i = 0; i < 15; i++) {
+    const person = 'Client ' + String.fromCharCode(65 + i)
+    const value = String(200 + i)
+    const text = person + ' paid me ' + value + ' for ' + (i ? 'the project' : 'the video, it is now settled')
+    await send(oct(21), text, [fact(text, value, person, 'income', '', { action: 'new' })])
+    accept()
+  }
+  for (const [day, q] of [[22, 'who edits my videos now?'], [25, 'Who edits my videos now?']] as const) {
+    let found = false
+    await send(oct(day), q, [], { operation: 'recall', scope: 'topic', language: 'en', request: q }, k => {
+      found = k.some(f => f.person === 'Ben Hartig' && f.text.includes('editor'))
+      return 'OK'
+    }, 'exam')
+    check((day === 22 ? '97' : '133') + ' current editor reaches reply provider', found)
+  }
 })

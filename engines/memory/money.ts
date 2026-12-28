@@ -1,5 +1,5 @@
 import { label, localDay, terms } from '@alrai/kit'
-import { itemWords } from './items.ts'
+import { itemWords, matchesProperty } from './items.ts'
 import { locales, lookupText, period, receiptDescription, selectVersions, spelledCount } from './dates.ts'
 import { statements } from './statements.ts'
 import type { Context, Fact, Observation, Query } from './types.ts'
@@ -491,11 +491,24 @@ function offerLabel(line: string, query: Query) {
 function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>, message: string, currency: string, future: Fact[]) {
   // A minimum is a negotiating rule, even when labelled as a rate.
   // Keep the property available to direct questions about that rule.
-  const rates = facts.filter(f => f.kind === 'rate' && f.amount &&
-    !(query.scope === 'all' && terms(f.key.replaceAll('_', ' ')).includes('minimum')))
+  const rates = facts.filter(f => f.kind === 'rate' && f.amount)
+  const rules = rates.filter(f => terms(f.key.replaceAll('_', ' ')).includes('minimum'))
+  const asked = new Set(itemWords(message))
+  const relevant = rules.filter(f => {
+    const selected = query.matches?.includes(f.id) && asked.has('minimum')
+    return (selected || (asked.has('minimum') || translation(query)) && matchesProperty(f.key, asked)) &&
+      terms(f.key.replaceAll('_', ' ')).every(w => terms(f.text).includes(w))
+  })
+  if (query.scope === 'topic' && relevant.length === 1) {
+    // Identify the stored rule by its own verified name. Never pass
+    // the minimum off as a price for a different product on a bad pick.
+    const rule = relevant[0]!
+    const name = terms(rule.key.replaceAll('_', ' ')).join(' ')
+    return { answer: name[0]!.toUpperCase() + name.slice(1) + ' — ' + display(rule.amount!, rule.currency || currency), ids: [rule.id] }
+  }
   // Only fold a handwritten price into a fact when the same page,
   // property, unit and amount identify it. Equal prices alone are common.
-  const typed = rates.map(f => {
+  const typed = rates.filter(f => !rules.includes(f)).map(f => {
     const property = terms(f.key.replaceAll('_', ' '))
     const matches = lines.filter(l => l.about === f.about && sameAmount(f, l.text) &&
       duration(l.text) === duration(f.text) && property.length && property.every(w => terms(l.text).includes(w)))

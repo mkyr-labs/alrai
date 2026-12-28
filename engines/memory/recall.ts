@@ -5,7 +5,7 @@ import type { Turn } from './sessions.ts'
 import { hasSchedule, locate, substitute } from './statements.ts'
 import { period, selectVersions } from './dates.ts'
 import { currencyFor, measureText } from './money.ts'
-import { filler, itemWords } from './items.ts'
+import { filler, itemWords, matchesProperty } from './items.ts'
 
 export function recall(memory: Memory, question: string, budget: number, related?: Related, history: Pick<Turn, 'user' | 'answer'>[] = [], day?: string,
   snapshot = memory.snapshot()) {
@@ -50,8 +50,10 @@ export function recall(memory: Memory, question: string, budget: number, related
   }
 
   const time = hasSchedule(question)
+  const asked = new Set(itemWords(question))
   const ranked = facts.map(f => {
     const direct = overlap([f.person, f.role, f.text, f.key, label(f.about)].join(' ')) +
+      (f.kind === 'person' && matchesProperty(f.key, asked) ? 2 : 0) +
       (time && !f.flow && hasSchedule(f.text) ? 2 : 0) +
       (day === localDay(f.validFrom) ? 2 : 0)
     const relevance = score('memory:' + f.id) + score(f.about) + 5 * direct
@@ -113,7 +115,6 @@ export function recall(memory: Memory, question: string, budget: number, related
   const money = matches.filter(r => r.f.flow)
   // A payer or a shared item already identifies the receipt. Only a
   // question with nothing but a payment verb in common needs siblings.
-  const asked = new Set(itemWords(question))
   const vague = money.every(({ f }) => !overlap(f.person ?? '') && itemWords(f.text).filter(w => asked.has(w)).length <= 1)
   const paymentPages = new Set(vague ? money.map(r => r.f.about) : [])
   const indirect = ranked.filter(r => !r.direct).sort((a, b) => b.rank - a.rank || b.used.localeCompare(a.used))
