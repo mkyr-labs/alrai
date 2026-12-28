@@ -1,4 +1,4 @@
-import { Component, lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import type { Snapshot } from "../shared";
 import type { Hub } from "./model";
 import { Editor } from "./Review";
@@ -23,8 +23,29 @@ function usePlugin(hub: Hub, id: string) {
 }
 
 type Module<T> = { default: ComponentType<T> };
-function components<T>(files: Record<string, () => Promise<Module<T>>>) {
-  return new Map(Object.entries(files).map(([file, load]) => [file.split("/").at(-3), lazy(load)]));
+// A Suspense fallback can delay mounting even after the import resolves.
+// Start the import on first use and delay only the loading message.
+function onDemand<T extends object>(load: () => Promise<Module<T>>) {
+  let cached: Module<T> | undefined;
+  return function Part({ name, props }: { name: string; props: T }) {
+    const [part, setPart] = useState<Module<T> | Error | undefined>(cached);
+    const [slow, setSlow] = useState(false);
+    useEffect(() => {
+      if (part) return;
+      const timer = setTimeout(() => setSlow(true), 150);
+      load().then(module => {
+        cached = module;
+        setPart(module);
+      }, () => setPart(new Error("Couldn’t load " + name)));
+      return () => clearTimeout(timer);
+    }, [part, name]);
+    if (part instanceof Error) throw part;
+    if (!part) return slow ? <section className="card loading">Opening {name}…</section> : <section aria-busy="true" />;
+    return <part.default {...props} />;
+  };
+}
+function components<T extends object>(files: Record<string, () => Promise<Module<T>>>) {
+  return new Map(Object.entries(files).map(([file, load]) => [file.split("/").at(-3), onDemand(load)]));
 }
 const screens = components(import.meta.glob<Module<Props>>("../../plugins/*/screen/index.tsx"));
 const reviews = components(import.meta.glob<Module<Props & { item: Pending["item"] }>>("../../plugins/*/screen/Review.tsx"));
@@ -38,9 +59,7 @@ class PluginBoundary extends Component<{ name: string; children: ReactNode }> {
       <p>Couldn’t open {this.props.name}.</p>
       <button className="btn" onClick={() => this.setState({ failed: false })}>Try again</button>
     </section>;
-    return <Suspense fallback={<section className="card loading">Opening {this.props.name}…</section>}>
-      {this.props.children}
-    </Suspense>;
+    return this.props.children;
   }
 }
 
@@ -52,7 +71,7 @@ export function PluginScreen({ hub, plugin }: { hub: Hub; plugin: Plugin }) {
     <p>{hub.data.planError}</p><button className="btn" onClick={hub.refresh}>Try again</button>
   </section>;
   return <PluginBoundary name={plugin.name}>
-    <Screen key={hub.pluginTarget?.key} {...props} target={hub.pluginTarget?.id} />
+    <Screen key={hub.pluginTarget?.key} name={plugin.name} props={{ ...props, target: hub.pluginTarget?.id }} />
   </PluginBoundary>;
 }
 
@@ -61,7 +80,7 @@ export function PluginReview({ hub, request }: { hub: Hub; request: Pending }) {
   const props = usePlugin(hub, plugin);
   const custom = hub.data.plugins.find(p => p.id === plugin)?.review;
   const Card = custom === "@alrai/" + plugin + "/screen/Review" && reviews.get(plugin);
-  if (Card) return <PluginBoundary name={name}><Card {...props} item={item} /></PluginBoundary>;
+  if (Card) return <PluginBoundary name={name}><Card name={name} props={{ ...props, item }} /></PluginBoundary>;
   const { run, busy, change } = props;
   return <section className="card approval plan-review">
     <h3 className="caption">Needs your OK · {name}</h3>
