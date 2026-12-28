@@ -1006,3 +1006,109 @@ replay('approval safety', 28, async (t, check) => {
   const answer = await lookup.ask('What did Anna pay me?', marker('INCOME', 'Anna', 'party'), { operation: 'income' })
   check('one evidence pass per lookup', calls === 1 && answer.answer.includes('€200'), calls)
 })
+
+replay('repeat, rejection and edited receipts', 34, async (t, check) => {
+  const logo = 'Anna paid me 200 EUR today for the logo'
+  const simple = 'Anna paid me 200 EUR today'
+  const pay = (text: string, when = 'today', extra = {}) => fact(text, '200', 'Anna', 'income', when, extra)
+  for (const action of ['add', 'repeat', 'repeat by ID']) {
+    for (const [first, second, firstWhen = 'today', when = 'today'] of [
+      [logo, 'Yes, ' + simple], [logo, logo + ' design'], [logo, logo.replace('paid me', 'transferred')],
+      [simple, simple.replace('paid me', 'transferred')], [logo, simple.replace('today', 'yesterday'), 'today', 'yesterday'],
+      [logo, 'Like I said, ' + logo.replace('today', 'yesterday'), 'today', 'yesterday'],
+      [simple.replace('today', 'on 20 May'), simple.replace('today', 'yesterday'), 'on 20 May', 'yesterday'],
+      [simple.replace('today', 'on Thursday'), simple.replace('today', 'on 20 May'), 'on Thursday', 'on 20 May']
+    ] as const) {
+      const { send, memory, accept } = trial(t)
+      await send(firstWhen === 'today' ? 20 : 21, first, [pay(first, firstWhen)])
+      accept()
+      await send(when === 'today' ? 20 : 21, second, known => [pay(second, when, {
+        action: action.split(' ')[0], replaces: action.endsWith('ID') ? known[0]?.id : ''
+      })])
+      check(action + ' ' + second, memory.facts().length === 1 && !memory.suggestions().length, memory.facts())
+    }
+  }
+  for (const confirmation of ['same', 'new']) {
+    const { send, memory, accept } = trial(t)
+    await send(20, simple, [pay(simple)])
+    accept()
+    const another = simple.replace('200', 'another 200')
+    const question = await send(20, another, [pay(another)])
+    const reply = await send(21, confirmation === 'new' ? 'Another payment' : 'The same one', [], { confirmation })
+    check('ambiguous ' + confirmation, question.answer.includes('same €200') && !reply.answer.includes('same €200') &&
+      memory.facts().length === (confirmation === 'new' ? 2 : 1) &&
+      memory.facts().every(f => localDay(f.validFrom) === '2027-05-20'), [question, reply])
+  }
+  for (const together of [true, false]) {
+    const { send, memory } = trial(t)
+    const items = ['lunch', 'fuel'].map((key, i) => fact((i && together ? '' : 'Last month I paid ') +
+      '50 EUR for ' + key, '50', '', 'expense', 'Last month', { key }))
+    if (together) await send(20, items.map(i => i.quote).join(' and '), items)
+    else for (const item of items) await send(20, item.quote, [item])
+    const rows = memory.facts()
+    check('undated ' + together, rows.length === 2 && rows.every(f => f.kind === 'undated') &&
+      includes('lunch', 'fuel')(rows.map(f => f.text).join()), rows)
+  }
+  for (const [before, after, amount, code] of [
+    ['36 EUR today for 3 mugs at 12 EUR each', '36 EUR for 3 mugs at 12 EUR each', '36', 'EUR'],
+    ['200 EUR today', '250 USD', '200', 'USD'], ['180 today for 3 sessions', '190 for 3 sessions', '180', null],
+    ['200 EUR today', '200 EUR (invoice 200)', '200', 'EUR']
+  ] as const) {
+    const { send, memory } = trial(t)
+    const text = 'Anna paid me ' + before
+    await send(20, text, [fact(text, amount, 'Anna', 'income', 'today')])
+    memory.decide(memory.suggestions()[0]!.id, 'accept', '2027-05-19: Anna paid ' + after)
+    const row = memory.facts()[0]!
+    check(after, row.amount === after.split(' ')[0] + '00' && row.currency === code && localDay(row.validFrom) === '2027-05-19', row)
+  }
+  for (const [text, name, kind, value] of [
+    ['Hotel Lantana paid 1100 USD, dollars. not euro, please fix', 'Hotel Lantana', 'income', '1100'],
+    ['I refunded two workshop seats to Osteria Serra, 50 euro, yesterday', 'Osteria Serra', 'return', '50']
+  ] as const) {
+    const { send, memory } = trial(t)
+    await send('2027-06-15', text, [fact(text, value, name, kind)])
+    memory.decide(memory.suggestions()[0]!.id, 'reject')
+    const result = await send('2027-06-21', 'How much did I make in June?', [], { operation: 'recall' },
+      marker('INCOME', '', 'all', { period: 'June' }))
+    check('A ' + kind, !memory.facts(true).length && !result.answer.includes(name) &&
+      !JSON.stringify(memory.recent('work', true)).includes(name), result.answer)
+  }
+})
+
+replay('scheduled changes and follow-up approvals', 8, async (t, check) => {
+  const about = 'map:work/calls'
+  const rule = (text: string, extra = {}) => fact(text, '', '', 'detail', '', { about, key: 'team calls', ...extra })
+  const before = 'Team calls at 9:00'
+  for (const when of [5, 31, 32, 41, 'edit', 'reject', 'after', 'before'] as const) {
+    const { memory, home, send, accept } = trial(t)
+    await send(4, before, [rule(before)])
+    accept()
+    const quote = 'Starting 1 June team calls are at 10:00'
+    await send(5, quote, k => [rule('Team calls at 10:00', { quote, action: 'change', replaces: k[0]?.id,
+      valid_from: '2027-06-01', oldLine: before })], { type: 'correction' })
+    const date = (day: number) => new Date(Date.UTC(2027, 4, day)).toISOString().slice(0, 10)
+    const active = (day: number) => {
+      process.env.ALRAI_NOW = date(day) + 'T09:00'
+      return memory.facts().map(f => f.text)
+    }
+    active(typeof when === 'number' ? when : 5)
+    memory.decide(memory.suggestions()[0]!.id, when === 'reject' ? 'reject' : 'accept',
+      when === 'edit' ? 'Team calls at 9:00 through May 2027, then Team calls at 10:30 from June 2027.' : undefined)
+    if (when === 'before' || when === 'after') {
+      const plan = when === 'before'
+      const text = plan ? 'Starting 1 June team calls are at 10:30, not 10:00' : 'team calls now at 11:00'
+      await send(plan ? 10 : '2027-06-15', text, k => [rule('Team calls at ' + (plan ? '10:30' : '11:00'), {
+        quote: text, action: 'change', replaces: k[0]?.id, valid_from: plan ? '2027-06-01' : '',
+        oldLine: plan ? before : 'Team calls at 10:00'
+      })], { type: 'correction' })
+      accept()
+    }
+    const may = active(11), june = active(47)
+    const page = readPage(home, about)?.text.trim() || ''
+    const goal = when === 'reject' ? '9:00' : when === 'after' ? '11:00' :
+      when === 'before' || when === 'edit' ? '10:30' : '10:00'
+    check('approved ' + when, may.length === 1 && may[0] === before && june.length === 1 &&
+      june[0]!.includes(goal) && page.includes(goal) && !page.includes('\n') &&
+      (goal === '10:00' || !page.includes('10:00')), { may, june, page })
+  }
+})

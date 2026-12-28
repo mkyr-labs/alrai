@@ -182,7 +182,7 @@ export function Approvals({ hub }: { hub: Hub }) {
       })}
       {suggestions.length > 0 && <>
         <div className="reviewHead"><h2>Your Map</h2><AddAll hub={hub} /></div>
-        <p className="hint">Dismiss leaves your Map unchanged. Alrai still remembers the detail. Use Forget to remove it from memory.</p>
+        <p className="hint">Dismiss rejects this detail. Any earlier approved version stays in use. The original chat stays unchanged.</p>
         {suggestions.map(item => <Review key={item.id} item={item} hub={hub} detail />)}
       </>}
       {!pending.length && !suggestions.length && <div className="empty">No changes waiting for your OK.</div>}

@@ -36,6 +36,7 @@ export function sensitive(text: string) {
 }
 
 interface Input {
+  confirmation?: { payment: import('@alrai/memory').Fact, message: string }
   social?: boolean
   recent: { user: string, answer: string }[]
   pending: Context['facts']
@@ -251,6 +252,7 @@ export function parseNotes(data: Partial<Query> & {
     const checked = ground(item, { ...input, message: source, language: query.language, singlePayment, oneParty, singleFact: data.facts.length === 1,
       correction: correction && !breakdown,
       quantity: line(f.quantity), returned: kind === 'return', price })
+    if (checked?.kind === 'payment' && f.action === 'repeat') checked.reportedRepeat = true
     if (!checked && flow && (correction || item.action === 'remove')) notes.paymentIssue = 'target'
     if (checked?.kind === 'event' && flow && !f.quantity) notes.paymentIssue ??= 'amount'
     if (checked && (disputed && !checked.person && checked.kind !== 'payment' && checked.kind !== 'rate' ||
@@ -291,6 +293,20 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
       day: flow && kind !== 'undated' ? localDay(validFrom) : undefined,
       ...(flow === 'income' && amount?.startsWith('-') && { returned: true }) }))
   const data = { today, currency, pages: context.pages, known, recent: recent.slice(-3), message }
-  const raw = await ai.complete('memory', instruction + JSON.stringify(data), schema, signal)
-  return parseNotes(JSON.parse(raw), input)
+  const pending = input.confirmation
+  const prompt = pending ? instruction + 'The previous turn asked whether a payment was new. Set confirmation only for an explicit answer: same, new, or unclear.\n' : instruction
+  const shape = pending ? object({ ...schema.properties, confirmation: choice('same', 'new', 'unclear') }) : schema
+  const labels = JSON.parse(await ai.complete('memory', prompt + JSON.stringify(data), shape, signal))
+  if (pending && labels.type !== 'secret' && ['same', 'new'].includes(labels.confirmation)) {
+    const prior = pending.payment
+    const notes = parseNotes({ ...labels, facts: labels.facts.filter((f: { kind: string }) =>
+      !['income', 'expense', 'refund', 'return'].includes(f.kind)) }, input)
+    if (labels.confirmation === 'new') {
+      const day = localDay(prior.validFrom)
+      notes.facts.push({ ...prior, text: pending.message, validFrom: day, validUntil: '', confirmedNew: true,
+        action: 'add', replaces: '', oldLine: '', quote: input.message, reason: 'You confirmed a separate payment.' })
+    }
+    return notes
+  }
+  return parseNotes(labels, input)
 }

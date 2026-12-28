@@ -120,7 +120,8 @@ export function editedAmount(fact: Fact, line: string) {
   const original = fact.amount?.replace(/^-/, '')
   const previous = numbers(stripDates(fact.text)).filter(v => v.amount !== original)
   const candidates = values.filter(v => !previous.some(other => other.amount === v.amount))
-  const possible = marked.length ? marked : values.length === 1 ? values : candidates
+  const possible = marked.length ? marked.filter(v => !previous.some(other => other.amount === v.amount)) :
+    values.length === 1 ? values : candidates
   const amount = possible[0]?.amount
   if (codes.length > 1 || possible.length !== 1 || !amount) {
     throw new Error('Enter one clear payment amount and currency before accepting.')

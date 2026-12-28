@@ -312,7 +312,12 @@ export function ground(item: Observation, input: Source) {
   const differs = (a: typeof values, b: typeof values) => a.some(n => !b.some(v => n.unit === v.unit && n.amount === v.amount))
   const moved = !monetary && correctedTime(item.quote, item.text) !== undefined
   if (moved && input.correction && !item.replaces && item.action === 'add') item.action = 'change'
-  const clockChange = moved || !monetary && (item.oldLine || singleTime(item.quote) !== undefined &&
+  // A verified start date is supplied separately on the card. Do not
+  // put it (or the time being corrected) back into the new rule.
+  const effective = !monetary && item.validFrom && item.oldLine && singleTime(item.text) !== undefined &&
+    supportedDay(item.validFrom, item.quote, at)
+  const clockChange = moved || effective && selectedTime(item.oldLine, item.quote, item.text, item.validFrom) ||
+    !monetary && (item.oldLine || singleTime(item.quote) !== undefined &&
     singleTime(item.text) === singleTime(item.quote)) && selectedTime(item.oldLine || item.quote, item.quote, item.text)
   if (item.text.length > item.quote.length * 2 + 60 || !related && !(clockChange && item.replaces && singleTime(item.text) !== undefined) ||
       !clockChange && (!monetary && differs(evidence, values) || differs(values, evidence)) ||

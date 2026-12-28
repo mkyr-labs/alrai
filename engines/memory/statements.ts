@@ -96,11 +96,14 @@ export function ruleOnPage(body: string, selected: string, parent?: string) {
 
 // The provider selects the rule. A new day qualifies a general rule,
 // but moving an existing weekly appointment can change its day too.
-export function selectedTime(before: string, quote: string, next: string) {
+export function selectedTime(before: string, quote: string, next: string, effective?: string) {
   if (!scheduled(before) || !weeklyScope(before).size && weeklyScope(next + ' ' + quote).size) return false
   const evidence = times(quote)
   const otherNumbers = (line: string) => line.replace(clock, '').match(/\d+\p{L}*/gu)?.join(' ')
-  return otherNumbers(next) === otherNumbers(quote) && times(next).every(t => evidence.some(e => e.minute === t.minute))
+  const extra = otherNumbers(quote)
+  const date = effective && !otherNumbers(next) && extra && extra.split(' ').every(n =>
+    effective.split('-').some(v => Number(v) === Number(n)))
+  return (!!date || otherNumbers(next) === extra) && times(next).every(t => evidence.some(e => e.minute === t.minute))
 }
 
 export function correctedTime(message: string, next: string) {
@@ -114,7 +117,7 @@ export function correctedTime(message: string, next: string) {
 
 // Prefer a unique matching subject to an unrelated pick, otherwise
 // allow the provider to paraphrase the selected line.
-export function changedTime(text: string, quote: string, next: string, selected: string) {
+export function changedTime(text: string, quote: string, next: string, selected: string, effective?: string) {
   const subject = (line: string) => {
     const name = key(line).replace(clock, '')
     return [...itemWords(name), ...name.match(/\d+/g) ?? []].sort().join(' ') || name
@@ -123,7 +126,7 @@ export function changedTime(text: string, quote: string, next: string, selected:
   const matches = statements(text).filter(({ source }) => hasSchedule(source) && subject(source) === target)
   const chosen = selected && (matchStatement(text, [selected]) ?? ruleOnPage(text, selected))
   const before = matches.length === 1 ? matches[0]!.source : chosen
-  if (!before || !selectedTime(before, quote, next)) return
+  if (!before || !selectedTime(before, quote, next, effective)) return
   if (!selected && times(quote).length > times(next).length && correctedTime(quote, next) !== singleTime(before)) return
   return before
 }

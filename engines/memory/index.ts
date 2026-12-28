@@ -6,7 +6,7 @@ import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
 import { changedDay, changedTime, hasSchedule, matchStatement, ruleOnPage, sameRule, scheduled, selectedTime, statements, substitute } from './statements.ts'
 import { datedLine, midnight, receiptDescription, validDay } from './dates.ts'
-import { answerFromMemory, currencies, currencyFor, editedAmount, measureText, numbers, sameAmount, unknownPrice, withoutParty } from './money.ts'
+import { answerFromMemory, currencies, currencyFor, display, editedAmount, measureText, numbers, sameAmount, unknownPrice, withoutParty } from './money.ts'
 import { itemWords } from './items.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
@@ -34,9 +34,9 @@ export function memoryDigest(home: string, at: string, source: string | string[]
     const forgotten = Array.isArray(source) ? db.prepare(`SELECT ids.value AS id FROM json_each(?) ids
       JOIN state ON state.name = 'forgotten:' || ids.value`).all(JSON.stringify(source)).map(row => String(row.id)) : []
     const rows = source === false ? [] : Array.isArray(source)
-      ? db.prepare('SELECT id, text FROM facts WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(source))
+      ? db.prepare(`SELECT id, text FROM facts WHERE id IN (SELECT value FROM json_each(?)) AND id NOT IN (${rejected})`).all(JSON.stringify(source))
       : db.prepare(`SELECT id, text FROM facts WHERE created >= ? AND created < ?
-          AND replacedBy IS NULL AND (validUntil IS NULL OR validUntil > ?) ORDER BY created DESC, rowid DESC`)
+          AND id NOT IN (${rejected}) AND replacedBy IS NULL AND (validUntil IS NULL OR validUntil > ?) ORDER BY created DESC, rowid DESC`)
         .all(midnight(source), midnight(localDay(midnight(source), 1)), at)
     const learned = rows.map(row => ({ id: String(row.id), text: String(row.text) }))
     return { pending: Number(pending.n), learned, forgotten }
@@ -46,6 +46,7 @@ export function memoryDigest(home: string, at: string, source: string | string[]
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
 const lines = (text: string) => text.split(/\r?\n/)
 const waiting = 'Waiting for your OK: '
+const rejected = "SELECT fact FROM suggestions WHERE status='rejected' AND fact IS NOT NULL"
 
 function datedKey(key: string, day: string) {
   return key.replace(/^(\S+ )\d{4}-\d\d-\d\d /, (_, flow) => flow + day + ' ')
@@ -58,31 +59,39 @@ export interface Snapshot {
   revision: string
 }
 
+const duplicateQuestion = 'Is this the same '
 function paymentKey(item: Receipt, day: string) {
   return [item.flow, day, item.currency, item.amount, normalize(item.person || '')].join(' ').trimEnd()
 }
 
-function sameReceipt(f: Fact, item: Receipt, day: string) {
+// Compare the item, not the entire sentence. A date, a greeting or a
+// different verb is not evidence that a second transaction took place.
+function sameReceipt(f: Fact, item: Receipt, day: string, together = false) {
   if (f.kind !== 'payment' || f.validUntil || f.flow !== item.flow || f.amount !== item.amount ||
       f.currency !== item.currency || localDay(f.validFrom) !== day) return false
   if (f.person && item.person && normalize(f.person) !== normalize(item.person)) return false
   const person = item.person || f.person
   if (person && (!quoted(f.person || f.text, person) || !quoted(item.person || item.text, person))) return false
-  const omit = [person, item.currency, item.when].join(' ')
-  const prior = itemWords(f.text, omit)
-  const next = itemWords(item.text, omit)
-  // Item words deliberately omit digits. Keep order numbers and
-  // quantities distinct after excluding the day and the payment itself.
-  const details = (text: string) => numbers(withoutParty(text.replace(/\b\d{4}-\d\d-\d\d\b/g, ''), item.when))
-    .filter(n => n.amount !== item.amount?.replace(/^-/, '')).map(n => n.raw).join(' ')
-  if (details(f.text) !== details(item.text)) return false
-  if (prior.join(' ') === next.join(' ')) return true
-  // A later confirmation of a completed receipt can include a preamble.
-  // Require its full item phrase after the preamble, plus the same party,
-  // date and amount. Two new purchases on the same day stay separate.
-  if (!person || !item.when || localDay(f.created) === day) return false
-  const description = itemWords(item.text.split(':').at(-1)!, omit)
-  return description.length >= 2 && prior.slice(-description.length).join(' ') === description.join(' ')
+  function parts(line: Receipt) {
+    const body = withoutParty(line.text.replace(/\b\d{4}-\d\d-\d\d\b/g, ''), line.when)
+    const amount = numbers(body).find(n => n.amount === line.amount?.replace(/^-/, ''))
+    const after = amount ? body.slice(body.indexOf(amount.raw) + amount.raw.length) : ''
+    const omit = [person, line.currency].join(' ')
+    const words = itemWords(after, omit)
+    const digits = numbers(after).map(n => n.raw)
+    return { words, digits, full: itemWords(body, omit) }
+  }
+  const a = parts(f), b = parts(item)
+  const differs = (x: string[], y: string[]) => x.some(w => !y.includes(w))
+  if (a.digits.length && b.digits.length && a.digits.join() !== b.digits.join()) return false
+  if (a.words.length && b.words.length) {
+    if (differs(a.words, b.words) && differs(b.words, a.words)) return false
+    return true
+  }
+  if (together && a.full.join() !== b.full.join()) return false
+  if (!person && differs(a.full, b.full) && differs(b.full, a.full)) return false
+  if (a.full.join() === b.full.join()) return true
+  return 'ask'
 }
 
 function approvalNotice(items: Suggestion[]) {
@@ -122,6 +131,12 @@ export class Memory {
     this.home = home
     this.db = database(home, file)
     openSchema(this.db)
+    // Older versions dismissed just the Map line. Keep the decision and
+    // the original row for history, but release its active key as well.
+    const obsolete = this.db.prepare(`SELECT id FROM facts WHERE validUntil IS NULL AND id IN (${rejected})`).all()
+    if (obsolete.length) transaction(this.db, () => {
+      for (const row of obsolete) this.retireRejected(String(row.id))
+    })
     this.index = new Lookup(home)
     this.refresh()
   }
@@ -133,8 +148,8 @@ export class Memory {
 
   facts(history = false): Fact[] {
     const at = now(this.home)
-    const rows = this.db.prepare('SELECT * FROM facts ' + (history ? '' :
-      'WHERE validFrom <= ? AND (validUntil IS NULL OR validUntil > ?) ') + 'ORDER BY created DESC, rowid DESC')
+    const rows = this.db.prepare(`SELECT * FROM facts WHERE id NOT IN (${rejected}) ` + (history ? '' :
+      'AND validFrom <= ? AND (validUntil IS NULL OR validUntil > ?) ') + 'ORDER BY created DESC, rowid DESC')
     const facts = rows.all(...(history ? [] : [at, at])) as unknown as Fact[]
     // Older versions saved the approved wording without changing the
     // payment date. Honor an explicit date heading on that exact approval
@@ -227,7 +242,7 @@ export class Memory {
 
   private currentSummaries() {
     return this.db.prepare(`SELECT * FROM summaries s WHERE NOT EXISTS (
-      SELECT 1 FROM mentions m JOIN facts f ON m.fact=f.id WHERE m.turn=s.turn AND f.validUntil <= ?
+      SELECT 1 FROM mentions m JOIN facts f ON m.fact=f.id WHERE m.turn=s.turn AND f.validUntil <= ? AND f.id NOT IN (${rejected})
     ) ORDER BY at DESC,rowid DESC`).all(now(this.home))
   }
 
@@ -272,19 +287,35 @@ export class Memory {
   recent(session: string, forPrompt = false) {
     const at = now(this.home)
     const forgotten = this.db.prepare("SELECT 1 FROM state WHERE name='forgotten:' || ?")
-    const exists = this.db.prepare('SELECT 1 FROM facts WHERE id=?')
+    const exists = this.db.prepare(`SELECT 1 FROM facts WHERE id=? AND id NOT IN (${rejected})`)
+    const rejectedTurn = this.db.prepare("SELECT 1 FROM suggestions WHERE turn=? AND status='rejected'")
+    const remaining = this.db.prepare(`SELECT text FROM facts WHERE turn=? AND id NOT IN (${rejected}) AND validUntil IS NULL`)
     const corrected = this.db.prepare(`SELECT 1 FROM mentions m JOIN facts f ON m.fact=f.id
       WHERE m.turn=? AND f.flow IS NOT NULL AND f.replacedBy IS NOT NULL AND f.validUntil<=?`)
     const recent: Turn[] = []
     for (const t of turns(this.home, session, this.warn).reverse()) {
       if (Date.parse(t.at) > Date.parse(at)) continue
+      if (forPrompt && !forgotten.get(t.id) && rejectedTurn.get(t.id)) {
+        const user = remaining.all(t.id).map(f => f.text).join(' ')
+        if (user) recent.unshift({ ...t, user, answer: '' })
+        if (recent.length === 6) break
+        continue
+      }
       // An answer may repeat any supplied fact, even without an explicit citation.
       if (forPrompt && (forgotten.get(t.id) || corrected.get(t.id, at) || t.links.some(link =>
         link.startsWith('memory:f') && !exists.get(link.slice('memory:'.length))))) continue
       recent.unshift(t)
       if (recent.length === 6) break
     }
-    return recent.map(t => ({ id: t.id, at: t.at, day: localDay(t.at), user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
+    return recent.map(t => ({ id: t.id, at: t.at, day: localDay(t.at), user: t.user.slice(-1000),
+      answer: t.notice?.startsWith(duplicateQuestion) ? t.notice : t.answer.slice(-1000) }))
+  }
+
+  confirmation(previous?: { id: string, user: string, answer: string }) {
+    if (!previous?.answer.startsWith(duplicateQuestion)) return
+    const refs = this.db.prepare('SELECT fact FROM mentions WHERE turn=?').all(previous.id)
+    const matches = this.facts().filter(f => f.kind === 'payment' && refs.some(r => r.fact === f.id))
+    if (matches.length === 1) return { payment: matches[0]!, message: previous.user }
   }
 
   recall(question: string, budget = 2000, related?: Related, recent: Pick<Turn, 'user' | 'answer'>[] = [], day?: string, snapshot?: Snapshot) {
@@ -321,7 +352,7 @@ export class Memory {
         if (mention.run(turn.id, ref).changes) this.db.prepare('UPDATE facts SET lastUsed=? WHERE id=?').run(turn.at, ref)
       }
       const pending = this.suggestions()
-      if (pending.length && pending.every(s => s.turn === turn.id)) {
+      if (!turn.notice && pending.length && pending.every(s => s.turn === turn.id)) {
         turn.notice = approvalNotice(pending)
         this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE turn=?').run(turn.id)
       }
@@ -367,10 +398,28 @@ export class Memory {
         item.text = day + ': ' + receiptDescription(item.text, day, at)
       }
       key = paymentKey(item, day)
+      if (item.kind === 'undated' && !item.person) key += ' ' + normalize(item.key)
     }
     const same = current.find(f => f.key === key && f.kind === item.kind &&
       !(f.person && item.person && normalize(f.person) !== normalize(item.person)))
-    const receipt = item.kind === 'payment' && !target ? all.find(f => sameReceipt(f, item, day)) : undefined
+    let receipt: Fact | undefined
+    if (item.kind === 'payment' && !target && !item.confirmedNew) {
+      const possible: Fact[] = []
+      for (const f of all) {
+        const match = sameReceipt(f, item, day, f.turn === turn.id)
+        if (match === true) { receipt = f; break }
+        if (match) possible.push(f)
+      }
+      if (!receipt && possible.length) {
+        const prior = possible[0]!
+        if (!item.reportedRepeat && item.action !== 'none') {
+          const who = prior.person ? (prior.flow === 'expense' ? ' to ' : ' from ') + prior.person : ''
+          turn.notice = duplicateQuestion + display(prior.amount!, prior.currency ?? '') + who + ' as before, or a new payment?'
+          this.db.prepare("UPDATE summaries SET summary='' WHERE turn=?").run(turn.id)
+        }
+        return prior.id
+      }
+    }
     const prior = target ?? receipt ??
       current.find(f => !payment && f.kind === item.kind && normalize(f.text) === normalize(item.text)) ??
       (item.kind !== 'payment' && (change || payment || same?.kind === item.kind && same.amount && item.amount) ? same : undefined)
@@ -414,14 +463,24 @@ export class Memory {
     const original = previous?.status === 'accepted' ? previous.afterText : previous?.beforeText
     // An unverified paragraph or compound sentence is never a safe replacement target.
     const simple = item.oldLine.length <= 240 && !/[,;|]/.test(item.oldLine)
-    if (matchStatement(body, [item.text])) return next
+    if (!item.confirmedNew && matchStatement(body, [item.text])) return next
     if (schedule) {
-      const before = item.action === 'change' ? changedTime(body, item.quote, item.text, selected) : undefined
+      const simpleLine = item.action === 'change' ? changedTime(body, item.quote, item.text, selected, item.validFrom) : undefined
+      // A scheduled transition is one approved line representing two
+      // facts. Before it takes effect the provider sees the earlier ID.
+      const picked = selected && all.find(f => f.id === item.replaces && f.text === selected && !f.flow && f.about === about)
+      const plan = picked && (all.find(f => f.id === picked.replacedBy && f.validFrom > at) ?? picked)
+      const approved = plan && selectedTime(selected, item.quote, item.text, item.validFrom) &&
+        this.db.prepare("SELECT afterText FROM suggestions WHERE fact=? AND about=? AND status='accepted'").get(plan.id, about)
+      const transition = approved && approved.afterText !== plan.text && matchStatement(body, [approved.afterText])
+      const before = simpleLine || transition || undefined
       // The selected fact may have been kept only in memory. Show its
       // original value on the card and retire it only upon approval.
-      const priorRule = before || (selected && selectedTime(selected, item.quote, item.text) &&
+      const priorRule = before || (selected && selectedTime(selected, item.quote, item.text, item.validFrom) &&
         current.some(f => f.id === item.replaces && f.text === selected) ? selected : '')
-      const dated = (old: string) => old && effective > at ? datedLine(old, item.text, effective) : undefined
+      const dated = (old: string) => old && effective > at
+        ? datedLine(old === transition && plan ? all.find(f => f.replacedBy === plan.id && f.validUntil === effective)?.text ?? selected : old,
+          item.text, effective) : undefined
       this.propose(next, before ? 'change' : 'add', priorRule, item.reason, false, dated(priorRule))
       // A routine can be written on both a subject page and a schedule.
       // Each Map edit requires its own exact line and its own approval.
@@ -479,13 +538,33 @@ export class Memory {
       .run(id('p'), page ?? null, action, before, action, dated ?? null, reason, Number(correction), fact)
   }
 
+  private retireRejected(id: string) {
+    this.db.prepare("UPDATE suggestions SET status='rejected' WHERE fact=? AND status='pending'").run(id)
+    this.db.prepare('UPDATE facts SET validUntil=validFrom, profile=0 WHERE id=?').run(id)
+    // A chain may contain superseded, never approved intermediate edits.
+    const previous = this.db.prepare(`WITH RECURSIVE prior(id) AS (
+      SELECT id FROM facts WHERE replacedBy=?
+      UNION SELECT f.id FROM facts f JOIN prior ON f.replacedBy=prior.id
+    ) SELECT f.* FROM prior JOIN facts f USING(id) JOIN suggestions s ON s.fact=f.id
+      WHERE s.status='accepted' AND f.id NOT IN (${rejected}) ORDER BY s.rowid DESC LIMIT 1`).get(id)
+    if (previous) {
+      this.db.prepare(`UPDATE facts SET validUntil=NULL,replacedBy=NULL WHERE id=? AND NOT EXISTS
+        (SELECT 1 FROM facts WHERE about=? AND key=? AND validUntil IS NULL)`).run(previous.id!, previous.about!, previous.key!)
+    }
+    // The transcript is immutable. Rebuild only affected summaries from
+    // their surviving facts, excluding answers that cited the rejection.
+    this.db.prepare(`UPDATE summaries SET summary=coalesce((
+      SELECT group_concat(text,' ') FROM facts f WHERE f.turn=summaries.turn
+      AND f.validUntil IS NULL AND f.id NOT IN (${rejected})), '')
+      WHERE turn IN (SELECT turn FROM mentions WHERE fact=?)`).run(id)
+  }
+
   decide(key: string, decision: 'accept' | 'reject', edited?: string) {
     const change = transaction(this.db, () => {
       const s = this.suggestions().find(v => v.id === key)
       if (!s) throw new Error('No pending suggestion with that ID.')
       if (decision === 'reject') {
-        // Dismiss only the proposed Map edit. Forget is a separate action.
-        this.db.prepare("UPDATE suggestions SET status='rejected' WHERE id=?").run(key)
+        this.retireRejected(s.fact)
         return s
       }
       const page = readPage(this.home, s.about)
@@ -502,10 +581,20 @@ export class Memory {
       const fact = this.db.prepare('SELECT * FROM facts WHERE id=?').get(s.fact) as unknown as Fact
       if (!s.correction && scheduled(s.beforeText)) {
         const rules = this.facts().filter(f => f.about === s.about && f.id !== s.fact && !f.flow && scheduled(f.text))
-        const exact = rules.filter(f => matchStatement(s.beforeText, [f.text]))
+        const approved = this.db.prepare(`SELECT fact FROM suggestions WHERE about=? AND afterText=?
+          AND status='accepted' ORDER BY rowid DESC LIMIT 1`).get(s.about, s.beforeText)
+        const plan = approved && this.facts(true).find(f => f.id === approved.fact && !f.flow && !f.replacedBy)
+        const exact = plan ? [plan] : rules.filter(f => matchStatement(s.beforeText, [f.text]))
         const prior = exact.length ? exact : rules.filter(f => sameRule(s.beforeText, f.text))
         const at = now(this.home)
-        if (prior.length === 1) this.replace(prior[0]!.id, s.fact, fact.validFrom > at ? fact.validFrom : at)
+        if (prior.length === 1) {
+          const until = fact.validFrom > at ? fact.validFrom : at
+          const old = prior[0]!
+          this.replace(old.id, s.fact, until)
+          if (old.validFrom > at && until <= old.validFrom) {
+            this.db.prepare('UPDATE facts SET validUntil=?, replacedBy=? WHERE replacedBy=?').run(until, s.fact, old.id)
+          }
+        }
       }
       if (after && after !== s.afterText && fact.kind === 'payment') {
         const dates = after.match(/\b\d{4}-\d\d-\d\d\b/g) ?? []
@@ -542,7 +631,7 @@ export class Memory {
 
   forget(key: string) {
     transaction(this.db, () => {
-      const fact = this.facts(true).find(f => f.id === key)
+      const fact = this.db.prepare('SELECT id FROM facts WHERE id=?').get(key)
       if (!fact) throw new Error('Unknown fact.')
       this.db.prepare("INSERT OR IGNORE INTO state(name,value) VALUES ('forgotten:' || ?, '1')").run(key)
       // Keep the original transcript visible to the member. Never feed these turns back to a model.

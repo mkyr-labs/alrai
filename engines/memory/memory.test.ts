@@ -424,17 +424,23 @@ function fixture(t: TestContext) {
   }
 }
 
-test('dismissing Map edits keeps payments, corrections and refunds, including in a mixed message', async t => {
+test('rejecting a transfer keeps other facts, the original transcript and the last accepted version', async t => {
   const { memory } = fixture(t)
   const paid = 'Nova paid me £500 today.'
   const detail = 'My editor is Ines.'
   await moneyChat(memory, paid + ' ' + detail, [payment(paid, '500', 'today'), payment(detail, '', '', 'detail')])
   const dismiss = () => memory.decide(memory.suggestions()[0]!.id, 'reject')
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  const extra = 'Pit paid me £125 today.'
+  const other = 'My designer is Sam.'
+  await moneyChat(memory, extra + ' ' + other, [payment(extra, '125', 'today'), payment(other, '', '', 'detail')])
   dismiss()
-  dismiss()
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  assert.match(JSON.stringify(memory.recent('money')), /Pit/)
   for (const context of [memory.recent('money', true), memory.episodes(true), memory.episodes()]) {
-    assert.match(JSON.stringify(context), /Nova/)
-    assert.match(JSON.stringify(context), /Ines/)
+    assert.doesNotMatch(JSON.stringify(context), /Pit/)
+    assert.match(JSON.stringify(context), /Sam/)
   }
   const corrected = 'Actually Nova paid £450.'
   await moneyChat(memory, corrected, [{ ...payment(corrected, '450'), action: 'change',
@@ -443,13 +449,13 @@ test('dismissing Map edits keeps payments, corrections and refunds, including in
   const refund = 'Refunded one buyer £149 today.'
   await moneyChat(memory, refund, [payment(refund, '149', 'today', 'return')])
   dismiss()
-  assert.deepEqual(memory.facts().filter(f => f.kind === 'payment').map(f => f.amount), ['-14900', '45000'])
+  assert.deepEqual(memory.facts().filter(f => f.kind === 'payment').map(f => f.amount), ['50000'])
   const list = await moneyChat(memory, 'How much did I earn?', [])
-  assert.deepEqual(list.answer.match(/£\d+/g)?.sort(), ['£149', '£450'])
-  assert.equal(memory.mapPages().length, 0)
+  assert.deepEqual(list.answer.match(/£\d+/g), ['£500'])
+  assert.equal(memory.db.prepare("SELECT count(*) n FROM suggestions WHERE status='rejected'").get()?.n, 3)
 })
 
-test('a payment status question stays read-only and dismissing a Map line preserves the fact', async t => {
+test('a payment status question stays read-only and a dismissed rate is excluded from evidence', async t => {
   const { memory } = fixture(t)
   const text = 'second invoice sent to Northwind'
   await moneyChat(memory, text, [payment(text, '', '', 'unpaid')])
@@ -463,10 +469,10 @@ test('a payment status question stays read-only and dismissing a Map line preser
   const charge = 'he gets 300 eur a month'
   await moneyChat(memory, charge, [payment(charge, '300', '', 'rate')])
   memory.decide(memory.suggestions()[0]!.id, 'reject')
-  assert.deepEqual(memory.visibleFacts().map(f => f.text), [charge, text])
-  assert.match(JSON.stringify(memory.recall(charge).facts), /300/)
+  assert.deepEqual(memory.visibleFacts().map(f => f.text), [text])
+  assert.doesNotMatch(JSON.stringify(memory.recall(charge)), /300 eur/)
   await moneyChat(memory, charge, [payment(charge, '300', '', 'rate')])
-  assert.equal(memory.suggestions().length, 0)
+  assert.equal(memory.suggestions().length, 1)
 })
 
 test('a payment clause survives a task, a question mark or a status marker, or asks for missing evidence', async t => {

@@ -26,6 +26,8 @@ export interface Query {
 }
 
 export interface Observation extends Measures {
+  confirmedNew?: boolean
+  reportedRepeat?: boolean
   when?: string
   validFrom?: string
   validUntil?: string

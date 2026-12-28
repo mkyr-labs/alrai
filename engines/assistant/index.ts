@@ -120,6 +120,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const privateTurn = privateInput || sensitive(draft)
   const marker = draft.includes('[STATUS]') ? '[STATUS]' : draft.trim()
   const input = { at, today, context, recent, message, currency, pending, knownCurrencies, currencyTarget, unit,
+    confirmation: memory.confirmation(history.at(-1)),
     social: draft.includes('[SOCIAL]') }
   const prose = input.social || marker.startsWith('[DRAFT]')
   const command = !privateTurn && !prose ? lookupCommand(marker, message, context) : undefined
