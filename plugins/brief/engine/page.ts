@@ -16,17 +16,17 @@ function plain(value: string) {
 }
 
 const limit = 6
-const more = (count: number, source: string) => `And ${count} more in ${source}.`
+const more = (count: number, suffix: string) => `And ${count} more ${suffix}.`
 
-function bullets(lines: string[], empty: string, source: string) {
+function bullets(lines: string[], empty: string, suffix: string) {
   if (!lines.length) return empty
   const shown = lines.slice(0, limit)
-  if (lines.length > shown.length) shown.push(more(lines.length - shown.length, source))
+  if (lines.length > shown.length) shown.push(more(lines.length - shown.length, suffix))
   return shown.map(line => '- ' + line).join('\n')
 }
 
 export const hash = (line: string) => createHash('sha256').update(line).digest('hex')
-const memoryName = 'Alrai’s memory'
+const memorySuffix = 'in Alrai’s memory'
 type LinkedLine = { hash: string, ids: string[] }
 export type SavedLine = LinkedLine | string // Older briefs stored just the IDs.
 
@@ -63,7 +63,7 @@ export function refreshLearned(markdown: string, saved: SavedLine[], live: Map<s
       return ''
     }
     // Only the overflow count can have multiple IDs.
-    const text = ids.length === entry.ids.length ? line : '- ' + more(ids.length, memoryName)
+    const text = ids.length === entry.ids.length ? line : '- ' + more(ids.length, memorySuffix)
     linked.push({ hash: hash(text), ids })
     return text + raw.slice(line.length)
   })
@@ -84,7 +84,7 @@ export function pageLinks(markdown: string, sources: Source[], learned: SavedLin
     if (line.startsWith('## ')) section = line.slice(3)
     if (!line.startsWith('- ')) return
     const key = hash(line)
-    if (section === labels.learned && !line.endsWith('more in ' + memoryName + '.')) {
+    if (section === labels.learned && !line.endsWith('more ' + memorySuffix + '.')) {
       const index = learned.findIndex(l => typeof l !== 'string' && l.hash === key)
       const link = index >= 0 && learned.splice(index, 1)[0]
       if (link && typeof link !== 'string' && link.ids.length === 1) links[i] = { id: link.ids[0]! }
@@ -117,13 +117,15 @@ function schedule(day: string, items: Item[]) {
 }
 
 function tasks(day: string, todos: Item[]) {
-  const rows: Row[] = []
+  // Planner already orders by due date and time. Only open tasks can overflow.
+  const open: Row[] = [], done: Row[] = []
   for (const item of todos) {
     if (!item.day || item.day > day || (item.done && item.doneOn !== day)) continue
     const state = item.done ? '[x] Done' : item.day === day ? 'Due today' : 'Overdue · ' + displayDate(item.day, day)
+    const rows = item.done ? done : open
     rows.push({ item, text: [state, item.time, plain(item.title)].filter(Boolean).join(' · ') })
   }
-  return rows
+  return open.length >= limit ? open : open.concat(done.slice(0, limit - open.length))
 }
 
 export function makePage(home: string, at: string, sections: Section[], ownPending: number) {
@@ -160,7 +162,7 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
       }
       case 'learned': {
         const facts = memory!.learned
-        const list = bullets(facts.map(f => plain(f.text)), 'No new facts yesterday.', memoryName)
+        const list = bullets(facts.map(f => plain(f.text)), 'No new facts yesterday.', memorySuffix)
         if (facts.length) list.split('\n').forEach((line, i) => {
           const ids = i === limit ? facts.slice(limit).map(f => f.id) : [facts[i]!.id]
           linked.push({ hash: hash(line), ids })
@@ -172,7 +174,8 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
     if (section !== 'approvals') {
       const empty = section === 'today' ? (hasPlan ? 'No events or reminders today.' : 'Planner has nothing yet.')
         : hasPlan || items ? 'Nothing due or overdue.' : 'Planner has nothing yet.'
-      blocks.set(section, rows ? bullets(rows.map(row => row.text), empty, 'Planner') : missingPlanner)
+      const suffix = section === 'todos' ? 'to do in Planner' : 'in Planner'
+      blocks.set(section, rows ? bullets(rows.map(row => row.text), empty, suffix) : missingPlanner)
     }
     blocks.get(section)!.split('\n').forEach((line, i) => {
       const item = i < limit ? rows?.[i]?.item : undefined

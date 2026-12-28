@@ -27,7 +27,7 @@ alrai brief cancel ID
 By default all four sections are on, in the order shown above. The preferred time starts at 07:30. Change either setting separately. The section list sets the order for new pages. When editing a saved copy of the settings, pass `--version N` using the version from `alrai brief settings --json`. A stale edit is refused.
 
 - **Today** lists events and reminders due today, including reminders for later dates.
-- **To-dos** lists items due today or overdue. A tick marks tasks completed today. Planner counts a missed repeat once. Undated tasks stay in Planner.
+- **To-dos** shows open overdue items first, then items due today. Spare rows show tasks completed today with a tick. The count of additional tasks includes only open ones. Planner counts a missed repeat once. Undated tasks stay in Planner.
 - **Needs your OK** counts pending memory suggestions and requests in Daily brief, Planner, Notes, Content, Deals and Money. Only installed plugins that allow read-only access to pending requests count.
 - **What Alrai learned yesterday** shows new facts recorded on the previous local day, leaving out expired or replaced facts.
 

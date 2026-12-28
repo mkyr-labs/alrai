@@ -76,7 +76,7 @@ function entries({ view, open, current }: Pick<Props, 'view' | 'open'> & { curre
     }
     const text = line.slice(2).replace(/\\([\\`*_[\]<>])/g, '$1')
     const source = view.links[i]
-    if (!source && /^And \d+ more in (Planner|Alrai’s memory)\.$/.test(text)) {
+    if (!source && /^And \d+ more (?:to do in Planner|in Planner|in Alrai’s memory)\.$/.test(text)) {
       const memory = section === labels.learned
       const address = memory ? 'memory:' : section === labels.todos ? 'planner:todos' : 'planner:' + view.day
       return <button key={i} className={'brief-row brief-more' + (memory ? ' brief-more-memory' : '')} onClick={() => open(address)}>
