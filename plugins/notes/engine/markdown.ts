@@ -4,7 +4,7 @@ import { id, now, pathIn } from '@alrai/kit'
 
 export type Note = {
   id: string, file: string, version: string, title: string, tags: string[],
-  created: string | null, pinned: boolean, archived: boolean, trash: boolean, text: string
+  created: string | null, pinned: boolean, archived: boolean, trash: boolean, text: string, problem?: string
 }
 export type Summary = Omit<Note, 'text'> & { preview: string }
 export type Change =
@@ -32,6 +32,14 @@ function tags(values: string[]) {
   if (!Array.isArray(values)) throw new Error('Give the tags as a list.')
   const names = values.map(label)
   return names.filter((tag, i) => names.findIndex(t => t.toLowerCase() === tag.toLowerCase()) === i)
+}
+
+function headerTags(value = '') {
+  // Keep quoted JSON tags intact, including tags with commas.
+  if (value.startsWith('[') && value.includes('"')) return tags(JSON.parse(value))
+  if (value.startsWith('[') && value.endsWith(']')) value = value.slice(1, -1).trim()
+  if (/[\[\]"]/.test(value)) throw new Error()
+  return value ? tags(value.split(',')) : []
 }
 
 export function folder(trash: boolean) {
@@ -63,6 +71,8 @@ export function open(home: string, key: string, trash = false) {
   const header = match?.[1] ?? ''
   const text = body.slice(match?.[0].length ?? 0)
   const newline = raw.includes('\r\n') ? '\r\n' : '\n'
+  const base = { id: key, file, version: version(raw), trash, text }
+  let note: Note
   try {
     if (!match && /^---(?:\r?\n|$)/.test(body)) throw new Error()
     const fields = new Map<string, string>()
@@ -78,16 +88,19 @@ export function open(home: string, key: string, trash = false) {
     const pinned = JSON.parse(fields.get('pinned') ?? 'false')
     const archived = JSON.parse(fields.get('archived') ?? 'false')
     if (typeof pinned !== 'boolean' || typeof archived !== 'boolean') throw new Error()
-    const note: Note = {
-      id: key, file, version: version(raw), trash, text, pinned, archived,
+    note = {
+      ...base, pinned, archived,
       title: label(title.startsWith('"') ? JSON.parse(title) : title),
-      tags: tags(JSON.parse(fields.get('tags') ?? '[]')),
+      tags: headerTags(fields.get('tags')),
       created: created ? new Date(created).toISOString() : null,
     }
-    return { note, bom, newline, header }
   } catch {
-    throw new Error('Check the header in ' + file + '. Use a title, tags like ["ideas"], an ISO creation time and true or false for pinned and archived.')
+    note = {
+      ...base, title: key + '.md', tags: [], created: null, pinned: false, archived: false,
+      problem: 'Check the header in ' + file + '. Use a title, tags like ["ideas"], an ISO creation time and true or false for pinned and archived.',
+    }
   }
+  return { note, bom, newline, header }
 }
 
 export const changed = 'This note changed. Read it again and use the new version.'
@@ -95,6 +108,7 @@ export const changed = 'This note changed. Read it again and use the new version
 export function prepare(home: string, change: Change) {
   const source = change.command === 'add' ? undefined : open(home, change.id, change.command === 'restore')
   const before = source?.note
+  if (before?.problem) throw new Error(before.problem)
   if (change.command !== 'add' && (change.version !== undefined || change.command === 'edit' || change.command === 'append')
     && change.version !== before?.version) throw new Error(changed)
 

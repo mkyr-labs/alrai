@@ -63,8 +63,8 @@ function refresh(home: string, db: DB, trash: boolean) {
       const stat = statSync(pathIn(home, file), { bigint: true })
       const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
       if (old.get(file) !== stamp) {
-        const note = open(home, entry.name.slice(0, -3), trash).note
-        const words = [note.title, ...note.tags, note.text].join(' ').toLowerCase()
+        const { note, header } = open(home, entry.name.slice(0, -3), trash)
+        const words = [note.title, ...note.tags, note.text, note.problem && header].join(' ').toLowerCase()
         // A frozen clock can give several notes the same creation instant.
         // Break ties by file creation order, independent of the directory scan.
         const sortKey = (note.created ?? '') + '/' + String(stat.birthtimeNs).padStart(20, '0')

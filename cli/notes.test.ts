@@ -38,6 +38,19 @@ test('list and search pick up a hand edit and rebuild the same notes from Markdo
   assert.deepEqual(await cli('list'), list)
   assert.deepEqual(await cli('search', 'rates'), list)
   assert.equal((await cli('read', note.id)).text, 'Send rates')
+
+  for (const [value, expected] of [['[sales, ideas]', ['sales', 'ideas']], ['sales, ideas', ['sales', 'ideas']],
+    ['sales', ['sales']], ['', []]] as const) {
+    writeFileSync(file, raw.replace('["sales"]', value))
+    assert.deepEqual((await cli('list'))[0].tags, expected)
+  }
+  const broken = raw.replace('pinned: false', 'pinned: yes')
+  writeFileSync(file, broken)
+  const [result] = await cli('list')
+  assert.equal(result.title, note.id + '.md')
+  assert.match(result.problem, /Check the header/)
+  assert.deepEqual(await cli('search', 'rates'), [result])
+  assert.equal(readFileSync(file, 'utf8'), broken)
 })
 
 test('old edits, appends and approvals cannot overwrite newer text', async t => {

@@ -14,7 +14,7 @@ alrai notes pending | approve ID | cancel ID`
 function line(note: Note | Summary) {
   return [note.created && localDay(note.created), note.title, note.pinned && '[pinned]', note.archived && '[archived]',
     note.trash && '[trash]', ...note.tags.map(t => '#' + t), note.id, 'v ' + note.version,
-    'preview' in note && note.preview].filter(Boolean).join('  ')
+    'preview' in note && note.preview, note.problem].filter(Boolean).join('  ')
 }
 
 const string = { type: 'string' } as const
