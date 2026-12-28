@@ -2,7 +2,7 @@ import { localDay, terms } from '@alrai/kit'
 import { dayReply, paymentDay, period, receiptDescription, supportedDay } from './dates.ts'
 import { itemWords } from './items.ts'
 import { correctedTime, selectedTime, singleTime, statements } from './statements.ts'
-import { currencies, currencyReply, display, minor, numbers, withoutParty } from './money.ts'
+import { currencies, currencyReply, display, minor, numbers, orderTerms, withoutParty } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
@@ -78,14 +78,15 @@ function saleAmount(order: string, amount: string, input: Source) {
   if (index >= 0) money.splice(index, 1)
   if (!money.some(n => n.amount === amount)) return
   if (input.total && !input.unitPrice) return amount
-  // Older providers used quantity + amount for units, or amount alone
-  // for a package. A third figure is evidence only if the maths checks.
+  // A legacy count + amount is ambiguous. Only accept that same
+  // amount if the member wrote a complete, matching receipt.
+  if (!input.unitPrice && count) return orderTerms({ text: order, amount })?.count === String(count) ? amount : undefined
   if (!count) {
     if (input.unitPrice) return
     const stated = statedAmount(order, '')
     return stated && money.length === 3 && money.slice(1).some(n => n.amount === amount) ? minor(stated) : amount
   }
-  const price = input.unitPrice ? minor(input.unitPrice) : money[0]?.amount
+  const price = minor(input.unitPrice)
   if (!price || !money.some(v => v.amount === price)) return
   const product = BigInt(count) * BigInt(price)
   const discounts = values.filter(v => v.unit === '%')
@@ -96,13 +97,7 @@ function saleAmount(order: string, amount: string, input: Source) {
     if (price === amount && money.filter(n => n.amount === amount).length < 2) return
     return BigInt(amount) * 10000n === net ? amount : undefined
   }
-  if (input.unitPrice) return discount ? undefined : String(product)
-  if (money.length === 2) {
-    const total = money[1]!.amount!
-    return BigInt(total) * 10000n === net ? total : undefined
-  }
-  if (money.length !== 1 || discount || small.slice(1).some(w => quoted(order.slice(money[0]!.index), w))) return
-  return String(product)
+  return discount ? undefined : String(product)
 }
 
 // An incomplete transfer is evidence only for the same item. A receipt

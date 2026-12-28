@@ -1750,7 +1750,7 @@ function business(t: TestContext) {
   return x
 }
 const sale = (text: string, amount: string, person: string, when: string, quantity = '') =>
-  fact(text, amount, person, 'sale', when, { quantity, about: person ? 'map:business/strategy-calls' : 'map:business/course' })
+  fact(text, '', person, 'sale', when, { quantity, unit_price: quantity ? amount : '', total: quantity ? '' : amount, about: person ? 'map:business/strategy-calls' : 'map:business/course' })
 const received = (text: string, amount: string, person: string, when = 'today', extra = {}) =>
   fact(text, amount, person, 'income', when, { about: incomePage, ...extra })
 const twoCalls = [received(jointCall, '150', 'May Jansen'), received(jointNotes, '150', '', '')]
@@ -2075,18 +2075,18 @@ replay('review sale amounts and tentative notes', 38, async (t, check) => {
     }
   }
   const mugs = 'Sold 3 mugs at 12 EUR each to Ben today'
-  const sold = (q: string, amount = '12', quantity = '3') =>
-    fact(q, amount, 'Ben', 'sale', q.includes('today') ? 'today' : '', { quantity, currency: 'EUR', about: 'map:finance/income' })
+  const sold = (q: string, unit_price = '12', quantity = '3', total = '') =>
+    fact(q, '', 'Ben', 'sale', q.includes('today') ? 'today' : '', { quantity, unit_price, total, currency: 'EUR' })
   // A package and a per-item sale may have the same count and amount.
   // Mark the member's final amount separately in these scripted labels.
   for (const [q, value, quote = q, amount = '12', count = '3', total] of [
-    [mugs + ', 36 EUR total', '3600', undefined, '36'],
+    [mugs + ', 36 EUR total', '3600', undefined, '', '3', '36'],
     ['Ben took 5 sessions for 400 EUR per package', '40000', undefined, '400', '5', '400'],
     ['Sold 12 mugs at 2 EUR each to Ben today', '2400', undefined, '2', '12'],
     [mugs.replace('each', 'per mug'), '3600'], [mugs, '3600'], [mugs + ', 36 EUR total', '3600'], [mugs + ', he paid 30 EUR total', '3000', undefined, '12', '3', '30'],
     [mugs + '. He paid 30 EUR in the end.', '3000', mugs, '12', '3', '30'], [mugs + ', but he only gave me 30', '3000', mugs, '12', '3', '30'],
-    [mugs + ' with 10% off', ''], [mugs + ' with 10% off', '', mugs], [mugs + ', one was free', ''],
-    ['Sold 3 mugs for 12 EUR to Ben today', '1200', undefined, '12', '3', '12'], [mugs.replace('3', '2 of the 3'), '', undefined, '12', '2'],
+    [mugs + ' with 10% off', ''], [mugs + ' with 10% off', '', mugs], [mugs + ', one was free', '', undefined, ''],
+    ['Sold 3 mugs for 12 EUR to Ben today', '1200', undefined, '12', '3', '12'], [mugs.replace('3', '2 of the 3'), '', undefined, '', '2'],
     [mugs.replace('3', 'three'), '3600'], [mugs.replace('12', '12.50'), '3750', undefined, '12.50'],
     [mugs.replace('12', '12,50'), '3750', undefined, '12.50'],
     ['Ben took the 5-session package at 400 EUR today', '40000', undefined, '400', '5', '400'],
@@ -2094,7 +2094,7 @@ replay('review sale amounts and tentative notes', 38, async (t, check) => {
     ['Sold 1.000 stickers at 2 EUR each to Ben today', '200000', undefined, '2', '1000']
   ] as const) {
     const { memory, send } = trial(t)
-    const r = await send(20, q, [{ ...sold(quote, amount, count), total }])
+    const r = await send(20, q, [sold(quote, total ? '' : amount, count, total)])
     const rows = memory.facts()
     check(q + quote, value ? rows.length === 1 && rows[0]?.kind === 'payment' && rows[0]?.amount === value :
       !rows.length && r.answer.includes('?'), [r.answer, rows])
@@ -2223,7 +2223,7 @@ replay('payment labels against stored fields', 16, async (t, check) => {
 // recorded operation, kind, action, picks, amounts and verbatim spans.
 // Map paths and prose come from the notebook and approved lines. The old
 // trace did not record quantity, so exercise both supplied and absent.
-replay('shop orders and discounted receipts', 20, async (t, check) => {
+replay('shop orders and discounted receipts', 26, async (t, check) => {
   const cases = [
     [31, 23, 'sold 3 glosses yesterday at 180 each, 540 MXN', 'yesterday', '180', '3', '54000', '22', '180'],
     [35, 23, 'payment received: 3 lip glosses at 180 MXN each, 540 MXN total, on 2027-07-22', '2027-07-22', '180', '3', '54000', '22', '180'],
@@ -2233,7 +2233,7 @@ replay('shop orders and discounted receipts', 20, async (t, check) => {
     [74, 30, 'sold 12 glosses at 180 again, 2,160, today', 'today', '2160', '12', '216000', '30']
   ] as const
   const july = (day: number) => '2027-07-' + day
-  for (const supplied of [false, true]) {
+  for (const supplied of ['absent', 'legacy', 'explicit']) {
     const { memory, page, send, accept } = trial(t)
     page('business/lip-gloss/prices', 'Lip gloss prices. lip gloss 180 MXN per tube.')
     page('finance/income', 'Income: brand deals, UGC, affiliate payouts, lip gloss sales.')
@@ -2244,21 +2244,28 @@ replay('shop orders and discounted receipts', 20, async (t, check) => {
         if (first) memory.forget(first.id)
       }
       const result = await send(july(day), q, [fact(q, amount, '', 'sale', when, { price, currency: 'MXN',
-        quantity: supplied ? quantity : '' })], { language: 'en', operation: id === 68 ? 'income' : 'remember', scope: 'topic' })
+        quantity: supplied === 'absent' ? '' : quantity,
+        ...(supplied === 'explicit' && { amount: '', unit_price: '', total: total.slice(0, -2) }) })], { language: 'en', operation: id === 68 ? 'income' : 'remember', scope: 'topic' })
       const card = memory.suggestions()[0]
       const row = memory.facts().find(f => f.id === card?.fact)
+      // An old unit amount and count cannot authorize a different payment.
+      if (supplied === 'legacy' && amount + '00' !== total) {
+        check(id + ' ambiguous', !card && !memory.facts().some(f => f.turn === memory.recent('work').at(-1)?.id) &&
+          result.answer.includes('How much was it in total?'), result)
+        continue
+      }
       check(id + ' count ' + supplied, !result.answer.includes('?') && card?.status === 'pending' &&
         row?.kind === 'payment' && row.amount === total && row.currency === 'MXN' &&
         localDay(row.validFrom) === '2027-07-' + earned, [result.answer, row])
       accept()
     }
-    if (!supplied) continue
+    if (supplied !== 'explicit') continue
     // Also replay the whole sequence now that the first report can
     // succeed. A rephrased retry must not create another sale.
     const all = trial(t)
     all.page('business/lip-gloss/prices', 'Lip gloss prices. lip gloss 180 MXN per tube.')
-    for (const [id, day, q, when, amount, quantity, , , price = ''] of cases) {
-      await all.send(july(day), q, [fact(q, amount, '', 'sale', when, { price, currency: 'MXN', quantity })],
+    for (const [id, day, q, when, , quantity, total] of cases) {
+      await all.send(july(day), q, [fact(q, '', '', 'sale', when, { total: total.slice(0, -2), unit_price: '', currency: 'MXN', quantity })],
         { language: 'en', operation: id === 68 ? 'income' : 'remember', scope: 'topic' })
       if (id === 35 || id === 68) {
         const card = all.memory.suggestions()[0]
@@ -2512,7 +2519,7 @@ replay('monthly receipts and open questions', 12, async (t, check) => {
   both(check, 'resolved', await ask(), text => !text.includes('waiting') && includes(...dates.slice(1))(text))
 })
 
-replay('sale units and unrelated figures', 58, async (t, check) => {
+replay('sale units and unrelated figures', 88, async (t, check) => {
   const cases = [
     'I sold 3 mugs for 12 euros each', 'I sold 3 mugs for €12 each', 'I sold 3 mugs for 12€ each',
     'I sold 3 mugs for 12 dollars each', 'I sold 3 mugs for 12 francs each', 'I sold 3 mugs at 12 euros a piece',
@@ -2531,14 +2538,26 @@ replay('sale units and unrelated figures', 58, async (t, check) => {
       memory.suggestions().length === 1 : !row && !memory.suggestions().length &&
       result.answer.includes('How much was it in total?'), [result.answer, row?.amount])
   }
-  for (const q of cases) await run(q, { currency: q.includes('dollars') ? 'USD' : q.includes('francs') ? 'CHF' : 'EUR' }, '3600')
+  const price = { unit_price: '12', total: '', amount: '' }
+  for (const q of cases) {
+    const currency = q.includes('dollars') ? 'USD' : q.includes('francs') ? 'CHF' : 'EUR'
+    await run(q, { currency }, '')
+    await run(q, { currency, ...price }, '3600')
+  }
   const mugs = 'I sold 3 mugs for 12 EUR each'
   for (const tail of [' plus 5 EUR shipping', ', 5 EUR off', ' to 2 people', ', 7 left', ', they cost me 4 EUR each',
     ', usually 15 EUR', ', Ben took 2', ' at the 2027 fair', ' with a 5 EUR tip', ' and paid 6 EUR for postage',
     ', order 118', ', 30 EUR total']) await run(mugs + tail, {}, '')
-  await run(mugs + ' at 10am', {}, '3600')
-  await run(mugs + ', so 36 EUR', {}, '3600')
-  const price = { unit_price: '12', total: '', amount: '' }
+  await run(mugs + ' at 10am', {}, '')
+  await run(mugs + ', so 36 EUR', {}, '')
+  await run(mugs + ', so 36 EUR', { amount: '36' }, '3600')
+  await run(mugs + ', so 36 EUR', { amount: '36', quantity: '12' }, '')
+  await run(mugs + ', so 36 EUR', { amount: '36', total: '', unit_price: '' }, '3600')
+  await run('Ben bought 3 mugs for 36 EUR today', { amount: '36' }, '')
+  await run('Ben bought 3 mugs for 36 EUR today', { amount: '', total: '36', unit_price: '' }, '3600')
+  await run('I sold a 3-pack for 12 EUR', {}, '')
+  await run(mugs, { amount: '36' }, '')
+  await run(mugs + ', order 118', { amount: '118' }, '')
   const total = { unit_price: '', total: '30', amount: '' }
   for (const tail of [' to 2 people', ', 7 left', ' plus 5 EUR shipping', ', order 118']) await run(mugs + tail, price, '3600')
   await run('Vendí 3 tazas a 12 euros cada una, quedan 8', price, '3600')
@@ -2548,7 +2567,7 @@ replay('sale units and unrelated figures', 58, async (t, check) => {
   await run(mugs + ', he paid 30 EUR total', total, '3000')
   await run(mugs + ' and I received 30', { ...total, quote: mugs }, '3000')
   await run(mugs + ' with 10% off, 32.40 EUR total', { ...price, total: '32.40' }, '3240')
-  await run(mugs + ' with 10% off, 32.40 EUR total', {}, '3240')
+  await run(mugs + ' with 10% off, 32.40 EUR total', {}, '')
   await run(mugs + ' with 10% off', price, '')
   await run(mugs + ', 30 EUR total', { ...price, total: '30' }, '')
   await run(mugs, { ...price, quantity: '4' }, '')

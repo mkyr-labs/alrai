@@ -322,9 +322,10 @@ export function parseNotes(data: Partial<Query> & {
     const intent = intents.find(a => a === f.action) ?? (separate ? 'new' : correction && !breakdown ? 'correction' :
       f.action === 'repeat' ? 'same' : f.action === 'change' ? 'detail' : undefined)
     const unitPrice = kind === 'sale' ? line(f.unit_price) : ''
-    const legacy = f.unit_price === undefined && f.total === undefined
+    const legacy = f.unit_price === undefined && f.total === undefined && !f.quantity
     const total = kind === 'sale' ? line(f.total) : ''
-    if (kind === 'sale' && !legacy && !total && !unitPrice) {
+    const countAndAmount = line(f.quantity) && line(f.amount)
+    if (kind === 'sale' && !legacy && !total && !unitPrice && !countAndAmount) {
       notes.paymentIssue ??= 'total'
       continue
     }
