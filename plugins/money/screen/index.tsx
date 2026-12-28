@@ -183,7 +183,7 @@ export default function Money({ run, refresh, refreshCount, setNotice, busy, cha
         purge={item => confirmPurge({
           title: [item.party || item.note || item.category || kindName(item),
             (item.direction === "in" ? "+" : "−") + number(item.amount) + " " + item.currency, dayLabel(item.day)].join(" · "),
-          detail: "Importing the same bank row again will add it as new.",
+          detail: item.fromImport ? "If you import this bank row again, Money will treat it as new or ask you." : undefined,
           purge: () => run("purge", target(item)),
         })}
         toggleTrash={() => { setTrash(!trash); setLoading(true) }} open={setEdit} restore={restore} reset={showAll} />

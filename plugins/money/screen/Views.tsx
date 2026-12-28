@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react"
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react"
 import type { Entry, Group, Period, Total } from "../index"
 import { Amount, dayLabel, kindName, Mark, number, openFromButton, Rows } from "./shared"
 
@@ -44,6 +44,15 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, purge, 
   add(): void, upload(): void, first: boolean, reversed: boolean,
   open(item: Entry): void, restore(item: Entry): void, purge(item: Entry): void, reset(): void, period: Period
 }) {
+  const toolbar = useRef<HTMLDivElement>(null)
+  const [compact, setCompact] = useState(false)
+  useLayoutEffect(() => {
+    if (!trash) return
+    const container = toolbar.current!.closest(".money")!
+    const observer = new ResizeObserver(([entry]) => setCompact(entry.contentRect.width <= 480))
+    observer.observe(container)
+    return () => observer.disconnect()
+  }, [trash])
   const [query, search] = useState("")
   const [filters, expand] = useState(false)
   const [kind, pickKind] = useState("")
@@ -59,7 +68,7 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, purge, 
   function clear() { search(""); pickKind(""); pickStatus(""); pickCurrency("") }
   const limited = text || active || (!trash && !first && Object.keys(period).length > 0)
   return <>
-    <div className="money-toolbar">
+    <div ref={toolbar} className="money-toolbar">
       {trash ? <strong>All dates</strong> : dates}
       <label className="money-search"><Mark name="search" /><input type="search" aria-label="Search entries"
         placeholder="Search" value={query} onChange={e => search(e.target.value)} /></label>
@@ -96,7 +105,7 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, purge, 
     </div> : <>
       <div className="money-grid money-head"><span>Date</span><span>Details</span><span>Category</span>
         <span>Amount</span><span /></div>
-      <Rows key={[query, kind, currency, status, JSON.stringify(period)].join("/")} items={items} height={trash ? 80 : 64} label="Entries"
+      <Rows key={[query, kind, currency, status, JSON.stringify(period)].join("/")} items={items} height={trash ? compact ? 128 : 80 : 64} label="Entries"
         render={item => {
           const title = [item.party, item.category, item.note].filter(Boolean).join(" · ")
           const details = <>

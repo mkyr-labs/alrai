@@ -119,8 +119,9 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
         purge: () => run("purge", { ...target(row), dealCount: count }),
       });
     } else {
+      const note = "note" in row ? Array.from(row.note) : [];
       confirmPurge({
-        title: "title" in row ? row.title : row.clientName + " · " + row.note,
+        title: "title" in row ? row.title : row.clientName + " · " + note.slice(0, 80).join("") + (note.length > 80 ? "…" : ""),
         detail: "title" in row ? "Notes on " + row.clientName + "’s timeline stay." : undefined,
         purge: () => run("purge", target(row)),
       });

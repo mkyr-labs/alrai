@@ -55,8 +55,9 @@ export class Store {
   }
 
   list({ from, to }: { from: string, to: string }, trash = false) {
-    return this.db.prepare(`SELECT ${columns} FROM entries WHERE trashed=? AND day BETWEEN ? AND ?
-      ORDER BY day,rowid`).all(Number(trash), from, to).map(entry)
+    return this.db.prepare(`SELECT ${columns}, source IS NOT NULL AS imported FROM entries WHERE trashed=? AND day BETWEEN ? AND ?
+      ORDER BY day,rowid`).all(Number(trash), from, to).map(({ imported, ...row }) =>
+        trash && imported ? { ...entry(row), fromImport: true } : entry(row))
   }
 
   sources() {
