@@ -178,9 +178,9 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
         <span className="cs-count">{visible.length} {ideas ? "idea" : trash ? "item" : "piece"}{visible.length === 1 ? "" : "s"}</span>
       </div>
       {!visible.length ? <div className="empty">
-        {rows.length ? <><strong>No matches</strong><button className="btn" onClick={() => navigate(view)}>Clear filters</button></>
+        {rows.length ? <><strong tabIndex={-1} data-trash-empty={trash || undefined}>No matches</strong><button className="btn" onClick={() => navigate(view)}>Clear filters</button></>
           : ideas ? <><strong>No ideas yet</strong>Choose New idea to capture your first topic.</>
-          : trash ? <><strong>Trash is empty</strong>Deleted ideas and pieces can be restored here.</>
+          : trash ? <><strong tabIndex={-1} data-trash-empty>Trash is empty</strong>Deleted ideas and pieces can be restored here.</>
           : <><strong>No pieces yet</strong>Develop an idea to start writing your script.
             <button className="btn" onClick={() => navigate("Ideas")}>Go to Ideas</button></>}
       </div> : view === "Pipeline" ? <div className="cs-board">
@@ -188,7 +188,7 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
           items={visible.filter(p => p.stage === step)} focus={focus} />)}
       </div> : <List key={view} items={visible} open={open} busy={busy} trash={trash}
         purge={p => confirmPurge({
-          title: p.title, related: p.scriptPath ? ", its script and previous drafts" : undefined,
+          id: p.id, title: p.title, related: p.scriptPath ? ", its script and previous drafts" : undefined,
           purge: () => run("purge", { id: p.id, version: p.version }).finally(reload),
         })}
         restore={p => quick({ command: "restore", id: p.id, version: p.version },
@@ -214,7 +214,7 @@ function List({ items, trash, open, busy, restore, purge }: {
         : p.tag ? <span className="cs-tag">#{p.tag}</span> : <span className="cs-untagged">—</span>}
       {trash ? <div className="cs-actions">
           <button className="btn" disabled={busy} onClick={() => restore(p)}>Restore</button>
-          <button className="btn" disabled={busy} onClick={() => purge(p)}>Delete forever</button>
+          <button className="btn" data-purge={p.id} disabled={busy} onClick={() => purge(p)}>Delete forever</button>
         </div>
         : <div className="cs-actions">
           <button className="btn" disabled={busy} onClick={() => open({ kind: "develop", piece: p })}>Develop <Icon name="next" /></button>

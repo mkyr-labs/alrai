@@ -17,7 +17,7 @@ export type ScreenProps = {
   refresh(): Promise<void>;
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
   setNotice(text: string, undo?: () => void): void;
-  confirmPurge(item: { title: string; related?: string; detail?: string; purge(): Promise<unknown> }): void;
+  confirmPurge(item: { id: string; title: string; related?: string; detail?: string; purge(): Promise<unknown> }): void;
   Editor: EditorComponent;
 };
 type Trashed = (Client & { latest: string; dealCount: number }) | DealRow | (Interaction & { clientName: string });
@@ -114,14 +114,14 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
       const count = row.dealCount;
       const deals = count + (count === 1 ? " deal" : " deals");
       confirmPurge({
-        title: trashLabels.get(row.id) ?? row.name,
+        id: row.id, title: trashLabels.get(row.id) ?? row.name,
         related: count ? ", its timeline, follow-ups and its " + deals : ", its timeline and follow-ups",
         purge: () => run("purge", { ...target(row), dealCount: count }),
       });
     } else {
       const note = "note" in row ? Array.from(row.note) : [];
       confirmPurge({
-        title: "title" in row ? row.title : row.clientName + " · " + note.slice(0, 80).join("") + (note.length > 80 ? "…" : ""),
+        id: row.id, title: "title" in row ? row.title : row.clientName + " · " + note.slice(0, 80).join("") + (note.length > 80 ? "…" : ""),
         detail: "title" in row ? "Notes on " + row.clientName + "’s timeline stay." : undefined,
         purge: () => run("purge", target(row)),
       });
@@ -237,10 +237,10 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
             <span className="dl-trash-actions">
               <button className="btn" disabled={busy} onClick={() => apply({ command: "restore", ...target(row) }, "Restored.",
                 restored => ({ command: "name" in restored ? "client-delete" : "delete", ...target(restored) }))}>Restore</button>
-              <button className="btn" disabled={busy} onClick={() => removeForever(row)}>Delete forever</button>
+              <button className="btn" data-purge={row.id} disabled={busy} onClick={() => removeForever(row)}>Delete forever</button>
             </span>
           </div>)}</Page>
-          : <Empty heading="Trash is empty" hint="Removed clients, deals and interactions appear here." />}
+          : <div className="empty"><strong tabIndex={-1} data-trash-empty>Trash is empty</strong>Removed clients, deals and interactions appear here.</div>}
       </div>
       : !clients.length ? <div className="dl-state">
         <Empty heading="Start with a client" hint="Add a person or company, then create a deal or set a follow-up.">

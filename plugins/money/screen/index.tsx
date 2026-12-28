@@ -26,7 +26,7 @@ function initialPeriod(today: string): Period {
   return { month: today.slice(0, 7) }
 }
 
-export default function Money({ run, refresh, refreshCount, setNotice, busy, change, Editor, at, reveal, setView, confirmPurge }: ScreenProps) {
+export default function Money({ run, refresh, refreshCount, setNotice, busy, change, Editor, at, reveal, setView, confirmPurge, focusAfterTrash }: ScreenProps) {
   const today = localDay(at)
   const [tab, select] = useState<Tab>("Entries")
   const [period, setPeriod] = useState(() => initialPeriod(today))
@@ -148,8 +148,10 @@ export default function Money({ run, refresh, refreshCount, setNotice, busy, cha
     }
   }
   async function restore(item: Entry) {
+    const focusNext = focusAfterTrash(item.id)
     let saved: Entry
     if (await change(async () => { saved = await run("restore", target(item)) as Entry })) {
+      focusNext()
       setNotice("Entry restored.", undo("delete", target(saved!)))
     }
   }
@@ -181,6 +183,7 @@ export default function Money({ run, refresh, refreshCount, setNotice, busy, cha
         first={first} reversed={reversed}
         add={add} upload={() => navigate("Import CSV")}
         purge={item => confirmPurge({
+          id: item.id,
           title: [item.party || item.note || item.category || kindName(item),
             (item.direction === "in" ? "+" : "−") + number(item.amount) + " " + item.currency, dayLabel(item.day)].join(" · "),
           detail: item.fromImport ? "If you import this bank row again, Money will treat it as new or ask you." : undefined,

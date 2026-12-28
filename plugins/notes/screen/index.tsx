@@ -13,7 +13,7 @@ export type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>;
   at: string; refreshCount: number; busy: boolean; Editor: EditorComponent;
   refresh(): Promise<void>;
-  confirmPurge(item: { title: string; purge(): Promise<unknown> }): void;
+  confirmPurge(item: { id: string; title: string; purge(): Promise<unknown>; removed(): void }): void;
   setNotice(text: string): void;
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
 };
@@ -216,19 +216,17 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
     confirm(undo ? "Change undone." : messages[command], undo ? undefined : () => act(reverse, result, true));
   }
 
-  function trashActions(item: Summary | Note) {
+  function trashActions(item: Summary | Note, reader = false) {
     return <>
       <button className="btn" disabled={busy || !item.version} onClick={() => act("restore", item)}>Restore</button>
-      <button className="btn" disabled={busy || !item.version} onClick={() => confirmPurge({
-        title: item.title,
-        async purge() {
-          await run("purge", { id: item.id, version: item.version });
+      <button className="btn" data-purge={reader ? undefined : item.id} disabled={busy || !item.version} onClick={() => confirmPurge({
+        id: item.id, title: item.title,
+        purge: () => run("purge", { id: item.id, version: item.version }),
+        removed() {
           showNotice(undefined);
-          if (selected?.id === item.id) {
-            select((items[index + 1] ?? items[index - 1])?.id ?? "");
-            showDetail(false);
-          }
-          requestFocus("list");
+          const position = items.findIndex(row => row.id === item.id);
+          select((items[position + 1] ?? items[position - 1])?.id ?? "");
+          showDetail(false);
         },
       })}>Delete forever</button>
     </>;
@@ -281,7 +279,7 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
           </div>
         </div>
         {listError ? retry : !items.length ? !loading && <div className="empty">
-          <strong>{heading}</strong>{hint}
+          <strong tabIndex={-1} data-trash-empty={trash || undefined}>{heading}</strong>{hint}
           {filtered && <button className="btn" onClick={() => browse(view)}>Clear filters</button>}
         </div> : <List items={items} actions={trash ? trashActions : undefined} selected={index} today={today} choose={(i, open) => {
           select(items[i].id); showDetail(open);
@@ -297,7 +295,7 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
           <article>
             <div className="notes-actions">
               <span>{note.trash ? "In trash" : note.archived ? "Archived" : note.created && displayDate(localDay(note.created), today)}</span>
-              {note.trash ? <div className="notes-trash-detail">{trashActions(note)}</div> : <>
+              {note.trash ? <div className="notes-trash-detail">{trashActions(note, true)}</div> : <>
                 <button className="icon-button" disabled={busy || !!note.problem} aria-pressed={note.pinned}
                   aria-label={note.pinned ? "Unpin" : "Pin"} title={note.pinned ? "Unpin" : "Pin"} onClick={() => act("pin", note)}><Icon name="pin" /></button>
                 <button className="icon-button" disabled={busy || !!note.problem} aria-label={note.archived ? "Unarchive" : "Archive"}

@@ -94,7 +94,7 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, purge, 
     {trash && <p className="money-info">Trash · These entries are excluded from totals and exports.</p>}
     {reversed ? rangeError : !items.length ? <div className="empty">
       <Mark name={trash ? "trash" : "ledger"} />
-      <strong>{text || active ? "No matching entries" : trash ? "Trash is empty" : limited ? "No entries for this period" : "No entries yet"}</strong>
+      <strong tabIndex={-1} data-trash-empty={trash || undefined}>{text || active ? "No matching entries" : trash ? "Trash is empty" : limited ? "No entries for this period" : "No entries yet"}</strong>
       {first && !text && !active && <p>Add your first payment or import a bank file.</p>}
       {!trash && !text && !active && <div className="money-start">
         <button className="btn primary" disabled={busy} onClick={openFromButton(add)}>+ New entry</button>
@@ -126,7 +126,7 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, purge, 
             {details}
             <span className="money-actions">
               <button className="btn" disabled={busy} onClick={() => restore(item)}>Restore</button>
-              <button className="btn" disabled={busy} onClick={openFromButton(() => purge(item))}>Delete forever</button>
+              <button className="btn" data-purge={item.id} disabled={busy} onClick={openFromButton(() => purge(item))}>Delete forever</button>
             </span>
           </div> : <button className="money-grid money-row" disabled={busy} onClick={openFromButton(() => open(item))}
             title={title ? title + " · Edit entry" : "Edit entry"}>
