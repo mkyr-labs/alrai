@@ -250,3 +250,60 @@ test('even confirm cannot bypass unclear dates or amounts, and choosing both sti
   assert.equal(JSON.parse(await run([...args, '--confirm'])).imported, 1)
   assert.equal(money(home, { command: 'list' })[0]?.amountMinor, '123400')
 })
+
+function payment(quote: string, amount: string, person: string) {
+  return { quote, text: quote, amount, person, action: 'new', kind: 'income', about: 'map:business/finance/income' }
+}
+
+const income = (party: string, amount: string) => '[PLUGIN]' + JSON.stringify({
+  plugin: 'money', command: 'add', args: { party, amount, direction: 'in' }
+})
+
+async function say(message: string, answers: string[], facts: object[], request = '', correction = false) {
+  return run(['chat', message, '--session', 'payments'], {
+    async complete(task) {
+      if (task === 'chat') return answers.shift() ?? 'OK.'
+      return JSON.stringify({ type: correction ? 'correction' : request ? 'mixed' : 'statement',
+        operation: request ? 'recall' : 'remember', facts, request })
+    }
+  })
+}
+
+test('chat keeps the draft, both payments and the debt when a command is missed', async t => {
+  const home = fixture(t)
+  await run(['map', 'set', 'business/finance', 'Currency: EUR'])
+  await run(['deals', 'client-add', 'Acme'])
+  const first = payment('Nike paid me 500 today', '500', 'Nike')
+  const task = 'Write a thank-you note.'
+  const answer = await say(first.quote + '. ' + task, ['[DRAFT] Thank you, Nike!'], [first], task)
+  assert.match(answer, /Thank you, Nike!/)
+  const a = payment('Acme paid me 300', '300', 'Acme')
+  const b = payment('Adidas paid me 300', '300', 'Adidas')
+  const due = { ...payment('Acme still owes me 1500 for the video', '1500', 'Acme'), kind: 'unpaid', action: 'add' }
+  await say([a.quote, b.quote, due.quote].join('. '), [income('Acme', '300')], [a, b, due])
+  const pending = money(home, { command: 'pending' })
+  assert.equal(pending.length, 3)
+  for (const p of pending) await run(['money', 'approve', p.id])
+  assert.deepEqual(money(home, { command: 'list' }).map(e => e.party).sort(), ['Acme', 'Adidas', 'Nike'])
+  const debts = JSON.parse(await run(['deals', 'pending', '--json']))
+  assert.equal(debts.length, 1)
+  assert.match(debts[0].summary, /1,500.00 EUR/)
+  assert.deepEqual(JSON.parse(await run(['memory', 'suggestions', '--json'])), [])
+})
+
+test('chat identifies the earlier payment on a pending payer correction and an approved retelling', async t => {
+  const home = fixture(t)
+  await run(['map', 'set', 'business/finance', 'Currency: EUR'])
+  const first = payment('Nike paid me 500 today', '500', 'Nike')
+  await say(first.quote, [income('Nike', '500')], [first])
+  const correction = 'It was Adidas'
+  const reply = await say(correction, [income('Adidas', '500')],
+    [{ ...payment(correction, '500', 'Adidas'), action: 'correction' }], '', true)
+  assert.match(reply, /Nike.*cancel/i)
+  const pending = money(home, { command: 'pending' })
+  assert.equal(pending.length, 2)
+  for (const p of pending) await run(['money', p.summary.includes('Nike') ? 'cancel' : 'approve', p.id])
+  const repeated = payment('Adidas paid me 500 today', '500', 'Adidas')
+  assert.match(await say(repeated.quote, ['OK.'], [repeated]), /Adidas.*cancel/i)
+  assert.equal(money(home, { command: 'list' }).length, 1)
+})
