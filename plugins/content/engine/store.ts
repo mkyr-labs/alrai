@@ -1,5 +1,5 @@
 import { hash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, utimesSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
@@ -199,7 +199,21 @@ class Store {
     }
     this.db.prepare("DELETE FROM requests WHERE json_extract(proposal,'$.change.id')=?").run(key)
     this.db.prepare('DELETE FROM pieces WHERE id=? AND version=? AND deletedAt IS NOT NULL').run(key, piece.version)
-    for (const file of files) unlinkSync(file)
+    // A locked script or draft must stop the whole purge before any unlink.
+    const staged = new Map<string, string>()
+    try {
+      for (const path of files) {
+        const temp = path + '.' + id('') + '.tmp'
+        renameSync(path, temp)
+        staged.set(path, temp)
+      }
+      for (const temp of staged.values()) unlinkSync(temp)
+    } catch {
+      for (const [path, temp] of staged) {
+        if (existsSync(temp) && !existsSync(path)) renameSync(temp, path)
+      }
+      throw new Error('Couldn’t remove the script and drafts. Close any open files and try again.')
+    }
     return { purged: key }
   }
 
