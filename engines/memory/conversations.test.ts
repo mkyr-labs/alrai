@@ -1112,3 +1112,129 @@ replay('scheduled changes and follow-up approvals', 8, async (t, check) => {
       (goal === '10:00' || !page.includes('10:00')), { may, june, page })
   }
 })
+
+replay('agency diary', 30, async (t, check) => {
+  const rules = trial(t)
+  const day1 = 'ok so my rules for work: client calls only Mon/Wed, I post agency content at 12:30, I stop work at 19:00, no new clients in August. pls remember these'
+  const clauses = ['client calls only Mon/Wed', 'I post agency content at 12:30', 'I stop work at 19:00', 'no new clients in August']
+  const routine = (quote: string, key: string, extra = {}) => fact(quote, '', '', 'preference', '',
+    { key, about: 'map:business/schedule', ...extra })
+  await rules.send(7, day1, clauses.map(q => routine(q, q)), { type: 'request', request: day1 })
+  check('F request with four facts', rules.memory.suggestions().length === 4, rules.memory.facts())
+  rules.accept()
+  const change = 'I stop at 18:30 from now on, not 19:00'
+  await rules.send(13, change, k => [routine(change, 'stop', { action: 'change', text: 'I stop at 18:30.',
+    replaces: k.find(x => x.text.includes('19:00'))?.id })], { type: 'correction' })
+  rules.accept()
+  const recall = (question: string) => rules.memory.recall(question).facts.map(f => f.text).join()
+  check('F posting survives', recall('what time do I stop work and when do I post agency content?').includes('12:30'))
+  check('F unchanged rule', recall('can I take on new clients in August?').includes('no new clients in August'))
+  const manager = "Hotel Domenica's manager is Lucia"
+  await rules.send(13, manager + ', put that on their page', [fact(manager, '', 'Lucia', 'person')],
+    { type: 'request', request: 'put that on their page' })
+  check('F manager in a request', recall("who is Hotel Domenica's manager?").includes('Lucia'))
+
+  const fallback = trial(t)
+  await fallback.send(7, day1, [], { type: 'request', request: 'pls remember these' })
+  check('F missed clauses remain in context', JSON.stringify(fallback.memory.recall('new clients in August')).includes('no new clients in August') &&
+    !fallback.memory.suggestions().length)
+  const money = trial(t)
+  const hotel = 'Hotel Lantana'
+  const open = "Hotel Lantana paid their retainer last Friday, I'll send the amount later"
+  const first = await money.send('2027-06-08', open, [fact(open.split(',')[0]!, '', hotel, 'income', 'last Friday', { action: 'keep' })])
+  check('I explicitly deferred', !/how much|repeat/i.test(first.answer) && money.memory.facts()[0]?.kind === 'event', first)
+  const amount = "Hotel Lantana's payment from last friday was 1100 dollars, sorry I forgot the amount"
+  await money.send('2027-06-11', amount, [fact(amount, '1100', hotel, 'income', 'last friday', { action: 'change', replaces: '1' })],
+    { type: 'correction' })
+  money.accept()
+  const row = money.memory.facts()[0]!
+  check('B amount in dollars on original date', row.currency === 'USD' && localDay(row.validFrom) === '2027-06-04', row)
+  for (const fix of ["and Lantana's 1100 was dollars, not euro", 'Hotel Lantana paid 1100 USD, dollars. not euro, please fix']) {
+    const { send, memory, accept } = trial(t)
+    const wrong = 'Hotel Lantana paid €1100 today'
+    await send(4, wrong, [fact(wrong, '1100', hotel, 'income', 'today')])
+    accept()
+    await send(14, fix, [fact(fix, '1100', hotel, 'income', '', { currency: 'USD', action: 'change', replaces: '1' })],
+      { type: 'correction' })
+    const active = memory.facts()
+    check('B ' + fix, active.length === 1 && active[0]!.currency === 'USD' && localDay(active[0]!.validFrom) === '2027-05-04' &&
+      memory.suggestions()[0]?.action === 'change', active)
+  }
+  for (const [phrase, language] of [['two days ago', 'en'], ['vor zwei Tagen', 'de'], ['il y a deux jours', 'fr'],
+    ['hace dos días', 'es'], ['due giorni fa', 'it'], ['há dois dias', 'pt'], ['twee dagen geleden', 'nl']]) {
+    const { send, memory } = trial(t)
+    const message = 'I paid Dario Pellegatta 300 for the photo shoot ' + phrase
+    const reply = await send('2027-06-09', message, [fact(message, '300', 'Dario Pellegatta', 'expense', phrase)], { language })
+    const row = memory.facts()[0]!
+    check('CD ' + language, row.kind === 'payment' && localDay(row.validFrom) === '2027-06-07' &&
+      !reply.answer.includes('What day'), row)
+  }
+  const shop = trial(t)
+  const sale = 'a guy from Trattoria Nord bought a template pack, 39, two days ago'
+  await shop.send('2027-06-20', sale, [fact(sale, '39', 'Trattoria Nord')])
+  const receipt = shop.memory.facts()[0]!
+  check('C template pack', receipt.kind === 'payment' && localDay(receipt.validFrom) === '2027-06-18', receipt)
+  const followup = trial(t)
+  const unknown = 'Trattoria Nord paid 39 last week'
+  await followup.send('2027-06-20', unknown, [fact(unknown, '39', 'Trattoria Nord', 'income', 'last week')])
+  const yes = "yes june 18, that's right"
+  await followup.send('2027-06-20', yes, [fact(yes, '', '', 'event')])
+  check('C answer with other words', followup.memory.suggestions()[0]?.afterText.startsWith('2027-06-18') === true)
+  const refund = trial(t)
+  const message = 'I refunded two workshop seats to Osteria Serra, 50 euro, yesterday'
+  const short = message.split(', yesterday')[0]!
+  await refund.send('2027-06-15', message, [fact(short, '50', 'Osteria Serra', 'return')])
+  check('D date outside quote', refund.memory.suggestions()[0]?.afterText.startsWith('2027-06-14') === true)
+  const correction = 'the refund was yesterday, june 14, not today'
+  const older = trial(t)
+  await older.send('2027-06-15', short, [fact(short, '50', 'Osteria Serra', 'return')])
+  const answer = await older.send('2027-06-15', correction, [fact(correction, '50', '', 'refund', 'yesterday', { action: 'change' })],
+    { type: 'correction' })
+  const corrected = older.memory.facts()[0]!
+  check('BI date correction keeps refund direction', !answer.answer.includes('Which payment') &&
+    corrected.amount === '-5000' && localDay(corrected.validFrom) === '2027-06-14', corrected)
+
+  const agency = trial(t)
+  const owner = 'Autumn Reyes'
+  const paid = 'Casa Reyes paid the retainer, 700 euro, yesterday'
+  await agency.send('2027-06-08', paid, [fact(paid, '700', 'Casa Reyes', 'income', 'yesterday')])
+  agency.memory.decide(agency.memory.suggestions()[0]!.id, 'accept',
+    'Autumn Reyes (Casa Reyes): retainer 700 EUR paid 2027-06-07, my edit')
+  const ask = (day: string, question: string, op: string, subject: string, scope = 'party') =>
+    agency.send(day, question, [], { operation: 'recall' }, marker(op, subject, scope))
+  const list = 'list the payments from Autumn Reyes'
+  both(check, 'I named season', await ask('2027-06-08', list, 'INCOME', owner), includes('2027-06-07', '€700'))
+  const second = 'grazie! Autumn Reyes paid june, 700, today'
+  await agency.send('2027-06-18', second, [fact(second, '700', owner, 'income', 'today')])
+  agency.accept()
+  both(check, 'G both names after edit', await ask('2027-06-21', list, 'INCOME', owner), includes('2027-06-07', '2027-06-18'))
+  const before = 'Casa Reyes (Autumn Reyes): retainer 700 a month.'
+  agency.page('agency/retainers', before)
+  const future = 'Autumn Reyes goes to 750 a month from July'
+  await agency.send('2027-06-16', future, [fact(future, '750', owner, 'rate', '',
+    { about: 'map:agency/retainers', oldLine: before, action: 'change' })])
+  agency.accept()
+  both(check, 'E now and planned', await ask('2027-06-21', 'what is Autumn Reyes paying me now?', 'PRICE', owner),
+    s => /700.*\n2027-07-01.*750/.test(s))
+  both(check, 'E after change', await ask('2027-07-02', 'what is Autumn Reyes paying me now?', 'PRICE', owner),
+    s => s.includes('750') && !s.includes('700'))
+  agency.page('workshops', 'Workshops: Instagram for restaurants workshop, €25 per seat, 12 seats max. Held at my studio in Milan.')
+  both(check, 'J original price without page notes', await ask('2027-06-09', 'what do I charge for workshops this month?', 'PRICE', 'workshops', 'topic'),
+    s => s.includes('€25') && !/12 seats|Milan/.test(s))
+  const newPrice = 'il workshop costa 30 a posto'
+  await agency.send('2027-06-17', 'da adesso ' + newPrice, [fact(newPrice, '30', '', 'rate', '',
+    { about: 'map:workshops', key: 'seat_price', oldLine: '€25 per seat', action: 'change' })])
+  agency.accept()
+  const page = readPage(agency.home, 'map:workshops')!.text
+  check('H update only price', page.includes('€30 per seat, 12 seats max') && !page.includes('25'), page)
+  both(check, 'HJ all prices', await ask('2027-06-21', 'what are all my prices?', 'PRICE', '', 'all'),
+    s => s.includes('€30') && !/25|costa|12 seats|studio in Milan/.test(s))
+  both(check, 'H Italian price', await ask('2027-06-21', 'quanto costa il workshop adesso?', 'PRICE', 'workshop', 'topic'),
+    s => s.includes('€30') && !/costa|12 seats|Milan/.test(s))
+  const order = 'workshop: Osteria Serra booked 6 seats at 25, 150, paid today'
+  await agency.send('2027-06-08', order, [fact(order, '150', 'Osteria Serra', 'income', 'today')])
+  both(check, 'J order details', await ask('2027-06-21', 'how many seats did osteria serra buy for the workshop and what did they pay',
+    'INCOME', 'Osteria Serra'), includes('150', '6 ×', '25'))
+  both(check, 'J English price', await ask('2027-06-21', 'what do I charge for workshops this month?', 'PRICE', 'workshops', 'topic'),
+    s => s.includes('€30') && !/costa|12 seats|Milan/.test(s))
+})

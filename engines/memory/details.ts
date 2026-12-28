@@ -1,8 +1,8 @@
 import { localDay, terms } from '@alrai/kit'
-import { paymentDay, period, receiptDescription, supportedDay } from './dates.ts'
+import { dayReply, paymentDay, period, receiptDescription, supportedDay } from './dates.ts'
 import { itemWords } from './items.ts'
 import { correctedTime, selectedTime, singleTime } from './statements.ts'
-import { currencies, display, minor, numbers, withoutParty } from './money.ts'
+import { currencies, currencyReply, display, minor, numbers, withoutParty } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
@@ -157,6 +157,10 @@ export function ground(item: Observation, input: Source) {
   if (!supplied.length && units.length === 1) supplied.push(units[0]!)
   if (quotedUnits.length === 1 && supplied.length === 1 && !evidence.length && item.currency) item.kind = 'currency'
   const requested = currencies(item.currency?.toUpperCase() ?? '')[0]
+  // For a correction the classifier can distinguish the new currency
+  // from a rejected one. Require its literal name, code or symbol.
+  if (requested && input.correction && !supplied.includes(requested) &&
+      message.match(/\p{L}+/gu)?.some(w => currencyReply(w, input.knownCurrencies) === requested)) supplied.push(requested)
   item.currency = supplied.find(u => u === requested) ?? (supplied.length === 1 ? supplied[0] : null)
   if (item.kind === 'currency' && !item.currency) return
   if (evidence.some(n => n.unit === '%') && item.amount) item.kind = 'percent'
@@ -189,7 +193,12 @@ export function ground(item: Observation, input: Source) {
     item.text = item.quote
     monetary = false
   }
-  if (isPayment && item.currency && transfer?.currency && item.currency !== transfer.currency) transfer = undefined
+  // A unit correction changes the same amount, not the day of payment.
+  // An unrelated purchase with a copied ID still gets its own receipt.
+  const unitChange = transfer && input.correction && item.currency && item.amount === transfer.amount &&
+    item.currency !== transfer.currency && !item.when && (!item.person || !transfer.person ||
+      quoted(item.person, transfer.person) || quoted(transfer.person, item.person))
+  if (isPayment && item.currency && transfer?.currency && item.currency !== transfer.currency && !unitChange) transfer = undefined
   const dateOnly = isPayment && item.action === 'change' && item.when && transfer &&
     !item.amount && !supplied.length && (!value || value === transfer.amount) ? transfer : undefined
   if (dateOnly) item.amount = dateOnly.amount
@@ -212,7 +221,12 @@ export function ground(item: Observation, input: Source) {
     const receipt = sentences.length === 1 ? item.quote :
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
-    const datedText = withoutParty(receipt, item.person || transfer?.person)
+    // Some labels end the quote at the amount. Include the trailing
+    // date clause if it is the only other information on this receipt.
+    const rest = source.slice(source.toLowerCase().indexOf(receipt.toLowerCase()) + receipt.length)
+    const suffix = !when && input.singlePayment && input.singleFact && source.includes(receipt) && rest.trim() &&
+      dayReply(rest.replace(/^[\s,]+/, ''), at)
+    const datedText = withoutParty(suffix ? receipt + rest : receipt, item.person || transfer?.person)
     const day = completing ? oldDay : outside ? '' : paymentDay(when, datedText, at, item.amount ? fallback : '', start, input.language)
     if (transfer && correcting && !when && day === oldDay && item.amount === transfer.amount &&
         item.currency === transfer.currency && transfer.kind === 'payment' && item.person === transfer.person) item.action = 'none'
@@ -241,12 +255,14 @@ export function ground(item: Observation, input: Source) {
       item.text = message
     }
   } else {
-    if (start && !supportedDay(start, item.quote, at) && !supportedDay(start, message, at)) item.validFrom = ''
+    const clause = withoutParty(item.quote, item.person)
+    if (start && !supportedDay(start, clause, at) && !supportedDay(start, withoutParty(message, item.person), at)) item.validFrom = ''
     // A provider can label a future price with today's date. Recover
     // an explicit effective day from this price's own clause only.
     if (item.kind === 'rate' && !item.validFrom) {
-      const effective = period(item.quote, at)
-      if (effective && effective.from === effective.until && effective.from > localDay(at)) {
+      const effective = period(clause, at)
+      if (effective && effective.from > localDay(at) && (effective.from === effective.until ||
+          effective.from.endsWith('-01') && effective.from.slice(0, 7) === effective.until.slice(0, 7))) {
         item.validFrom = effective.from
       }
     }
@@ -345,6 +361,12 @@ export function ground(item: Observation, input: Source) {
     item.action = 'none'
     item.replaces = repeated.id
   } else if (item.action === 'none' && !prior) item.action = 'add'
+  if (unitChange && transfer && item.currency && item.amount) {
+    const original = receiptDescription(transfer.text, localDay(transfer.validFrom), at)
+    const changed = original.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g,
+      raw => numbers(raw)[0]?.amount === item.amount ? display(item.amount!, item.currency!) : raw)
+    if (changed !== original) item.text = changed
+  }
   if (dateOnly) item.text = item.validFrom ? item.validFrom + ' — ' + dateOnly.text : dateOnly.text
   if (isPayment && item.amount && !dateOnly) {
     const unit = display(item.amount, item.currency ?? '')

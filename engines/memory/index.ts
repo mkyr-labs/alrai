@@ -6,7 +6,7 @@ import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
 import { changedDay, changedTime, hasSchedule, matchStatement, ruleOnPage, sameRule, scheduled, selectedTime, statements, substitute } from './statements.ts'
 import { datedLine, midnight, receiptDescription, validDay } from './dates.ts'
-import { answerFromMemory, currencies, currencyFor, display, editedAmount, measureText, numbers, sameAmount, unknownPrice, withoutParty } from './money.ts'
+import { answerFromMemory, currencies, currencyFor, display, editedAmount, measureText, numbers, priceChange, sameAmount, unknownPrice, withoutParty } from './money.ts'
 import { itemWords } from './items.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
@@ -16,7 +16,7 @@ export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted, statedAmount } from './details.ts'
 export { hasSchedule } from './statements.ts'
-export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
+export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, minor, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
 export { period, lookupText, dayReply, addedDay } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
@@ -116,10 +116,21 @@ export class Memory {
 
   // Validate evidence against the unmodified Map first. Hide the exact
   // superseded line only when assembling the price list.
-  pricePages(map: Page[]) {
+  pricePages(map: Page[], day = localDay(now(this.home))) {
+    // Approved dated lines are for the member to read. The new price
+    // has its own typed record. Use only its predecessor before the date.
+    const dated = this.db.prepare(`SELECT s.about,s.beforeText,s.afterText,f.validFrom FROM suggestions s
+      JOIN facts f ON f.id=s.fact WHERE f.kind='rate' AND f.validFrom>f.created
+      AND s.status='accepted' AND s.action='change' AND s.afterText<>f.text`).all()
     const changes = this.suggestions().filter(s => s.action === 'change' && s.beforeText)
     return map.map(page => {
       let text = page.text
+      for (const row of dated) {
+        const old = String(row.afterText)
+        if (page.address === row.about && matchStatement(text, [old])) {
+          text = substitute(text, old, (day || localDay(now(this.home))) < localDay(String(row.validFrom)) ? String(row.beforeText) : '')
+        }
+      }
       for (const s of changes) {
         if (page.address === s.about && matchStatement(text, [s.beforeText])) text = substitute(text, s.beforeText, '')
       }
@@ -341,7 +352,7 @@ export class Memory {
       // The member, the transcript and Forget must see the same inputs.
       if (lookup && !notes.paymentIssue) {
         const result = answerFromMemory(query, existing ?? this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()),
-          query.operation === 'rate' ? this.pricePages(map) : [])
+          query.operation === 'rate' ? this.pricePages(map, query.until || query.from) : [])
         if (result && result.answer !== unknownPrice) {
           turn.answer = result.answer
           notes.usedFacts = result.ids
@@ -495,13 +506,20 @@ export class Memory {
     const mapOnly = !prior && !current.some(f => f.key === normalize(item.key))
     const protectedLine = !payment && all.some(f => f.flow && f.about === about &&
       matchStatement(f.text, [item.oldLine]))
-    const old = matchStatement(body, [original, prior?.text, simple && !protectedLine ? item.oldLine : '']) ??
+    const offer = !prior && change && item.kind === 'rate' && !protectedLine && priceChange(body, item)
+    if (offer) {
+      item.text = offer.text
+      item.currency = offer.currency
+      this.db.prepare('UPDATE facts SET text=?,currency=? WHERE id=?').run(item.text, item.currency ?? null, next)
+    }
+    const old = (offer && offer.before) || (matchStatement(body, [original, prior?.text, simple && !protectedLine ? item.oldLine : '']) ??
       (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
-        ? changedDay(body, item.text) : undefined)
+        ? changedDay(body, item.text) : undefined))
     if (item.action === 'remove' && !old) return next
     const reason = item.reason.trim() || 'The member gave an updated detail.'
-    const dated = prior && effective > at && item.action !== 'remove'
-      ? datedLine(measureText(prior, item.currency ?? ''), measureText(item, item.currency ?? ''), effective) : undefined
+    const earlier = prior ? measureText(prior, item.currency ?? '') : item.kind === 'rate' && old
+    const dated = earlier && effective > at && item.action !== 'remove'
+      ? datedLine(earlier, measureText(item, item.currency ?? ''), effective) : undefined
     if (change || (mapOnly && additional && old) ||
         (prior && (old || item.replaces || previous?.status === 'accepted' || previous?.action === 'change'))) {
       // A pending addition was never written, even if the page already has other notes.

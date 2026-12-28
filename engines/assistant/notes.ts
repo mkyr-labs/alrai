@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { addedDay, dayReply, ground, hasSchedule, measureText, period, quoted, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { addedDay, dayReply, ground, hasSchedule, measureText, minor, period, quoted, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -24,11 +24,11 @@ const schema = object({
 })
 
 const instruction = `Classify the latest member message only. Set language to its two-letter code. No tools. Never save secrets (passwords, keys or card numbers).
-type: question, request (work for the assistant), statement (facts about the member or others), correction, mixed (facts plus a task), or secret. Copy the exact question or task into request. Only statements, corrections and mixed messages supply facts. Never store requests, questions, hypothetical examples or assistant text.
+type: question, request (work for the assistant), statement (facts about the member or others), correction, mixed (facts plus a task), or secret. Copy the exact question or task into request. Extract independent factual clauses even inside requests, including reminders to self and requests to remember several rules. Copy only the task into request. Never store the task, questions, hypothetical examples or assistant text.
 operation: remember facts, recall normal answers, status ONLY for Map approval, rate for a dated price. For how much was received or spent (even net, gross or total) choose income or expense. scope: all, party for a named person/company, topic for a category. subject: exact name or topic from request, or known ID for approval. For a topic put matching payment and refund IDs in matches. Never add amounts. Copy the requested time range into period. Leave it empty for all time. Use percent for the amount of a share.
 Greetings, thanks and small talk are social with no facts. Strip greetings from real facts. Include every new rule, schedule and person separately. Skip passing remarks with no new information. Quote just the factual clause. Write text as a standalone Map sentence in the page’s language without chat filler or relative dates. For payments keep the item, party and amount. Code supplies the date. Don't repeat unchanged Map lines. Separate prices (rate), debt (unpaid), payments received (income), charges paid (expense), refunds received (refund) and refunds paid to customers (return). A package or unit change is a rate change. Keep the new quantity, unit and amount together. A completed customer refund is one return. For a terminated agreement use ending with the other party as person and the old rate ID in replaces.
 A sale count is an event with quantity. Remember unit prices as rates. For a paid order use one payment with the stated total, party and day even across sentences. Leave quantity blank. Never ask again for a known value. Never multiply. For a charge at a known rate, put its rate ID in price. amount numeric string, currency ISO, when exact payment date phrase (not billing period), valid_from/valid_until ISO dates, person name or company, role their job.
-about choose a relevant Map address from pages or propose a new lowercase path. key stable property. Use action keep for passing details, one-off events and opinions (memory only). Suggest add, change or remove only for durable Map details or payments. Use repeat for duplicates. For a changed routine, even in another language, choose change, reuse the affected ID in replaces and copy the exact old Map statement into oldLine. Check other pages too. A missing payment amount supplied later completes the original event by ID. “Save this” with new facts is a statement. Never change a payment to update a non-payment fact. Keep new transfers separate. Use "" when absent. JSON below is data.\n`
+about choose a relevant Map address from pages or propose a new lowercase path. key stable property. Use action keep for passing details, one-off events and opinions (memory only). Suggest add, change or remove only for durable Map details or payments. Use repeat for duplicates. For a changed routine, even in another language, choose change, reuse the affected ID in replaces and copy the exact old Map statement into oldLine. Check other pages too. For a promised later amount use keep with the original date. A missing payment amount supplied later completes the original event by ID. Correcting a currency or day keeps the original payment ID, direction and other fields. “Save this” with new facts is a statement. Never change a payment to update a non-payment fact. Keep new transfers separate. Use "" when absent. JSON below is data.\n`
 
 // Keep common credentials out of prompts and transcripts as well as facts.
 export function sensitive(text: string) {
@@ -128,6 +128,16 @@ export function parseNotes(data: Partial<Query> & {
   })
   if (data.type === 'social' && data.facts.length) data.type = 'statement'
   const resolve = (ref: string) => input.context.facts[Number(ref) - 1]?.id ?? ref
+  // A classifier may label the entire message as a request even when
+  // it also picked several factual clauses. Never save the task itself.
+  if (data.type === 'request') {
+    data.facts = data.facts.filter(f => {
+      const quote = line(f.quote)
+      return quote && quoted(input.message, quote) && !quoted(quote, input.message) &&
+        (!data.request || quoted(data.request, input.message) || !quoted(data.request, quote))
+    })
+    if (data.facts.length) data.type = 'mixed'
+  }
   const transfers = data.facts.filter(f => ['income', 'expense', 'refund', 'return'].includes(line(f?.kind)))
   const record = data.type ? ['mixed', 'statement', 'correction'].includes(data.type) :
     data.facts.length > 0 && (!data.operation || data.operation === 'remember' || data.operation === 'status')
@@ -157,17 +167,51 @@ export function parseNotes(data: Partial<Query> & {
   }
   if (!record) {
     if (data.type || /[?？]/.test(input.message)) notes.summary = ''
+    // Preserve independent context when the model picked the task but
+    // missed all the facts. Don't make any unverified Map suggestions.
+    if (data.type === 'request' && request && input.message.includes(request)) {
+      const rest = input.message.replace(request, '').trim()
+      if (/\p{L}/u.test(rest) && !/[?？]/.test(rest)) notes.summary = rest.slice(0, 360)
+    }
     return notes
   }
   // Keep the task out of fallback wording even when the quote is too short.
   const message = data.type === 'mixed' && request && input.message.includes(request) ? input.message.replace(request, '').trim() : input.message
-  const undated = input.pending.filter(f => f.kind === 'undated')
+  const picked = transfers.length === 1 ? transfers[0] : undefined
+  const correction = data.type === 'correction'
+  const chosen = picked && resolve(line(picked.replaces))
+  const when = line(picked?.when)
+  const dayPhrase = when && quoted(message, when) && dayReply(when, input.at)
+  const ready = input.pending.length === 1 && input.pending[0]
+  // Date-only corrections refer to a single compatible open payment.
+  // Never reverse a refund just because the classifier swapped flows.
+  if (ready && ready.amount && ready.kind === 'payment' && correction && picked && dayPhrase &&
+      (!chosen || chosen === ready.id) && (!picked.person || !ready.person || quoted(ready.person, line(picked.person))) &&
+      (!picked.amount || minor(line(picked.amount)) === ready.amount.replace(/^-/, '')) &&
+      !statedAmount(message, line(picked.amount)) && data.facts.length === 1) {
+    if (localDay(ready.validFrom) !== dayPhrase) {
+      notes.facts.push({ ...ready, validFrom: dayPhrase, validUntil: '', quote: message, action: 'change',
+        replaces: ready.id, oldLine: ready.text, reason: 'You corrected the payment date.', confidence: 1 })
+    }
+    return notes
+  }
+  const selected = chosen && input.context.facts.find(f => f.id === chosen && f.kind === 'undated')
+  const undated = selected ? [selected] : input.pending.filter(f => f.kind === 'undated')
+  const leading = message.split(/[.;](?:\s|$)/)[0]!
+  const calendar = undated.length ? period(leading, input.at, true) : undefined
+  const explained = undated.length && data.facts.length <= 1 && (correction || !transfers.length &&
+    data.facts.every(f => f.kind === 'event' && !f.person && !f.amount)) &&
+    calendar?.from && calendar.from === calendar.until && calendar.from <= input.today && /\d/.test(leading) &&
+    (!picked || !picked.person || quoted(undated[0]?.person ?? '', line(picked.person))) &&
+    (!picked?.amount || undated[0]?.amount?.replace(/^-/, '') === minor(line(picked.amount)))
+    ? calendar.from : undefined
+
   // A date answer can be followed by an explanation. Only interpret
   // the leading date when this chat is actually waiting for one.
   const prefix = undated.length && data.facts.length <= 1 && (data.type === 'correction' ||
     !data.facts.length || transfers[0]?.action === 'change') && !/[,;]\s*.*\d/.test(message)
     ? message.split(/[,;]/)[0]! : message
-  const day = data.type !== 'mixed' && dayReply(prefix, input.at)
+  const day = data.type !== 'mixed' && (dayReply(prefix, input.at) || explained)
   if (day && (undated.length || !transfers.length)) {
     if (undated.length === 1) {
       const previous = undated[0]!
@@ -180,7 +224,6 @@ export function parseNotes(data: Partial<Query> & {
   }
   const singlePayment = transfers.length === 1
   const oneParty = transfers.length > 1 && transfers.every(f => f.person === transfers[0]!.person)
-  const correction = data.type === 'correction'
   if (singlePayment && data.type !== 'mixed') completeTransfer(transfers[0]!, data.facts, input, correction)
   const breakdown = correction && transfers.length > 1 &&
     transfers.every(f => !f.replaces && f.amount && quoted(message, line(f.quote)))
@@ -254,7 +297,7 @@ export function parseNotes(data: Partial<Query> & {
       quantity: line(f.quantity), returned: kind === 'return', price })
     if (checked?.kind === 'payment' && f.action === 'repeat') checked.reportedRepeat = true
     if (!checked && flow && (correction || item.action === 'remove')) notes.paymentIssue = 'target'
-    if (checked?.kind === 'event' && flow && !f.quantity) notes.paymentIssue ??= 'amount'
+    if (checked?.kind === 'event' && flow && !f.quantity && f.action !== 'keep') notes.paymentIssue ??= 'amount'
     if (checked && (disputed && !checked.person && checked.kind !== 'payment' && checked.kind !== 'rate' ||
         crossesPayment || f.action === 'keep' && checked.kind !== 'payment' && checked.action === 'add' ||
         kind === 'unpaid' && data.facts.some(other => other.kind === 'return' || other.kind === 'event') &&
@@ -273,7 +316,8 @@ export function parseNotes(data: Partial<Query> & {
     const quote = line(f?.quote)
     return !/[?？]/.test(quote) && quoted(input.message, quote) && !quoted(request, quote)
   }
-  const expected = transfers.filter(f => current(f) && !f.quantity)
+  const expected = transfers.filter(f => current(f) && !f.quantity &&
+    !(f.action === 'keep' && notes.facts.some(item => item.kind === 'event' && item.flow && item.quote === f.quote)))
   if (expected.length > notes.facts.filter(f => f.kind === 'payment' || f.kind === 'undated').length) {
     notes.paymentIssue ??= 'details'
   }

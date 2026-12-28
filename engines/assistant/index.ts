@@ -27,7 +27,9 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
   const contacts = [...new Set(facts.flatMap(f => f.person && (!payments || f.flow) ? [f.person] : []))]
     .sort((a, b) => b.length - a.length)
   const candidates = contacts.filter(name => name.split(' ').some(w => w.length >= 4 && quoted(question, w)))
-  const contact = contacts.find(name => quoted(question, name)) ?? (candidates.length === 1 ? candidates[0] : undefined)
+  const explicit = requested && quoted(question, requested) && facts.some(f =>
+    f.person && quoted(f.text, requested) && quoted(f.text, f.person)) ? requested : undefined
+  const contact = contacts.find(name => quoted(question, name)) ?? explicit ?? (candidates.length === 1 ? candidates[0] : undefined)
   const shortName = requested && terms(requested).find(w => w.length >= 4 && quoted(question, w))
   if (!query.scope && contact) query.scope = 'party'
   query.subject = payments && query.scope === 'all' ? '' : query.scope === 'party' && contact ? contact :
@@ -39,7 +41,8 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
     f.id === query.matches![0] && f.kind === 'payment' && f.amount &&
     (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund'))) return
   const descriptions = facts.filter(f => f.flow || f.kind === 'event').map(f => f.text)
-  const item = withoutParty(question, query.scope === 'party' ? query.subject : '')
+  const party = query.scope === 'party' && query.subject
+  const item = withoutParty(question, party && quoted(question, party) ? party : party && requested || '')
   const calendar = payments ? lookupText(item, descriptions, query.scope === 'topic' ? query.subject : '') : item
   const range = period(calendar, at, payments)
   if (calendar !== item && !range) query.period = ''
@@ -134,7 +137,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     /\d/.test(draft) && currencies(draft).length
   if (lookup || checkFigure) snapshot = memory.snapshot(snapshot)
   const { map, versions } = snapshot
-  const pages = lookup?.operation === 'rate' || checkFigure ? memory.pricePages(map) : []
+  const pages = lookup?.operation === 'rate' || checkFigure ? memory.pricePages(map, period(withoutParty(message, lookup?.subject), at)?.until) : []
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
     marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[(?:SOCIAL|DRAFT)\]\s*/g, ''))
   if (statement) answer = 'Understood.'

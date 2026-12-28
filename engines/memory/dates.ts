@@ -7,7 +7,27 @@ const relative = new Map<string, { unit: Intl.RelativeTimeFormatUnit, delta: num
 const dayLabels = new Set<string>()
 const shortMonths = new Map<string, number>()
 const months = new Map<string, number>(), weekdays = new Map<string, number>()
+// Use the locale's word order and inflections instead of matching
+// English phrases. Keep these spellings local to calendar expressions.
+const counts = {
+  en: 'one two three four five six seven eight nine ten eleven twelve',
+  de: 'einem zwei drei vier fünf sechs sieben acht neun zehn elf zwölf',
+  fr: 'un deux trois quatre cinq six sept huit neuf dix onze douze',
+  es: 'un dos tres cuatro cinco seis siete ocho nueve diez once doce',
+  it: 'un due tre quattro cinque sei sette otto nove dieci undici dodici',
+  pt: 'um dois três quatro cinco seis sete oito nove dez onze doze',
+  nl: 'een twee drie vier vijf zes zeven acht negen tien elf twaalf'
+}
 for (const locale of locales) {
+  const words = counts[locale as keyof typeof counts]
+  const numeric = new Intl.RelativeTimeFormat(locale)
+  for (const [i, word] of words.split(' ').entries()) {
+    const phrase = numeric.format(-i - 1, 'day')
+    for (const label of [phrase, phrase.replace(/\d+/, word)]) {
+      relative.set(calendarWords(label), { unit: 'day', delta: -i - 1 })
+      dayLabels.add(label)
+    }
+  }
   const format = new Intl.DateTimeFormat(locale, { month: 'long' })
   for (let i = 0; i < 12; i++) months.set(format.format(new Date(2024, i, 1)).toLowerCase(), i)
   if (locale === 'en' || locale === 'de') {
@@ -52,10 +72,11 @@ export function addedDay(text: string, quote: string) {
 
 function relativeDate(text: string, dayOnly = false) {
   const phrase = calendarWords(text)
+  const padded = ' ' + phrase + ' '
   for (const [label, date] of relativePhrases) {
     if (dayOnly && date.unit !== 'day') continue
     // French yesterday is also German "here". Require an explicit date phrase.
-    if (phrase === label || label !== 'hier' && (' ' + phrase + ' ').includes(' ' + label + ' ')) return date
+    if (phrase === label || label !== 'hier' && padded.includes(' ' + label + ' ')) return date
   }
 }
 
