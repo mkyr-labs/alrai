@@ -1,37 +1,72 @@
+import { realpathSync, statSync } from 'node:fs'
+import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { parseArgs } from 'node:util'
 import { describe } from '../content.ts'
+import { readDraft } from '../engine/store.ts'
 import { content, type Format, type Piece, type Stage } from '../index.ts'
 
 export const help = `alrai content idea "title" [--tag topic] | ideas [--tag topic]
 alrai content develop ID --format post|short-video|long-video|thread --platform name
-alrai content pieces [--stage stage] [--platform name]`
+alrai content pieces [--stage stage] [--platform name]
+alrai content script ID [--json]
+alrai content script-write ID --file draft.md [--version SCRIPT_VERSION]
+alrai content stage ID scripting|ready
+alrai content schedule ID YYYY-MM-DD [--platform name]
+alrai content posted ID --link https://...
+alrai content calendar [--week|--month] [--day YYYY-MM-DD] [--platform name]
+alrai content delete ID --confirm | trash | restore ID
+alrai content pending | approve ID | cancel ID
+Use --version NUMBER to check an idea or piece. For a script replacement, use the version from script ID --json.`
 
 function line(piece: Piece) {
   return `${piece.id}  ${describe(piece)}  (v${piece.version})`
+}
+
+// File import is local to the command line. Tools only accept Markdown text.
+function draft(home: string, file: string) {
+  const error = 'Choose a Markdown file outside other plugins’ data folders.'
+  const path = resolve(file)
+  if (!/\.md$/i.test(path)) throw new Error(error)
+  let source: string
+  try {
+    source = realpathSync(path)
+    const rel = relative(realpathSync(home), source)
+    const outside = rel.startsWith('..' + sep) || isAbsolute(rel)
+    if ((!outside && !rel.startsWith('content' + sep)) || !/\.md$/i.test(source) || !statSync(source).isFile())
+      throw new Error(error)
+  } catch {
+    throw new Error('Could not open the draft. ' + error)
+  }
+  return readDraft(source)
 }
 
 export function runContent(home: string, args: string[], json: boolean) {
   const [command, ...rest] = args
   if (!command || command === '--help' || command === 'help') return help
   const string = { type: 'string' } as const
+  const flag = { type: 'boolean' } as const
   const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
-    tag: string, platform: string, format: string, stage: string, version: string,
+    tag: string, platform: string, format: string, stage: string, version: string, file: string, link: string,
+    day: string, week: flag, month: flag, confirm: flag,
   } })
   function check(count: number, ...flags: string[]) {
     if (positionals.length !== count || Object.keys(values).some(key => !flags.includes(key))) throw new Error(help)
   }
-  const [arg = ''] = positionals
+  const [arg = '', value = ''] = positionals
   const id = arg.replace(/^content:/, '')
   const version = values.version === undefined ? undefined : Number(values.version)
   const { platform, tag } = values
   let result: Piece
   switch (command) {
     case 'ideas':
-    case 'pieces': {
-      check(0, ...command === 'ideas' ? ['tag'] : ['platform', 'stage'])
+    case 'pieces':
+    case 'trash': {
+      check(0, ...command === 'ideas' ? ['tag'] : command === 'pieces' ? ['platform', 'stage'] : [])
       const rows = command === 'ideas' ? content(home, { command, tag })
-        : content(home, { command, platform, stage: values.stage as Stage })
-      return json ? JSON.stringify(rows) : rows.map(line).join('\n') || 'No ' + command + ' found.'
+        : command === 'trash' ? content(home, { command })
+        : content(home, { command, platform, stage: values.stage as Exclude<Stage, 'idea'> })
+      return json ? JSON.stringify(rows) : rows.map(line).join('\n') ||
+        (command === 'trash' ? 'Trash is empty.' : 'No ' + command + ' found.')
     }
     case 'idea':
       check(1, 'tag')
@@ -42,7 +77,65 @@ export function runContent(home: string, args: string[], json: boolean) {
       if (!values.format || !platform) throw new Error('Choose a --format and --platform for this piece.')
       result = content(home, { command, id, version, format: values.format as Format, platform })
       break
+    case 'script': {
+      check(1)
+      const script = content(home, { command, id })
+      return json ? JSON.stringify(script) : script.text
+    }
+    case 'script-write': {
+      check(1, 'file', 'version')
+      if (!values.file) throw new Error('Provide a Markdown draft with --file draft.md.')
+      const current = content(home, { command: 'script', id })
+      if (current.text && !values.version)
+        throw new Error(`Read the script with alrai content script ${id} --json and pass its --version to replace it.`)
+      const text = draft(home, values.file)
+      result = content(home, { command, id, version: values.version ?? current.version, text })
+      break
+    }
+    case 'stage':
+      check(2, 'version')
+      result = content(home, { command, id, version, stage: value as 'ready' | 'scripting' })
+      break
+    case 'schedule':
+      check(2, 'platform', 'version')
+      result = content(home, { command, id, version, day: value, platform })
+      break
+    case 'posted':
+      check(1, 'link', 'version')
+      if (!values.link) throw new Error('Provide the published link with --link https://...')
+      result = content(home, { command, id, version, link: values.link })
+      break
+    case 'calendar': {
+      check(0, 'week', 'month', 'day', 'platform')
+      if (values.week && values.month) throw new Error('Choose either --week or --month.')
+      const view = content(home, { command, period: values.month ? 'month' : 'week', day: values.day, platform })
+      if (json) return JSON.stringify(view)
+      const lines = view.pieces.map(p => [p.day, p.platform, p.stage, p.title, p.link, p.id].filter(Boolean).join('  '))
+      return view.from + ' to ' + view.to + '\n' + (lines.join('\n') || 'No planned or posted pieces.')
+    }
+    case 'delete':
+    case 'restore':
+      if (command === 'delete' && !values.confirm) throw new Error('Add --confirm to move this item to the trash.')
+      check(1, 'version', ...(command === 'delete' ? ['confirm'] : []))
+      result = content(home, { command, id, version })
+      break
+    case 'pending': {
+      check(0)
+      const rows = content(home, { command })
+      return json ? JSON.stringify(rows) : rows.map(r => r.id + '  ' + r.summary).join('\n') || 'No changes waiting.'
+    }
+    case 'approve':
+      check(1)
+      result = content(home, { command, id })
+      break
+    case 'cancel': {
+      check(1)
+      const cancelled = content(home, { command, id })
+      return json ? JSON.stringify(cancelled) : 'Cancelled.'
+    }
     default: throw new Error(help)
   }
-  return json ? JSON.stringify(result) : line(result)
+  if (json) return JSON.stringify(result)
+  if (result.deletedAt) return 'Moved to trash. Restore with alrai content restore ' + result.id
+  return (command === 'script-write' ? 'Script saved. ' : '') + line(result)
 }
