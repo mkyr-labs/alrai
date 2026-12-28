@@ -1,18 +1,26 @@
-import { localDay, now } from '@alrai/kit'
+import { createHash } from 'node:crypto'
+import { id, localDay, now, pathIn, save } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
-import { period, totals, type Entry, type Group, type Period } from './engine/ledger.ts'
-import { readLedger, withLedger, type Change } from './engine/store.ts'
+import { asCsv, parseCsv, preview, type Batch, type Csv } from './engine/csv.ts'
+import { decimal, period, totals, type Entry, type Fields, type Group, type Period } from './engine/ledger.ts'
+import { readLedger, withLedger, type Change, type Export, type Import, type Request, type Store, type Write } from './engine/store.ts'
 
 export { manifest }
 export type * from './engine/ledger.ts'
-export type { Change }
+export type { Change, Csv, Request, Write }
+export type Preview = ReturnType<typeof preview>
+export type Imported = { imported: number, duplicates: number }
+export type Exported = { path: string, exported: number }
 type List = { command: 'list', trash?: boolean } & Period
 type Totals = { command: 'totals', by?: Group } & Period
-type Input = List | Totals | Change
+export type Input = List | Totals | Write | ({ command: 'preview' } & Csv)
+  | { command: 'propose', change: Write } | { command: 'pending' }
+  | { command: 'approve', id: string } | { command: 'cancel', id: string }
 
 // Validate the command boundary for CLI, desktop and untrusted connector calls alike.
 function check(input: Input) {
-  if (!input || !Object.hasOwn(manifest.commands, input.command)) throw new Error('Unknown Money command.')
+  if (!input || typeof input.command !== 'string' || !Object.hasOwn(manifest.commands, input.command))
+    throw new Error('Unknown Money command.')
   const spec = manifest.commands[input.command]
   const args: Record<string, { type: string, enum?: string[] }> = spec.arguments
   for (const key of spec.required) {
@@ -28,9 +36,69 @@ function check(input: Input) {
   }
 }
 
+export function describe(item: Fields) {
+  return [item.day, item.direction, decimal(item.amountMinor, item.currency), item.currency, item.kind, item.status,
+    item.category && 'category ' + JSON.stringify(item.category), item.party && 'party ' + JSON.stringify(item.party),
+    item.note && 'note ' + JSON.stringify(item.note)].filter(Boolean).join('  ')
+}
+
+export function duplicates(count: number) {
+  return count + (count === 1 ? ' likely duplicate' : ' likely duplicates')
+}
+
+export function describePreview(result: Preview) {
+  const format = result.decimal === 'whole numbers' ? result.decimal : 'decimal ' + result.decimal
+  const count = result.rows.length
+  return [`${count} ${count === 1 ? 'row' : 'rows'}, dates ${result.dateOrder.toUpperCase()}, ${format}. ${result.newEntries} new, ${duplicates(result.duplicates)}.`,
+    ...result.rows.map(row => `Row ${row.record}  ${row.duplicate ? 'Skip duplicate  ' : ''}${describe(row)}`)].join('\n')
+}
+
+// Build the member's review and the operation from the same data under a write lock.
+function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
+  if (change.command === 'import') {
+    const batch = parsed ?? parseCsv(change)
+    const result = preview(batch, store.sources())
+    return {
+      summary: 'Import CSV and skip likely duplicates. ' + describePreview(result),
+      apply() {
+        batch.rows.forEach(({ item, source }, i) => {
+          if (!result.rows[i]!.duplicate) store.insert(item, source)
+        })
+        return { imported: result.newEntries, duplicates: result.duplicates }
+      },
+    }
+  }
+  if (change.command === 'export') {
+    const range = period(change, store.today)
+    const rows = store.list(range)
+    const dates = [range.from === '1000-01-01' ? '' : 'from ' + range.from,
+      range.to === '9999-12-31' ? '' : 'through ' + range.to].filter(Boolean).join(' ') || 'for all dates'
+    return {
+      summary: `Save ${rows.length} entries ${dates}, including notes, in a new CSV in the Money folder.`,
+      snapshot: createHash('sha256').update(JSON.stringify(rows)).digest('hex'),
+      apply() {
+        const path = pathIn(home, `money/${id('entries-')}.csv`)
+        save(path, asCsv(rows))
+        return { path, exported: rows.length }
+      },
+    }
+  }
+  const plan = store.preview(change)
+  const summary = change.command === 'edit' ? `Change ${describe(plan.before!)} to ${describe(plan.after)}`
+    : ({ add: 'Add ', delete: 'Move to trash ', restore: 'Restore ' })[change.command] + describe(plan.after)
+  return { summary, apply: () => store.apply(change, plan) }
+}
+
 export function money(home: string, input: List): Entry[]
 export function money(home: string, input: Totals): ReturnType<typeof totals>
 export function money(home: string, input: Change): Entry
+export function money(home: string, input: { command: 'preview' } & Csv): Preview
+export function money(home: string, input: Import): Imported
+export function money(home: string, input: Export): Exported
+export function money(home: string, input: { command: 'propose', change: Write }): Request & { reused?: boolean }
+export function money(home: string, input: { command: 'pending' }): Request[]
+export function money(home: string, input: { command: 'approve', id: string }): Entry | Imported | Exported
+export function money(home: string, input: { command: 'cancel', id: string }): { cancelled: string }
 export function money(home: string, input: Input) {
   check(input)
   const today = localDay(now(home))
@@ -39,5 +107,37 @@ export function money(home: string, input: Input) {
     const rows = readLedger(home, today, store => store?.list(range, input.command === 'list' && input.trash) ?? [])
     return input.command === 'list' ? rows : totals(rows, input.by)
   }
-  return withLedger(home, today, store => store.apply(input))
+  if (input.command === 'pending') return readLedger(home, today, store => store?.pending() ?? [])
+  if (input.command === 'preview') {
+    const batch = parseCsv(input)
+    return readLedger(home, today, store => preview(batch, store?.sources() ?? []))
+  }
+  if (input.command === 'propose') {
+    check(input.change)
+    const spec = manifest.commands[input.change.command]
+    if (!spec.tool || !spec.requiresApproval) throw new Error('Choose a Money change for approval.')
+  }
+  const change = input.command === 'propose' ? input.change : input
+  const batch = change.command === 'import' ? parseCsv(change) : undefined
+  return withLedger(home, today, store => {
+    if (input.command === 'cancel') {
+      store.take(input.id)
+      return { cancelled: input.id }
+    }
+    if (input.command === 'approve') {
+      const request = store.take(input.id)
+      const plan = prepare(home, store, request.change)
+      if (request.summary !== plan.summary || request.snapshot !== plan.snapshot)
+        throw new Error('The ledger changed. Cancel this request and review a new one.')
+      return plan.apply()
+    }
+    if (input.command === 'propose') {
+      // An approval tomorrow must still use the day the member saw.
+      const change = input.change.command === 'add' ? { day: today, ...input.change }
+        : input.change.command === 'export' ? { command: 'export' as const, ...period(input.change, today) } : input.change
+      const plan = prepare(home, store, change, batch)
+      return store.propose(change, plan.summary, plan.snapshot)
+    }
+    return prepare(home, store, input, batch).apply()
+  })
 }

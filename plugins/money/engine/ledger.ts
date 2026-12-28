@@ -16,9 +16,12 @@ export type Total = {
   income: string, spending: string, net: string
 }
 
+export function validDay(value: string) {
+  return typeof value === 'string' && /^[1-9]\d{3}-\d\d-\d\d$/.test(value) && localDay(value + 'T12:00:00') === value
+}
+
 function day(value: string) {
-  if (typeof value !== 'string' || !/^[1-9]\d{3}-\d\d-\d\d$/.test(value) || localDay(value + 'T12:00:00') !== value)
-    throw new Error('Use a real day in YYYY-MM-DD format.')
+  if (!validDay(value)) throw new Error('Use a real day in YYYY-MM-DD format.')
   return value
 }
 

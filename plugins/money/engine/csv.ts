@@ -1,0 +1,164 @@
+import { createHash } from 'node:crypto'
+import { decimal, fields, validDay, type Add, type Entry, type Fields } from './ledger.ts'
+
+type Order = 'ymd' | 'mdy' | 'dmy'
+type Decimal = 'dot' | 'comma'
+export type Csv = { csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal }
+
+// Quoted fields may contain the delimiter, doubled quotes and line breaks.
+function records(csv: string, separator: string) {
+  const rows: string[][] = []
+  let row: string[] = [], cell = '', quoted = false, closed = false
+  for (let i = 0; i <= csv.length; i++) {
+    const c = csv[i]
+    if (quoted) {
+      if (c === undefined) throw new Error('The CSV ends inside a quoted field.')
+      if (c !== '"') cell += c
+      else if (csv[i + 1] === '"') { cell += '"'; i++ }
+      else { quoted = false; closed = true }
+    } else if (c === separator || c === '\n' || c === '\r' || c === undefined) {
+      row.push(cell.trim())
+      cell = ''
+      closed = false
+      if (c !== separator) {
+        if (row.some(Boolean)) rows.push(row)
+        row = []
+      }
+    } else if (c === '"' && !cell && !closed) quoted = true
+    else if (c === '"' || closed) throw new Error('Check the quotes in the CSV.')
+    else cell += c
+  }
+  return rows
+}
+
+function columns(header: string[]) {
+  const names = header.map(name => name.toLowerCase().replace(/[\s_-]/g, ''))
+  function find(...choices: string[]) {
+    const matches = names.map((name, i) => choices.includes(name) ? i : -1).filter(i => i >= 0)
+    if (matches.length > 1) throw new Error(`Keep one CSV column for ${choices[0]}.`)
+    return matches[0] ?? -1
+  }
+  const date = find('day', 'date', 'transactiondate', 'bookingdate')
+  const amount = find('amount', 'value')
+  const debit = find('debit', 'moneyout', 'withdrawal')
+  const credit = find('credit', 'moneyin', 'deposit')
+  if (date < 0 || (amount < 0 && (debit < 0 || credit < 0)))
+    throw new Error('Include a Date column and either Amount or both Debit and Credit.')
+  if (amount >= 0 && (debit >= 0 || credit >= 0))
+    throw new Error('Use either Amount or Debit and Credit in the CSV.')
+  return { date, amount, debit, credit, currency: find('currency', 'currencycode'), direction: find('direction'),
+    kind: find('kind'), status: find('status'), category: find('category'), party: find('party', 'payee', 'counterparty', 'merchant'),
+    note: find('note', 'description', 'memo', 'details'), bankId: find('transactionid'), moneyId: find('moneyid') }
+}
+
+function parseDay(raw: string, order: Order) {
+  const parts = raw.split(/[./-]/)
+  const [year, month, day] = ['y', 'm', 'd'].map(key => parts[order.indexOf(key)] ?? '') as [string, string, string]
+  if (parts.length !== 3 || !/^[1-9]\d{3}$/.test(year) || !/^\d\d?$/.test(month) || !/^\d\d?$/.test(day)) return
+  const iso = [year, month.padStart(2, '0'), day.padStart(2, '0')].join('-')
+  if (validDay(iso)) return iso
+}
+
+function parseAmount(raw: string, decimal: Decimal) {
+  const normalized = decimal === 'dot' ? raw : raw.replace(/[,.]/g, c => c === ',' ? '.' : ',')
+  if (!/^[+-]?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(normalized)) return
+  return normalized.replaceAll(',', '').replace(/^[+-]/, '')
+}
+
+function hash(data: string[]) {
+  return createHash('sha256').update(JSON.stringify(data)).digest('hex')
+}
+
+export function fingerprint(item: Fields) {
+  return hash([item.day, item.direction, item.amountMinor, item.currency, item.party, item.note])
+}
+
+const unescapeCell = (value: string) => value.replace(/^'(?=['=+@-])/, '')
+
+export function parseCsv(input: Csv) {
+  const csv = input.csv.replace(/^\uFEFF/, '')
+  const header = csv.split(/[\r\n]/, 1)[0]!
+  const separator = [';', '\t', ','].find(s => header.includes(s)) ?? ','
+  const [first, ...data] = records(csv, separator)
+  if (!first || !data.length) throw new Error('Provide a CSV header and at least one entry.')
+  const col = columns(first)
+  const rows = data.map((row, i) => {
+    const record = i + 2
+    if (row.length !== first.length) throw new Error(`Check the number of columns in CSV row ${record}. Quote amounts that contain the separator.`)
+    const debit = row[col.debit], credit = row[col.credit]
+    if (col.amount < 0 && !!debit === !!credit) throw new Error(`Fill in either Debit or Credit on CSV row ${record}.`)
+    const raw = row[col.amount] ?? (debit || credit)!
+    const direction = debit ? 'out' : credit ? 'in' : row[col.direction]?.toLowerCase() || (raw.startsWith('-') ? 'out' : 'in')
+    if ((raw.startsWith('-') && direction !== 'out') || (raw.startsWith('+') && direction !== 'in') ||
+        (row[col.direction] && row[col.direction]!.toLowerCase() !== direction))
+      throw new Error(`The sign and direction disagree on CSV row ${record}.`)
+    return { row, record, raw, direction }
+  })
+  // Test conventions across the whole file before removing even one thousands separator.
+  const orders: Order[] = input.dateOrder ? [input.dateOrder] : ['ymd', 'dmy', 'mdy']
+  const dates = orders.filter(order => rows.every(({ row }) => parseDay(row[col.date]!, order)))
+  if (!dates.length) throw new Error('Check the dates. Use one date order and four-digit years throughout the CSV.')
+  if (dates.length > 1) throw new Error('Which date comes first? Choose --date-order dmy for day first or --date-order mdy for month first.')
+  const choices: Decimal[] = input.decimal ? [input.decimal] : ['dot', 'comma']
+  const formats = choices.filter(format => rows.every(({ raw }) => parseAmount(raw, format)))
+  if (!formats.length) throw new Error('Check the amounts. Use one number format throughout the CSV.')
+  const integers = rows.every(({ raw }) => /^[+-]?\d+$/.test(raw))
+  if (!integers && formats.length > 1) throw new Error('Which mark separates the decimal places? Choose --decimal dot or --decimal comma.')
+  const dateOrder = dates[0]!, format = formats[0]!
+  return {
+    dateOrder, decimal: integers ? 'whole numbers' : format,
+    rows: rows.map(({ row, record, raw, direction }) => {
+      const cell = (index: number) => row[col.moneyId] ? unescapeCell(row[index] ?? '') : row[index] ?? ''
+      try {
+        const day = parseDay(row[col.date]!, dateOrder)!
+        const item = fields({ day, direction: direction as Add['direction'], amount: parseAmount(raw, format)!,
+          currency: row[col.currency] || input.currency, kind: (row[col.kind]?.toLowerCase() || undefined) as Add['kind'],
+          status: (row[col.status]?.toLowerCase() || undefined) as Add['status'],
+          category: cell(col.category), party: cell(col.party), note: cell(col.note) }, day)
+        const source = row[col.bankId] ? 'bank:' + hash([row[col.bankId]!, item.currency])
+          : row[col.moneyId] ? 'money:' + row[col.moneyId] : fingerprint(item)
+        return { record, item, source }
+      } catch (error) {
+        throw new Error(`CSV row ${record}: ${(error as Error).message}`)
+      }
+    }),
+  }
+}
+
+export type Batch = ReturnType<typeof parseCsv>
+
+// Keep the original fingerprint even after an edit or a move to the trash.
+export function preview(batch: Batch, existing: (Fields & { id: string, source: string | null })[]) {
+  const sources = new Set<string>()
+  const content = new Set<string>()
+  const unnumbered = new Set<string>()
+  function remember(item: Fields, source: string | null) {
+    const key = fingerprint(item)
+    content.add(key)
+    if (!source || !source.includes(':')) unnumbered.add(key)
+    if (source) sources.add(source)
+  }
+  for (const row of existing) {
+    sources.add('money:' + row.id)
+    remember(row, row.source)
+  }
+  const rows = batch.rows.map(({ record, item, source }) => {
+    const key = fingerprint(item)
+    const duplicate = sources.has(source) || (source.includes(':') ? unnumbered : content).has(key)
+    remember(item, source)
+    return { record, ...item, duplicate }
+  })
+  const duplicates = rows.filter(row => row.duplicate).length
+  return { dateOrder: batch.dateOrder, decimal: batch.decimal, rows, duplicates, newEntries: rows.length - duplicates }
+}
+
+function quote(cell: string) {
+  // Neutralize spreadsheet formulas. Double the prefix on literal leading apostrophes.
+  return '"' + cell.replace(/^(['=+@-])/, "'$1").replaceAll('"', '""') + '"'
+}
+
+export function asCsv(rows: Entry[]) {
+  const header = 'day,amount,currency,direction,kind,category,party,note,status,money_id'
+  return [header, ...rows.map(item => [item.day, decimal(item.amountMinor, item.currency), item.currency,
+    item.direction, item.kind, item.category, item.party, item.note, item.status, item.id].map(quote).join(',')), ''].join('\r\n')
+}

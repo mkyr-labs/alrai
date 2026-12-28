@@ -1,10 +1,16 @@
 import { existsSync } from 'node:fs'
 import { database, id, pathIn, transaction } from '@alrai/kit'
-import { fields, type Add, type Entry, type Fields } from './ledger.ts'
+import { fields, type Add, type Entry, type Fields, type Period } from './ledger.ts'
+import type { Csv } from './csv.ts'
 
 export type Change = ({ command: 'add' } & Add)
   | ({ command: 'edit', id: string, version: number } & Partial<Add>)
   | { command: 'delete' | 'restore', id: string, version: number }
+export type Import = { command: 'import' } & Csv
+export type Export = { command: 'export' } & Period
+export type Write = Change | Import | Export
+export type Request = { id: string, summary: string }
+type Proposal = Request & { change: Write, snapshot?: string }
 
 const file = 'money/money.sqlite'
 
@@ -39,7 +45,7 @@ function entry(row: Record<string, unknown>) {
 }
 
 export class Store {
-  db
+  private db
   today
   constructor(db: ReturnType<typeof database>, today: string) {
     this.db = db
@@ -49,6 +55,10 @@ export class Store {
   list({ from, to }: { from: string, to: string }, trash = false) {
     return this.db.prepare(`SELECT ${columns} FROM entries WHERE trashed=? AND day BETWEEN ? AND ?
       ORDER BY day,rowid`).all(Number(trash), from, to).map(entry)
+  }
+
+  sources() {
+    return this.db.prepare(`SELECT ${columns},source FROM entries`).all() as unknown as (Entry & { source: string | null })[]
   }
 
   preview(change: Change) {
@@ -70,8 +80,7 @@ export class Store {
     return { ...item, id: key, version: 1, trashed: false }
   }
 
-  apply(change: Change): Entry {
-    const { before, after } = this.preview(change)
+  apply(change: Change, { before, after } = this.preview(change)): Entry {
     if (!before) return this.insert(after)
     const trashed = change.command === 'delete'
     this.db.prepare(`UPDATE entries SET version=version+1,trashed=?,day=?,amountMinor=?,currency=?,direction=?,
@@ -79,5 +88,25 @@ export class Store {
       .run(Number(trashed), after.day, BigInt(after.amountMinor), after.currency, after.direction, after.kind,
         after.status, after.category, after.party, after.note, before.id)
     return { ...after, id: before.id, version: before.version + 1, trashed }
+  }
+
+  pending(): Request[] {
+    return this.db.prepare("SELECT id,json_extract(proposal,'$.summary') AS summary FROM requests ORDER BY rowid")
+      .all().map(row => ({ id: String(row.id), summary: String(row.summary) }))
+  }
+
+  propose(change: Write, summary: string, snapshot?: string) {
+    const proposal = JSON.stringify({ change, summary, snapshot })
+    const existing = this.db.prepare('SELECT id FROM requests WHERE proposal=?').get(proposal)
+    if (existing) return { id: String(existing.id), summary, reused: true }
+    const key = id('r')
+    this.db.prepare('INSERT INTO requests VALUES (?,?)').run(key, proposal)
+    return { id: key, summary }
+  }
+
+  take(key: string): Proposal {
+    const row = this.db.prepare('DELETE FROM requests WHERE id=? RETURNING proposal').get(key)
+    if (!row) throw new Error('That request is no longer waiting for approval.')
+    return { id: key, ...JSON.parse(String(row.proposal)) }
   }
 }

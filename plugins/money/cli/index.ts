@@ -1,15 +1,45 @@
-import { manifest, money, type Change, type Entry, type Group, type Period } from '../index.ts'
-import { decimal } from '../engine/ledger.ts'
+import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
+import { describe, describePreview, duplicates, manifest, money, type Change, type Csv, type Entry,
+  type Exported, type Group, type Imported, type Period } from '../index.ts'
 
 export const help = `alrai money add in|out AMOUNT CURRENCY [--day YYYY-MM-DD] [--kind income|spending|refund|transfer] [--status planned|done] [--category NAME] [--party NAME] [--note TEXT]
 alrai money list [--trash] | totals [--by category|party]
-Periods for list and totals: --month YYYY-MM | --year YYYY | --from DAY --to DAY | --so-far (this month through today). Default: all dates.
+alrai money import bank.csv [--date-order dmy|mdy|ymd] [--decimal dot|comma] [--currency CODE] [--confirm]
+alrai money export [--year YYYY]
+alrai money pending | approve ID | cancel ID
+Periods for list, totals and export: --month YYYY-MM | --year YYYY | --from DAY --to DAY | --so-far (this month through today). Default: all dates.
 alrai money edit ID --version N [--amount AMOUNT] [--currency CODE] [--direction in|out] [other add options]
 alrai money delete ID --version N --confirm | restore ID --version N`
 
 function line(item: Entry) {
-  return [item.day, item.direction, decimal(item.amountMinor, item.currency), item.currency, item.kind,
-    item.status, item.category, item.party, item.note, item.id, 'v' + item.version].filter(Boolean).join('  ')
+  return `${item.trashed ? 'Moved to trash  ' : ''}${describe(item)}  ${item.id}  v${item.version}`
+}
+
+function output(result: Entry | Exported | Imported, json: boolean) {
+  if (json) return JSON.stringify(result)
+  if ('exported' in result) return `Saved ${result.exported} entries to ${result.path}`
+  if ('imported' in result) return `Imported ${result.imported}. Skipped ${duplicates(result.duplicates)}.`
+  return line(result)
+}
+
+// Only the CLI takes a path. Tools receive CSV text and cannot open files on the member's computer.
+function readCsv(home: string, file: string) {
+  function checkPath(root: string, path: string) {
+    const rel = relative(root, path)
+    const inside = !isAbsolute(rel) && !rel.startsWith('..' + sep) && rel !== '..'
+    if ((inside && rel.includes(sep) && !rel.startsWith('money' + sep)) || /[\\/]\.auth[\\/]/i.test(path) ||
+        extname(path).toLowerCase() !== '.csv' || /^[\\/]{2}/.test(path))
+      throw new Error('Choose a local CSV outside other Alrai folders.')
+  }
+  checkPath(home, resolve(file))
+  if (!existsSync(file)) throw new Error('Cannot find that CSV file.')
+  const path = realpathSync(file)
+  checkPath(existsSync(home) ? realpathSync(home) : home, path)
+  if (!statSync(path).isFile()) throw new Error('Choose a CSV file.')
+  const bytes = readFileSync(path)
+  try { return new TextDecoder('utf-8', { fatal: true }).decode(bytes) }
+  catch { throw new Error('Save the CSV as UTF-8 and try again.') }
 }
 
 export function runMoney(home: string, args: string[], json: boolean) {
@@ -24,16 +54,16 @@ export function runMoney(home: string, args: string[], json: boolean) {
   while (rest.length) {
     const arg = rest.shift()!
     if (!arg.startsWith('--')) { positional.push(arg); continue }
-    if (arg === '--confirm' && command === 'delete' && !confirm) { confirm = true; continue }
+    if (arg === '--confirm' && (command === 'delete' || command === 'import') && !confirm) { confirm = true; continue }
     const key = arg.slice(2).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
-    if (!Object.hasOwn(options, key) || Object.hasOwn(values, key)) throw new Error('Check the option ' + arg + '.')
+    if (key === 'csv' || !Object.hasOwn(options, key) || Object.hasOwn(values, key)) throw new Error('Check the option ' + arg + '.')
     const { type } = options[key]!
     if (type === 'boolean') { values[key] = true; continue }
     const value = rest.shift()
     if (value === undefined || value.startsWith('--')) throw new Error('Provide a value for ' + arg + '.')
     values[key] = type === 'integer' ? Number(value) : value
   }
-  const names = command === 'add' ? ['direction', 'amount', 'currency'] : Object.hasOwn(options, 'id') ? ['id'] : []
+  const names = command === 'add' ? ['direction', 'amount', 'currency'] : Object.hasOwn(options, 'csv') ? ['csv'] : Object.hasOwn(options, 'id') ? ['id'] : []
   if (positional.length !== names.length) throw new Error(help)
   names.forEach((name, i) => {
     if (Object.hasOwn(values, name)) throw new Error('Provide ' + name + ' only once.')
@@ -53,12 +83,28 @@ export function runMoney(home: string, args: string[], json: boolean) {
         `${row.currency}  Income ${row.income}  Spending ${row.spending}  Net ${row.net}`
       ).join('\n') || 'No completed income, spending or refunds.'
     }
+    case 'import': case 'preview': {
+      const csv = { ...values, csv: readCsv(home, String(values.csv)) } as Csv
+      if (confirm) return output(money(home, { command: 'import', ...csv }), json)
+      const result = money(home, { command: 'preview', ...csv })
+      return json ? JSON.stringify(result) : describePreview(result) +
+        '\nNothing saved. Check these rows, then repeat money import with --confirm.'
+    }
+    case 'export': return output(money(home, { command, ...range }), json)
+    case 'pending': {
+      const requests = money(home, { command })
+      return json ? JSON.stringify(requests) : requests.map(r => r.id + '  ' + r.summary).join('\n') || 'No changes waiting.'
+    }
+    case 'approve': return output(money(home, { command, id: String(values.id) }), json)
+    case 'cancel': {
+      const result = money(home, { command, id: String(values.id) })
+      return json ? JSON.stringify(result) : 'Cancelled.'
+    }
     case 'delete':
       if (!confirm) throw new Error('Check the entry and add --confirm to move it to the trash.')
       break
     case 'add': case 'edit': case 'restore': break
     default: throw new Error(help)
   }
-  const row = money(home, { command, ...values } as Change)
-  return json ? JSON.stringify(row) : (row.trashed ? 'Moved to trash  ' : '') + line(row)
+  return output(money(home, { command, ...values } as Change), json)
 }
