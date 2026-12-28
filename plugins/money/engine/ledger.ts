@@ -73,7 +73,7 @@ export function fields(input: Partial<Add>, today: string, before?: Entry): Fiel
   const direction = input.direction ?? before?.direction
   if (direction !== 'in' && direction !== 'out') throw new Error('Choose in or out.')
   const normal = direction === 'in' ? 'income' : 'spending'
-  const kind = input.kind ?? before?.kind ?? normal
+  const kind = input.kind ?? (before?.kind === 'refund' || before?.kind === 'transfer' ? before.kind : normal)
   if (kind !== normal && kind !== 'refund' && kind !== 'transfer')
     throw new Error('Choose income for money in, spending for money out, or mark a refund or transfer.')
   const status = input.status ?? before?.status ?? 'done'
