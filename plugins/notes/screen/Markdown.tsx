@@ -8,7 +8,7 @@ type Props = {
 };
 
 function listItem(line: string) {
-  const match = /^([ \t]*)(?:(\d+)[.)]|[-*+])\s+(?:\[([ xX])\]\s+)?(.*)$/.exec(line);
+  const match = /^([ \t]*)(?:(\d+)[.)]|[-*+])\s+(?:\[([ xX])\]\s+)?(.*)$/.exec(line.trimEnd());
   if (!match) return;
   const [, space, number, check, text] = match;
   return { indent: Math.min(32, space.replaceAll("\t", "    ").length), number, check, text };
