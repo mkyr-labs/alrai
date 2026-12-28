@@ -10,7 +10,7 @@ export type Import = { command: 'import', review?: string } & Csv
 export type Export = { command: 'export' } & Period
 export type Write = Change | Import | Export
 export type Origin = { session?: string, turn?: string }
-export type Request = Origin & { id: string, summary: string }
+export type Request = Origin & { id: string, summary: string, stale?: string }
 type Proposal = Request & { change: Write, snapshot?: string }
 
 const file = 'money/money.sqlite'
@@ -125,10 +125,22 @@ export class Store {
   }
 
   pending(): Request[] {
-    return this.db.prepare(`SELECT id,json_extract(proposal,'$.summary') AS summary,
-      json_extract(proposal,'$.session') AS session,json_extract(proposal,'$.turn') AS turn FROM requests ORDER BY rowid`)
-      .all().map(row => ({ id: String(row.id), summary: String(row.summary),
-        ...(row.session && row.turn ? { session: String(row.session), turn: String(row.turn) } : {}) }))
+    const rows = this.db.prepare(`SELECT r.id, json_extract(proposal,'$.summary') AS summary,
+      json_extract(proposal,'$.session') AS session, json_extract(proposal,'$.turn') AS turn,
+      json_extract(proposal,'$.change.command') AS action, json_extract(proposal,'$.change.version') AS requested,
+      e.version, e.trashed FROM requests r LEFT JOIN entries e ON e.id=json_extract(proposal,'$.change.id')
+      ORDER BY r.rowid`).all()
+    return rows.map(row => {
+      const request: Request = { id: String(row.id), summary: String(row.summary),
+        ...(row.session && row.turn ? { session: String(row.session), turn: String(row.turn) } : {}) }
+      if (row.action === 'edit' || row.action === 'delete' || row.action === 'restore') {
+        if (row.version === null) request.stale = 'This entry is no longer available.'
+        else if (row.action === 'restore' && !row.trashed) request.stale = 'This entry was already restored.'
+        else if (row.action !== 'restore' && row.trashed) request.stale = 'This entry was moved to the trash.'
+        else if (row.version !== row.requested) request.stale = 'This entry has changed.'
+      }
+      return request
+    })
   }
 
   propose(change: Write, summary: string, snapshot?: string, origin?: Origin) {

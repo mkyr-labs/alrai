@@ -126,7 +126,8 @@ export function runMoney(home: string, args: string[], json: boolean) {
     case 'export': return output(money(home, { command, ...range }), json)
     case 'pending': {
       const requests = money(home, { command })
-      return json ? JSON.stringify(requests) : requests.map(r => r.id + '  ' + r.summary).join('\n') || 'No changes waiting.'
+      return json ? JSON.stringify(requests) : requests.map(r => r.id + '  ' + r.summary +
+        (r.stale ? ' Out of date. ' + r.stale + ' Cancel this request.' : '')).join('\n') || 'No changes waiting.'
     }
     case 'approve': return output(money(home, { command, id: String(values.id) }), json)
     case 'cancel': {
