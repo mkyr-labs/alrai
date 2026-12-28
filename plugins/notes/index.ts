@@ -1,5 +1,5 @@
 import manifest from './plugin.json' with { type: 'json' }
-import { open, prepare, type Change, type Note, type Summary } from './engine/markdown.ts'
+import { NoteChanged, open, prepare, type Change, type Note, type Summary } from './engine/markdown.ts'
 import { apply, list, pending, propose, take, withNotes, type Filters, type Request } from './engine/store.ts'
 
 export { manifest }
@@ -67,7 +67,15 @@ export function notes(home: string, input: Input) {
       case 'approve': {
         const change = take(db, input.id)
         validate(change, true)
-        return apply(home, db, prepare(home, change))
+        // These requests change one setting on the latest note. Keep the
+        // fresh version check in apply in case an editor saves during approval.
+        if (change.command === 'tag' || change.command === 'pin' || change.command === 'archive') delete change.version
+        try {
+          return apply(home, db, prepare(home, change))
+        } catch (error) {
+          if (error instanceof NoteChanged) throw new Error('This note changed after the request. Cancel it and ask again.')
+          throw error
+        }
       }
       default: return apply(home, db, prepare(home, input))
     }

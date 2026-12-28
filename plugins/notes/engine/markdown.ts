@@ -57,11 +57,15 @@ function version(raw: string) {
   return createHash('sha256').update(raw).digest('hex').slice(0, 16)
 }
 
+export class NoteChanged extends Error {
+  constructor(message = 'This note changed. Read it again and use the new version.') { super(message) }
+}
+
 // Keep the original header (including any extra fields) for later edits.
 export function open(home: string, key: string, trash = false) {
   const file = filename(key, trash)
   const path = pathIn(home, file)
-  if (!existsSync(path)) throw new Error(trash ? 'That note is not in the trash.' : 'Note missing. Check the list or trash.')
+  if (!existsSync(path)) throw new NoteChanged(trash ? 'That note is not in the trash.' : 'Note missing. Check the list or trash.')
   const bytes = readFileSync(path)
   const raw = bytes.toString('utf8')
   if (!bytes.equals(Buffer.from(raw)) || raw.includes('\0')) throw new Error('Save ' + file + ' as UTF-8.')
@@ -103,14 +107,12 @@ export function open(home: string, key: string, trash = false) {
   return { note, bom, newline, header }
 }
 
-export const changed = 'This note changed. Read it again and use the new version.'
-
 export function prepare(home: string, change: Change) {
   const source = change.command === 'add' ? undefined : open(home, change.id, change.command === 'restore')
   const before = source?.note
-  if (before?.problem) throw new Error(before.problem)
   if (change.command !== 'add' && (change.version !== undefined || change.command === 'edit' || change.command === 'append')
-    && change.version !== before?.version) throw new Error(changed)
+    && change.version !== before?.version) throw new NoteChanged()
+  if (before?.problem) throw new Error(before.problem)
 
   const newline = source?.newline ?? '\n'
   const note: Note = before ? { ...before } : {

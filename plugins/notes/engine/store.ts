@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readdirSync, renameSync, statSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, pathIn, save, transaction } from '@alrai/kit'
-import { changed, folder, label, open, summary, type Change, type Summary, type prepare } from './markdown.ts'
+import { folder, label, NoteChanged, open, summary, type Change, type Summary, type prepare } from './markdown.ts'
 
 export type Filters = { tag?: string, pinned?: boolean, archived?: boolean, trash?: boolean }
 type DB = ReturnType<typeof database>
@@ -103,7 +103,7 @@ export function list(home: string, db: DB, filters: Filters, query?: string): Su
 
 export function apply(home: string, db: DB, { before, note, raw }: ReturnType<typeof prepare>) {
   const dest = pathIn(home, note.file)
-  if (before && open(home, before.id, before.trash).note.version !== before.version) throw new Error(changed)
+  if (before && open(home, before.id, before.trash).note.version !== before.version) throw new NoteChanged()
   if (before?.file !== note.file && existsSync(dest))
     throw new Error('Another file already uses ' + note.file + '. Rename it before trying again.')
   db.prepare('DELETE FROM notes WHERE file=? OR file=?').run(before?.file ?? '', note.file)

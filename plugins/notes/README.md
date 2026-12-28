@@ -41,4 +41,6 @@ The folder is `Documents/Alrai/notes/` or `notes/` under `ALRAI_HOME`. Back up t
 
 Register a local stdio MCP server named `notes` with command `node` and one argument, the absolute path to `plugins/notes/connector/index.ts`. Install [the skill](connector/SKILL.md) as `alrai-notes/SKILL.md` in your client's skills directory. If you set `ALRAI_HOME`, use the same value for both clients.
 
-Reading works immediately. A proposed change needs your approval. If the client cannot show the approval form or it times out, run `alrai notes pending`, then `alrai notes approve REQUEST_ID` or `alrai notes cancel REQUEST_ID`. A repeated proposal keeps the same request ID while pending. A proposal cannot overwrite a newer version.
+Reading works immediately. A proposed change needs your approval. If the client cannot show the approval form or it times out, run `alrai notes pending`, then `alrai notes approve REQUEST_ID` or `alrai notes cancel REQUEST_ID`. A repeated proposal keeps the same request ID while pending.
+
+Approving a tag, pin or archive request changes just that setting on the latest note. Edit, append, delete and restore requests need the version you reviewed. If the note changed, cancel the request and ask again.
