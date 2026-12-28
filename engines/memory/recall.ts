@@ -72,6 +72,7 @@ export function recall(memory: Memory, question: string, budget: number, related
       ...((amount || flow) && { amount, currency: f.currency, flow }), ...(person && { person, role }) })
   }
 
+  const declined = memory.declinedCopies(at)
   function addPage(page: Page) {
     let body = page.text
     // Older approvals sometimes appended a corrected receipt instead of
@@ -89,8 +90,9 @@ export function recall(memory: Memory, question: string, budget: number, related
         }
       }
     }
-    for (const s of suggestions) {
-      if (s.about === page.address && s.beforeText && locate(body, s.beforeText)) body = substitute(body, s.beforeText, '')
+    for (const s of [...suggestions, ...declined]) {
+      const old = String(s.beforeText)
+      if (s.about === page.address && old && locate(body, old)) body = substitute(body, old, '')
     }
     const text = body.split(/\r?\n/)
     const relevant = text.filter(line => overlap(line))

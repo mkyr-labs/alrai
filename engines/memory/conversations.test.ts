@@ -1353,3 +1353,175 @@ replay('price sheet names, terms and amounts', 31, async (t, check) => {
     both(check, line, await list(line), includes(expected))
   }
 })
+
+replay('review across pages and prior versions', 29, async (t, check) => {
+  const calls = (text: string, extra = {}) => fact(text, '', '', 'detail', '',
+    { about: 'map:work/calls', key: 'team calls', ...extra })
+  const setup = async (count: number, stored = true) => {
+    const x = trial(t)
+    for (const p of ['calls', 'week', 'team'].slice(0, count)) x.page('work/' + p, 'Team calls at 9:00.\nKids at 8:00.\n')
+    if (stored) await x.send(4, 'Team calls at 9:00', [calls('Team calls at 9:00')])
+    const quote = 'Team calls are at 10:00 now'
+    await x.send(5, quote, [calls('Team calls at 10:00', { quote, action: 'change', oldLine: 'Team calls at 9:00' })])
+    return x
+  }
+  for (const order of ['accept first', 'reject first', 'three pages', 'reopen', 'both rejected']) {
+    const { memory, home, send } = await setup(order === 'three pages' ? 3 : 2, order !== 'three pages')
+    const cards = memory.suggestions()
+    assert.equal(cards.length, order === 'three pages' ? 3 : 2)
+    const reject = order === 'reject first' || order === 'both rejected'
+    memory.decide(cards[0]!.id, reject ? 'reject' : 'accept')
+    if (order === 'reopen') {
+      memory.db.prepare("UPDATE suggestions SET status='rejected' WHERE id=?").run(cards[1]!.id)
+      const other = new Memory(home)
+      try { check(order, other.facts().some(f => f.text.includes('10:00'))) } finally { other.close() }
+      continue
+    }
+    assert.equal(memory.suggestions().length, cards.length - 1)
+    memory.decide(cards[1]!.id, order === 'three pages' || order === 'reject first' ? 'accept' : 'reject')
+    if (cards[2]) memory.decide(cards[2].id, 'reject')
+    const current = memory.facts()
+    if (order === 'both rejected') {
+      check(order, current.length === 1 && current[0]!.text.endsWith('9:00'), current)
+      continue
+    }
+    check(order, current.length === 1 && current[0]!.text.endsWith('10:00') &&
+      memory.approval(cards[0]!.fact).startsWith('Saved to'), current)
+    const context = memory.recall('When are team calls?')
+    const copy = cards.at(-1)!.about
+    check(order + ' context', context.facts.some(f => f.text.includes('10:00')) &&
+      !context.pages.some(p => p.text.includes('9:00')) && context.pages.some(p => p.text.includes('8:00')) &&
+      readPage(home, reject ? cards[0]!.about : copy)!.text.includes('9:00'), context.pages)
+    if (order === 'accept first') {
+      const quote = 'Team calls are at 11:00'
+      await send(10, quote, [calls('Team calls at 11:00', { quote, action: 'change', oldLine: 'Team calls at 10:00.' })])
+      check('next change', memory.suggestions().some(s => s.beforeText.includes('10:00')))
+    }
+  }
+  const reject = (memory: Memory) => memory.decide(memory.suggestions()[0]!.id, 'reject')
+  for (const [prefix, old, next, kind] of [
+    ['My studio day is ', 'Friday', 'Thursday', 'detail'],
+    ['My accountant is ', 'Eva', 'Tom', 'person'],
+    ['I edit videos in ', 'Resolve', 'Premiere', 'detail']
+  ] as const) {
+    const { send, memory } = trial(t)
+    const value = (name: string, action: string, replaces = '') =>
+      fact(prefix + name, '', kind === 'person' ? name : '', kind, '', { action, replaces, key: 'property' })
+    await send(4, prefix + old, [value(old, 'keep')])
+    assert.equal(memory.suggestions().length, 0)
+    await send(5, prefix + next, k => [value(next, 'change', k[0]!.id)])
+    reject(memory)
+    check(prefix, memory.facts().length === 1 && memory.facts()[0]!.text.includes(old), memory.facts())
+  }
+  const pay = (amount: number) => fact('Anna paid me ' + amount + ' EUR today', String(amount), 'Anna', 'income', 'today')
+  const fix = (x: Trial, amount: number) => x.send(21, 'Sorry, Anna paid ' + amount + ' EUR',
+    k => [fact('Anna paid ' + amount + ' EUR', String(amount), 'Anna', 'income', '',
+      { action: 'change', replaces: k.find(f => f.flow)!.id })], { type: 'correction' })
+  for (const mode of ['pending', 'accepted', 'forget', 'restated', 'remove', 'remove pending']) {
+    const x = trial(t)
+    const { memory, send, accept } = x
+    await send(20, pay(200).text, [pay(200)])
+    if (mode === 'restated') {
+      const first = memory.suggestions()[0]!
+      reject(memory)
+      assert.throws(() => memory.decide(first.id, 'accept'), /pending/)
+      await send(20, pay(200).text, [pay(200)])
+      check(mode, memory.facts().length === 1 && memory.suggestions().length === 1)
+      continue
+    }
+    if (!mode.includes('pending')) accept()
+    if (mode.startsWith('remove')) {
+      const text = 'Anna never paid me 200 EUR'
+      await send(21, text, k => [fact(text, '200', 'Anna', 'income', '', { action: 'remove', replaces: k[0]!.id })],
+        { type: 'correction' })
+      if (mode === 'remove') reject(memory)
+      check(mode, !memory.suggestions().length && memory.facts().some(f => f.kind === 'payment') === (mode === 'remove'))
+      continue
+    }
+    await fix(x, 250)
+    if (mode === 'accepted') { accept(); await fix(x, 300) }
+    reject(memory)
+    if (mode === 'accepted') {
+      check('approved correction survives', memory.facts()[0]?.amount === '25000')
+      await fix(x, 320)
+      accept()
+      check('later correction', memory.facts().length === 1 && memory.facts()[0]?.amount === '32000')
+    } else if (mode === 'pending') {
+      assert.equal(memory.facts().length, 0)
+      await send(21, pay(250).text, [pay(250)])
+      check(mode, memory.facts()[0]?.amount === '25000' && memory.suggestions().length === 1)
+    } else {
+      memory.forget(memory.facts()[0]!.id)
+      check(mode, !memory.facts(true).length && !memory.recent('work', true).length)
+    }
+  }
+
+  const order = trial(t)
+  const mugs = 'Anna ordered 3 mugs today'
+  await order.send(4, mugs, [fact(mugs, '', 'Anna', 'event', 'today', { quantity: '3', action: 'keep' })])
+  await order.send(5, pay(200).text, k => [{ ...pay(200), action: 'change', replaces: k[0]?.id }])
+  reject(order.memory)
+  check('unpaid order', order.memory.facts().some(f => f.text.includes('mugs')))
+
+  const missing = trial(t)
+  const prior = 'Anna paid me 200 EUR last month'
+  await missing.send(20, prior, [fact(prior, '200', 'Anna', 'income', 'last month')])
+  await missing.send(20, 'On 12 April', [], { type: 'statement' })
+  reject(missing.memory)
+  check('reject added day', missing.memory.facts()[0]?.kind === 'undated')
+  const currency = trial(t)
+  const simple = 'Anna paid me 200 today'
+  await currency.send(20, simple, [fact(simple, '200', 'Anna', 'income', 'today')])
+  currency.accept()
+  await currency.send(20, 'USD', [], { type: 'statement' })
+  reject(currency.memory)
+  check('reject currency', currency.memory.facts()[0]?.amount === '20000' && !currency.memory.facts()[0]?.currency)
+
+  const joint = trial(t)
+  const ben = 'Ben paid me 300 EUR today'
+  await joint.send(20, pay(200).text + ' and ' + ben, [pay(200), fact(ben, '300', 'Ben', 'income', 'today')])
+  const dismissed = joint.memory.suggestions()[0]!
+  reject(joint.memory)
+  joint.memory.forget(dismissed.fact)
+  joint.accept()
+  check('forget rejected sibling', joint.memory.facts().length === 1 && joint.memory.facts()[0]?.person === 'Ben')
+
+  for (const kind of ['plan', 'price']) {
+    const x = trial(t)
+    const value = (n: number) => kind === 'price' ? 'Coaching is ' + n + ' EUR per hour' : 'Team calls at ' + n + ':00'
+    const rule = (n: number, extra = {}) => kind === 'price'
+      ? fact(value(n), String(n), '', 'rate', '', extra) : calls(value(n), extra)
+    const first = kind === 'price' ? 100 : 9
+    await x.send(4, value(first), [rule(first)])
+    x.accept()
+    for (const n of kind === 'price' ? [120] : [10, 11]) {
+      const quote = value(n) + ' from 1 June'
+      await x.send(5, quote, k => [rule(n, { quote, action: 'change', oldLine: value(first),
+        replaces: k[0]!.id, valid_from: '2027-06-01' })])
+      if (n === 10) x.accept()
+      else reject(x.memory)
+    }
+    process.env.ALRAI_NOW = '2027-06-15T09:00'
+    check(kind, x.memory.facts().length === 1 && x.memory.facts()[0]!.text.includes(value(kind === 'price' ? 100 : 10)),
+      x.memory.facts())
+  }
+  const reflect = trial(t)
+  const preference = fact('Prefers short captions', '', '', 'preference', '',
+    { quote: 'I prefer short captions', key: 'captions', action: 'keep' })
+  for (const day of [4, 5, 6]) await reflect.send(day, preference.quote, [preference])
+  reflect.memory.reflect()
+  reject(reflect.memory)
+  check('reflected preference dismissed', !reflect.memory.facts().length)
+  await reflect.send(7, preference.quote, [preference])
+  check('preference restated', reflect.memory.facts().length === 1)
+  const task = trial(t)
+  await task.send(20, 'Write a reminder to self: calls Mon/Wed, I stop at 19:00', [
+    calls('Calls are on Mon/Wed', { quote: 'calls Mon/Wed' }),
+    fact('Stops at 19:00', '', '', 'preference', '', { quote: 'I stop at 19:00' })
+  ], { type: 'request', request: 'Write a reminder to self' })
+  check('facts in request', task.memory.facts().length === 2)
+  const request = 'Write a mail to Ben that he owes me 500 EUR'
+  await task.send(20, request, [fact('Ben owes 500 EUR', '500', 'Ben', 'unpaid', '', { quote: 'he owes me 500 EUR' })],
+    { type: 'request', request })
+  check('debt in request', task.memory.facts().some(f => f.kind === 'unpaid'))
+})

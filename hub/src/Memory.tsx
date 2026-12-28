@@ -182,7 +182,7 @@ export function Approvals({ hub }: { hub: Hub }) {
       })}
       {suggestions.length > 0 && <>
         <div className="reviewHead"><h2>Your Map</h2><AddAll hub={hub} /></div>
-        <p className="hint">Dismiss rejects this detail. Any earlier approved version stays in use. The original chat stays unchanged.</p>
+        <p className="hint">Dismiss skips this edit. If you dismiss every card for a detail, Alrai rejects it and keeps any earlier version. Your chat stays unchanged.</p>
         {suggestions.map(item => <Review key={item.id} item={item} hub={hub} detail />)}
       </>}
       {!pending.length && !suggestions.length && <div className="empty">No changes waiting for your OK.</div>}

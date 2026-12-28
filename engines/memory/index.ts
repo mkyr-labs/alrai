@@ -48,7 +48,10 @@ export function memoryDigest(home: string, at: string, source: string | string[]
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
 const lines = (text: string) => text.split(/\r?\n/)
 const waiting = 'Waiting for your OK: '
-const rejected = "SELECT fact FROM suggestions WHERE status='rejected' AND fact IS NOT NULL"
+// A decision applies to one Map page. The underlying detail is rejected
+// only after every proposal for it has been declined.
+const rejected = `SELECT s.fact FROM suggestions s WHERE s.status='rejected' AND s.fact IS NOT NULL AND NOT EXISTS
+  (SELECT 1 FROM suggestions other WHERE other.fact=s.fact AND other.status IN ('accepted','pending'))`
 
 function datedKey(key: string, day: string) {
   return key.replace(/^(\S+ )\d{4}-\d\d-\d\d /, (_, flow) => flow + day + ' ')
@@ -243,8 +246,16 @@ export class Memory {
     return history
   }
 
+  // Keep the dismissed page intact. A copy of the exact old rule there
+  // is not a second current value when a sibling card was accepted.
+  declinedCopies(at: string) {
+    return this.db.prepare(`SELECT s.about,s.beforeText FROM suggestions s JOIN facts f ON f.id=s.fact
+      WHERE s.status='rejected' AND s.beforeText<>'' AND f.validFrom<=?
+        AND EXISTS (SELECT 1 FROM suggestions WHERE fact=s.fact AND status='accepted')`).all(at)
+  }
+
   approval(fact: string) {
-    const row = this.db.prepare("SELECT status,about,afterText FROM suggestions WHERE fact=? ORDER BY rowid DESC").get(fact)
+    const row = this.db.prepare("SELECT status,about,afterText FROM suggestions WHERE fact=? AND status IN ('accepted','pending') ORDER BY status, rowid DESC").get(fact)
     if (row?.status === 'pending') return waiting + label(String(row.about)) + '.'
     const page = row && readPage(this.home, String(row.about))
     if (page && row?.status === 'accepted' && row.afterText &&
@@ -302,7 +313,7 @@ export class Memory {
     const at = now(this.home)
     const forgotten = this.db.prepare("SELECT 1 FROM state WHERE name='forgotten:' || ?")
     const exists = this.db.prepare(`SELECT 1 FROM facts WHERE id=? AND id NOT IN (${rejected})`)
-    const rejectedTurn = this.db.prepare("SELECT 1 FROM suggestions WHERE turn=? AND status='rejected'")
+    const rejectedTurn = this.db.prepare(`SELECT 1 FROM suggestions WHERE turn=? AND status='rejected' AND fact IN (${rejected})`)
     const remaining = this.db.prepare(`SELECT text FROM facts WHERE turn=? AND id NOT IN (${rejected}) AND validUntil IS NULL`)
     const corrected = this.db.prepare(`SELECT 1 FROM mentions m JOIN facts f ON m.fact=f.id
       WHERE m.turn=? AND f.flow IS NOT NULL AND f.replacedBy IS NOT NULL AND f.validUntil<=?`)
@@ -458,7 +469,7 @@ export class Memory {
     let source = prior
     while (source?.kind === 'undated') source = all.find(f => f.replacedBy === source!.id)
     const previous = source && this.db.prepare(`SELECT action, status, beforeText, afterText FROM suggestions
-      WHERE fact=? AND status IN ('accepted','pending')`).get(source.id)
+      WHERE fact=? AND status IN ('accepted','pending') ORDER BY about=? DESC, status`).get(source.id, about)
     // A transfer correction changes one event, possibly to an earlier
     // date. Close the old version now, independent of the corrected day.
     if (prior) this.replace(prior.id, next, payment ? at : effective)
@@ -560,14 +571,16 @@ export class Memory {
   }
 
   private retireRejected(id: string) {
-    this.db.prepare("UPDATE suggestions SET status='rejected' WHERE fact=? AND status='pending'").run(id)
     this.db.prepare('UPDATE facts SET validUntil=validFrom, profile=0 WHERE id=?').run(id)
-    // A chain may contain superseded, never approved intermediate edits.
+    // Skip superseded proposals, but restore the nearest version kept
+    // without a Map proposal just as we would an approved one.
     const previous = this.db.prepare(`WITH RECURSIVE prior(id) AS (
       SELECT id FROM facts WHERE replacedBy=?
       UNION SELECT f.id FROM facts f JOIN prior ON f.replacedBy=prior.id
-    ) SELECT f.* FROM prior JOIN facts f USING(id) JOIN suggestions s ON s.fact=f.id
-      WHERE s.status='accepted' AND f.id NOT IN (${rejected}) ORDER BY s.rowid DESC LIMIT 1`).get(id)
+    ) SELECT f.* FROM prior JOIN facts f USING(id)
+      WHERE EXISTS (SELECT 1 FROM suggestions WHERE fact=f.id AND status='accepted')
+         OR NOT EXISTS (SELECT 1 FROM suggestions WHERE fact=f.id)
+      ORDER BY f.rowid DESC LIMIT 1`).get(id)
     if (previous) {
       this.db.prepare(`UPDATE facts SET validUntil=NULL,replacedBy=NULL WHERE id=? AND NOT EXISTS
         (SELECT 1 FROM facts WHERE about=? AND key=? AND validUntil IS NULL)`).run(previous.id!, previous.about!, previous.key!)
@@ -585,7 +598,8 @@ export class Memory {
       const s = this.suggestions().find(v => v.id === key)
       if (!s) throw new Error('No pending suggestion with that ID.')
       if (decision === 'reject') {
-        this.retireRejected(s.fact)
+        this.db.prepare("UPDATE suggestions SET status='rejected' WHERE id=?").run(key)
+        if (this.db.prepare(`SELECT 1 WHERE ? IN (${rejected})`).get(s.fact)) this.retireRejected(s.fact)
         return s
       }
       const page = readPage(this.home, s.about)
@@ -601,7 +615,7 @@ export class Memory {
       }
       const fact = this.db.prepare('SELECT * FROM facts WHERE id=?').get(s.fact) as unknown as Fact
       if (!s.correction && scheduled(s.beforeText)) {
-        const rules = this.facts().filter(f => f.about === s.about && f.id !== s.fact && !f.flow && scheduled(f.text))
+        const rules = this.facts().filter(f => f.about === fact.about && f.id !== s.fact && !f.flow && scheduled(f.text))
         const approved = this.db.prepare(`SELECT fact FROM suggestions WHERE about=? AND afterText=?
           AND status='accepted' ORDER BY rowid DESC LIMIT 1`).get(s.about, s.beforeText)
         const plan = approved && this.facts(true).find(f => f.id === approved.fact && !f.flow && !f.replacedBy)
