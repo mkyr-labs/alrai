@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { addedDay, continuesReceipt, currencies, dayReply, display, ground, hasSchedule, itemWords, markUsualCurrency, measureText, minor, needsDirection, period, quoted, quotedCurrency, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { addedDay, continuesReceipt, currencies, dayReply, display, ground, hasSchedule, itemWords, markUsualCurrency, measureText, minor, needsDirection, numbers, period, quoted, quotedCurrency, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -107,6 +107,11 @@ function completeTransfer(payment: Record<string, unknown>, facts: Record<string
   payment.action = 'change'
 }
 
+function repeatedPayment(prior: Context['facts'][number], message: string): Observation {
+  return { ...prior, validFrom: localDay(prior.validFrom), validUntil: '', quote: message, action: 'none',
+    intent: 'repeat', replaces: prior.id, oldLine: '', reason: '', confidence: 1 }
+}
+
 // Keep provider transport out of the store. A later tool can pass the same
 // structured result through this validator without making another model call.
 export function parseNotes(data: Partial<Query> & {
@@ -151,10 +156,18 @@ export function parseNotes(data: Partial<Query> & {
       if (count && minor(count[2]!) === minor(line(f.unit_price)) &&
           (!f.quantity || quoted(line(f.quote), line(f.quantity)) || line(f.quantity).startsWith(count[1]! + ' '))) f.quantity = count[1]
     }
-    if (f.kind === 'income' && f.quantity && f.unit_price && !f.replaces && f.action !== 'correction') {
-      f.kind = 'sale'
-      if (!f.total && statedAmount(line(f.quote), line(f.amount)) === f.amount && f.amount !== f.unit_price) f.total = f.amount
+    // A part payment cannot be calculated from the whole order.
+    if (f.kind === 'sale' && f.action === 'partial') {
+      f.kind = 'income'
+      f.amount ||= f.total
     }
+    if (f.kind !== 'income' || !f.quantity || !f.unit_price || f.replaces ||
+        f.action === 'partial' || f.action === 'correction') continue
+    // The payout may differ from the order price. When it equals the
+    // unit price, the member must have written that figure twice.
+    const paid = minor(line(f.amount))
+    const mentions = paid && numbers(line(f.quote)).filter(n => !n.unit && n.amount === paid).length
+    if (!mentions || mentions === 1 && paid === minor(line(f.unit_price))) f.kind = 'sale'
   }
   const transfers = data.facts.filter(f => ['income', 'expense', 'refund', 'return', 'sale'].includes(line(f?.kind)))
   // A separately labelled settlement can supply this sale's final amount.
@@ -253,6 +266,7 @@ export function parseNotes(data: Partial<Query> & {
   const when = line(picked?.when)
   const dayPhrase = when && quoted(message, when) && dayReply(when, input.at)
   const ready = input.pending.length === 1 && input.pending[0]
+  const payer = line(picked?.person)
   // A currency-only follow-up cannot change a different receipt merely
   // because the classifier copied its amount and ID from context.
   if (ready && ready.kind === 'payment' && picked && correction && picked.currency &&
@@ -299,6 +313,15 @@ export function parseNotes(data: Partial<Query> & {
   }
   // A retry can just restate the net amount or the day of a sale.
   // The earlier, complete receipt supplies the date, never a new day.
+  if (ready && ready.kind === 'payment' && ready.flow === 'income' && ready.person &&
+      picked?.kind === 'income' && picked.action === 'new' && data.facts.length === 1 &&
+      !payer && !chosen && !when && !picked.currency && !currencies(message).length &&
+      ready.amount === minor(line(picked.total)) && ready.amount === minor(line(picked.amount)) &&
+      quoted(message, 'total') && !itemWords(message).length && numbers(message).length === 1 &&
+      statedAmount(message, line(picked.amount))) {
+    notes.facts.push(repeatedPayment(ready, message))
+    return notes
+  }
   if (ready && ready.kind === 'payment' && picked?.kind === 'sale' && data.facts.length === 1 &&
       ready.amount === minor(line(picked.total)) && (!picked.currency || ready.currency === picked.currency) &&
       (!picked.person || quoted(ready.person || '', line(picked.person)))) {
@@ -309,8 +332,7 @@ export function parseNotes(data: Partial<Query> & {
     if ((picked.action === 'repeat' || retry) &&
         !when && statedAmount(message, line(picked.total)) &&
         itemWords(ready.text).some(word => itemWords(message).includes(word))) {
-      notes.facts.push({ ...ready, validFrom: localDay(ready.validFrom), validUntil: '', quote: message, action: 'none',
-        intent: 'repeat', replaces: ready.id, oldLine: '', reason: '', confidence: 1 })
+      notes.facts.push(repeatedPayment(ready, message))
       return notes
     }
   }

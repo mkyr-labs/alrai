@@ -19,7 +19,7 @@ export { turns, sessions } from './sessions.ts'
 export { continuesReceipt, ground, markUsualCurrency, quoted, statedAmount } from './details.ts'
 export { itemWords } from './items.ts'
 export { hasSchedule } from './statements.ts'
-export { answerFromMemory, currencies, currencyFor, currencyReply, display, financeNotice, measureText, minor, possibleTotal, quotedCurrency, sameAmount, unknownPrice, verifyAmount, withoutParty } from './money.ts'
+export { answerFromMemory, currencies, currencyFor, currencyReply, display, financeNotice, measureText, minor, numbers, possibleTotal, quotedCurrency, sameAmount, unknownPrice, verifyAmount, withoutParty } from './money.ts'
 export { period, asksForPresent, lookupText, dayReply, addedDay } from './dates.ts'
 
 const file = 'memory/memory.sqlite'

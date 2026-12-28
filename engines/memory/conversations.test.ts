@@ -4444,3 +4444,38 @@ replay('Lucía live variations on payment evidence', 7, async (t, check) => {
     accept()
   }
 })
+
+replay('r4- income with a count and a unit price', 9, async (t, check) => {
+  const deposit = 'Nike paid 200 deposit today for 5 reels at 100'
+  const first = 'Jon paid 60 today, first of his 2 sessions at 60'
+  for (const [q, person, amount, quantity, unit_price, action, expected, kind = 'income'] of [
+    [deposit, 'Nike', '200', '5', '100', 'partial', '20000'],
+    [deposit, 'Nike', '200', '5', '100', 'partial', '20000', 'sale'],
+    [deposit, 'Nike', '200', '5', '100', 'new', '20000'],
+    ['Nike paid 250 today, half of the 5 reels at 100', 'Nike', '250', '5', '100', 'partial', '25000'],
+    [first, 'Jon', '60', '2', '60', 'partial', '6000'],
+    [first, 'Jon', '60', '2', '60', 'new', '6000'],
+    ['Gumroad paid me 88 today for 2 presets at 50', 'Gumroad', '88', '2', '50', 'new', '8800'],
+    ['2 sessions at 60 for Jon, paid today', 'Jon', '60', '2', '60', 'new', '12000']
+  ] as const) {
+    const { memory, page, send, accept } = trial(t)
+    page('profile', 'Main currency: EUR')
+    const { answer } = await send(20, q, [fact(q, amount, person, kind, 'today', { quantity, unit_price, action,
+      about: 'map:finance/income' })])
+    const cards = memory.suggestions()
+    accept()
+    const [paid, extra] = memory.facts()
+    check(kind + ' ' + action + ' ' + q, !answer.includes('?') && cards.length === 1 && cards[0]?.status === 'pending' &&
+      !extra && paid?.kind === 'payment' && paid.flow === 'income' && paid.person === person && paid.amount === expected &&
+      paid.currency === 'EUR' && localDay(paid.validFrom) === '2027-05-20', [answer, paid?.text])
+    if (q === deposit && action === 'partial' && kind === 'income') {
+      const again = '200 in total', named = 'Nike paid 200 in total today'
+      const receipt = { action: 'new', total: '200' }
+      const total = await send(20, again, [fact(again, amount, '', 'income', '', receipt)])
+      const repeat = await send(20, named, [fact(named, amount, person, 'income', 'today', receipt)])
+      check('repeat deposit retains payer', total.answer.includes('counted once') && repeat.answer.includes('same') &&
+        memory.facts().length === 1 && memory.facts()[0]?.person === person &&
+        !memory.suggestions().some(s => s.status === 'pending'), [total.answer, repeat.answer])
+    }
+  }
+})
