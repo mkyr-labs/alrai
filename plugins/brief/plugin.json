@@ -2,6 +2,7 @@
   "name": "Daily brief",
   "id": "brief",
   "version": "0.1.0",
+  "schedule": { "command": "tick", "every": "1m" },
   "reads": [
     "planner.list", "planner.search", "planner.pending",
     "notes.pending", "content.pending", "deals.pending", "money.pending"
@@ -29,7 +30,7 @@
       "arguments": {}, "required": []
     },
     "configure": {
-      "description": "Change the preferred local time or sections for future briefs. Creation is manual for now.",
+      "description": "Change the local time or sections for future briefs. Alrai saves a brief automatically while open.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "version": { "type": "integer", "minimum": 0, "description": "Current version from settings" },
@@ -39,10 +40,35 @@
       },
       "required": ["version"]
     },
+    "view": {
+      "description": "Show one saved brief, its links, a month of history and the current settings.",
+      "tool": false, "requiresApproval": false,
+      "arguments": {
+        "day": { "type": "string", "format": "date" },
+        "month": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" }
+      }, "required": []
+    },
+    "tick": {
+      "description": "Save today's brief once when its local time arrives.",
+      "tool": false, "requiresApproval": false,
+      "arguments": {}, "required": []
+    },
+    "create": {
+      "description": "Create today's brief from the desktop and offer Undo.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {}, "required": []
+    },
+    "undo": {
+      "description": "Move an unchanged brief just created on the desktop to the trash.",
+      "tool": false, "requiresApproval": true,
+      "arguments": { "day": { "type": "string", "format": "date" }, "token": { "type": "string" } },
+      "required": ["day", "token"]
+    },
     "propose": {
       "description": "Ask the member to approve saving a brief or changing its settings.",
       "tool": false, "requiresApproval": false,
-      "arguments": { "change": { "type": "object" } }, "required": ["change"]
+      "arguments": { "change": { "type": "object" }, "session": { "type": "string" }, "turn": { "type": "string" } },
+      "required": ["change"]
     },
     "pending": {
       "description": "Read Daily brief changes waiting for the member's OK.",

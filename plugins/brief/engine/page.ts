@@ -3,14 +3,10 @@ import { localDay, readPlugin } from '@alrai/kit'
 import { displayDate } from '@alrai/kit/day'
 import { memoryDigest } from '@alrai/memory'
 import manifest from '../plugin.json' with { type: 'json' }
-
-export const labels = {
-  today: 'Today', todos: 'To-dos', approvals: 'Needs your OK', learned: 'What Alrai learned yesterday',
-}
-export type Section = keyof typeof labels
+import { labels, type Section } from '../sections.ts'
 
 type Item = {
-  kind: 'todo' | 'event', day: string, time: string, title: string, done: boolean, reminder: number | null,
+  id: string, kind: 'todo' | 'event', day: string, time: string, title: string, done: boolean, reminder: number | null,
 }
 
 // Keep titles and facts on one line. They are text, never Markdown instructions or images.
@@ -29,7 +25,7 @@ function bullets(lines: string[], empty: string, source: string) {
   return shown.map(line => '- ' + line).join('\n')
 }
 
-const hash = (line: string) => createHash('sha256').update(line).digest('hex')
+export const hash = (line: string) => createHash('sha256').update(line).digest('hex')
 const memoryName = 'Alrai’s memory'
 type LinkedLine = { hash: string, ids: string[] }
 export type SavedLine = LinkedLine | string // Older briefs stored just the IDs.
@@ -77,23 +73,55 @@ export function refreshLearned(markdown: string, saved: SavedLine[], live: Map<s
 }
 
 const missingPlanner = "Planner isn't installed."
+type Source = { hash: string, id: string, day: string }
+type Row = { text: string, item: Item }
 
-function schedule(day: string, items: Item[] | undefined, hasPlan: boolean) {
+function plannerLines(rows: Row[], empty: string, sources: Source[]) {
+  for (const { text, item } of rows.slice(0, limit))
+    sources.push({ hash: hash('- ' + text), id: item.id, day: item.day })
+  return bullets(rows.map(row => row.text), empty, 'Planner')
+}
+
+// Only link exact generated rows, including the original day of a repeating item.
+export function pageLinks(markdown: string, sources: Source[], learned: SavedLine[]) {
+  const links: Record<number, { id: string, day?: string }> = {}
+  let section = ''
+  markdown.split(/\r?\n/).forEach((line, i) => {
+    if (line.startsWith('## ')) section = line.slice(3)
+    if (!line.startsWith('- ')) return
+    const key = hash(line)
+    if (section === labels.learned && !line.endsWith('more in ' + memoryName + '.')) {
+      const index = learned.findIndex(l => typeof l !== 'string' && l.hash === key)
+      const link = index >= 0 && learned.splice(index, 1)[0]
+      if (link && typeof link !== 'string' && link.ids.length === 1) links[i] = { id: link.ids[0]! }
+    } else if (section === labels.today || section === labels.todos) {
+      const index = sources.findIndex(s => s.hash === key)
+      if (index >= 0) {
+        const { id, day } = sources.splice(index, 1)[0]!
+        links[i] = { id, day }
+      }
+    }
+  })
+  return links
+}
+
+function schedule(day: string, items: Item[] | undefined, hasPlan: boolean, sources: Source[]) {
   if (!items) return missingPlanner
-  const lines: string[] = []
+  const lines: Row[] = []
   for (const item of items) {
     if (item.done) continue
     const title = plain(item.title)
     const due = item.reminder === null ? null : Date.parse(item.day + 'T' + item.time) - item.reminder * 60_000
     const reminder = due !== null && localDay(due) === day ? new Date(due).toTimeString().slice(0, 5) : ''
     if (item.kind === 'event' && item.day === day) {
-      lines.push(`${item.time} · ${title}` + (reminder ? ` · Reminder at ${reminder}` : ''))
+      lines.push({ item, text: `${item.time} · ${title}` + (reminder ? ` · Reminder at ${reminder}` : '') })
     } else if (reminder) {
       const when = item.day === day ? '' : ` (${displayDate(item.day, day)} at ${item.time})`
-      lines.push(`${reminder} · Reminder · ${title}${when}`)
+      lines.push({ item, text: `${reminder} · Reminder · ${title}${when}` })
     }
   }
-  return bullets(lines.sort(), items.length || hasPlan ? 'No events or reminders today.' : 'Planner has nothing yet.', 'Planner')
+  lines.sort((a, b) => a.text.localeCompare(b.text))
+  return plannerLines(lines, items.length || hasPlan ? 'No events or reminders today.' : 'Planner has nothing yet.', sources)
 }
 
 export function makePage(home: string, at: string, sections: Section[], ownPending: number) {
@@ -107,11 +135,12 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
   const memory = learned || sections.includes('approvals') ? memoryDigest(home, at, learned && localDay(at, -1)) : undefined
   const page = [`# Daily brief · ${displayDate(day)}`]
   const linked: LinkedLine[] = []
+  const sources: Source[] = []
   for (const section of sections) {
     page.push('## ' + labels[section])
     switch (section) {
       case 'today':
-        page.push(schedule(day, items, Boolean(plan?.length)))
+        page.push(schedule(day, items, Boolean(plan?.length), sources))
         break
       case 'todos': {
         if (!plan) {
@@ -120,10 +149,10 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
         }
         const due = plan.filter(item => item.kind === 'todo' && !item.done && item.day && item.day <= day).map(item => {
           const date = item.day === day ? 'Due today' : 'Overdue · ' + displayDate(item.day, day)
-          return [date, item.time, plain(item.title)].filter(Boolean).join(' · ')
+          return { item, text: [date, item.time, plain(item.title)].filter(Boolean).join(' · ') }
         })
         const empty = plan.length || sections.includes('today') ? 'Nothing due or overdue.' : 'Planner has nothing yet.'
-        page.push(bullets(due, empty, 'Planner'))
+        page.push(plannerLines(due, empty, sources))
         break
       }
       case 'approvals': {
@@ -145,5 +174,5 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
       }
     }
   }
-  return { markdown: page.join('\n\n') + '\n', linked }
+  return { markdown: page.join('\n\n') + '\n', linked, sources }
 }

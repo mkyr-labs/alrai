@@ -1,14 +1,15 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import { memoryDigest } from '@alrai/memory'
-import { labels, makePage, refreshLearned, type SavedLine, type Section } from './page.ts'
+import { labels, type Section } from '../sections.ts'
+import { hash, makePage, pageLinks, refreshLearned, type SavedLine } from './page.ts'
 
 export type Settings = { version: number, time: string, sections: Section[] }
 export type Page = { day: string, markdown: string }
 export type Change = { command: 'today' } | { command: 'configure', version: number, time?: string, sections?: string[] }
 type Proposal = { command: 'today', day: string } | ({ command: 'configure' } & Settings)
-type Request = { id: string, summary: string }
+type Request = { id: string, summary: string, session?: string, turn?: string }
 type History = { day: string, created: string }
 const file = 'brief/brief.sqlite'
 
@@ -39,21 +40,24 @@ export function read<T>(home: string, run: (db?: DatabaseSync) => T) {
 export function write<T>(home: string, run: (db: DatabaseSync) => T) {
   const db = database(home, file)
   try {
-    db.exec(`CREATE TABLE IF NOT EXISTS history(day TEXT PRIMARY KEY, created TEXT NOT NULL, learned TEXT);
+    db.exec(`CREATE TABLE IF NOT EXISTS history(day TEXT PRIMARY KEY, created TEXT NOT NULL, learned TEXT, sources TEXT, manual TEXT);
       CREATE TABLE IF NOT EXISTS settings(id INTEGER PRIMARY KEY, version INTEGER, time TEXT, sections TEXT);
-      CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, summary TEXT NOT NULL, proposal TEXT UNIQUE NOT NULL);`)
+      CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, summary TEXT NOT NULL, proposal TEXT UNIQUE NOT NULL, session TEXT, turn TEXT);`)
     return transaction(db, () => {
-      if (!db.prepare('PRAGMA table_info(history)').all().some(column => column.name === 'learned'))
-        db.exec('ALTER TABLE history ADD COLUMN learned TEXT')
+      for (const [table, fields] of [['history', ['learned', 'sources', 'manual']], ['requests', ['session', 'turn']]] as const) {
+        const columns = db.prepare(`PRAGMA table_info(${table})`).all()
+        for (const field of fields) if (!columns.some(column => column.name === field))
+          db.exec(`ALTER TABLE ${table} ADD COLUMN ${field} TEXT`)
+      }
       return run(db)
     })
   } finally { db.close() }
 }
 
 // Check linked facts in one read. A page without links is never rewritten by guesswork.
-function refresh(home: string, db: DatabaseSync, only?: string) {
-  const rows = db.prepare("SELECT day, learned FROM history WHERE learned != '[]' AND (? IS NULL OR day=?)")
-    .all(only ?? null, only ?? null)
+function refresh(home: string, db: DatabaseSync, from = '', through = from || '9999-12-31') {
+  const rows = db.prepare("SELECT day, learned FROM history WHERE learned != '[]' AND day BETWEEN ? AND ?")
+    .all(from, through)
   if (!rows.length) return
   const days = rows.map(row => ({ day: String(row.day), saved: JSON.parse(String(row.learned)) as SavedLine[] }))
   const ids = days.flatMap(row => row.saved.flatMap(line => typeof line === 'string' ? [line] : line.ids))
@@ -81,6 +85,71 @@ export function history(home: string): History[] {
   })
 }
 
+// Bound the sidebar and its Forget check to one month, even with years of pages.
+export function view(home: string, at: string, day = localDay(at), month = day.slice(0, 7)) {
+  const path = pathFor(home, day)
+  const from = month + '-01', through = month + '-31'
+  pathFor(home, from)
+  const months = new Set([localDay(at).slice(0, 7), month])
+  function load(db?: DatabaseSync) {
+    if (db) {
+      refresh(home, db, from, through)
+      if (!day.startsWith(month)) refresh(home, db, day)
+      for (const row of db.prepare("SELECT DISTINCT substr(day,1,7) AS month FROM history WHERE manual IS NOT 'skipped'").all())
+        months.add(String(row.month))
+    }
+    const days = db?.prepare('SELECT day FROM history WHERE day BETWEEN ? AND ? ORDER BY day DESC').all(from, through)
+      .map(row => String(row.day)).filter(date => existsSync(pathFor(home, date))) ?? []
+    const row = db?.prepare('SELECT * FROM history WHERE day=?').get(day)
+    const markdown = existsSync(path) ? readFileSync(path, 'utf8') : null
+    const links = markdown && row ? pageLinks(markdown, JSON.parse(String(row.sources ?? '[]')), JSON.parse(String(row.learned ?? '[]'))) : {}
+    return {
+      day, month, months: [...months].sort().reverse(), days, markdown, links, settings: settings(db),
+      created: row ? String(row.created) : undefined, skipped: row?.manual === 'skipped',
+    }
+  }
+  return existsSync(pathIn(home, file)) ? write(home, load) : load()
+}
+
+// Check again inside the transaction so another window cannot trigger a second notice.
+export function scheduled(home: string, at: string) {
+  const day = localDay(at)
+  const time = new Date(at).toTimeString().slice(0, 5)
+  const path = pathFor(home, day)
+  const due = (db?: DatabaseSync) => time >= settings(db).time &&
+    !db?.prepare('SELECT 1 FROM history WHERE day=?').get(day)
+  if (existsSync(path) || !read(home, due)) return
+  return write(home, db => {
+    if (existsSync(path) || !due(db)) return
+    apply(db, home, at, { command: 'today', day })
+    return { notice: 'Today’s brief is ready.' }
+  })
+}
+
+export function create(home: string, at: string) {
+  const day = localDay(at)
+  return write(home, db => {
+    if (existsSync(pathFor(home, day))) return { day }
+    const page = apply(db, home, at, { command: 'today', day }) as Page
+    const token = id('b')
+    db.prepare('UPDATE history SET manual=? WHERE day=?').run(hash(token + page.markdown), day)
+    return { day, token }
+  })
+}
+
+export function undo(home: string, day: string, token: string) {
+  const path = pathFor(home, day)
+  return write(home, db => {
+    const row = db.prepare('SELECT manual FROM history WHERE day=?').get(day)
+    if (!row?.manual || !existsSync(path) || row.manual !== hash(token + readFileSync(path, 'utf8')))
+      throw new Error('This brief has changed. It was left in place.')
+    mkdirSync(pathIn(home, 'brief/.trash'), { recursive: true })
+    db.prepare("UPDATE history SET manual='skipped', learned='[]', sources=NULL WHERE day=?").run(day)
+    renameSync(path, pathIn(home, `brief/.trash/${day}-${id('b')}.md`))
+    return { day }
+  })
+}
+
 export function settings(db?: DatabaseSync): Settings {
   const row = db?.prepare('SELECT * FROM settings WHERE id=1').get()
   return row ? { version: Number(row.version), time: String(row.time), sections: JSON.parse(String(row.sections)) }
@@ -88,9 +157,12 @@ export function settings(db?: DatabaseSync): Settings {
 }
 
 export function pending(day: string, db?: DatabaseSync): Request[] {
-  return (db?.prepare(`SELECT id, summary FROM requests
+  const rows = db?.prepare(`SELECT * FROM requests
     WHERE json_extract(proposal, '$.command') != 'today' OR json_extract(proposal, '$.day') = ?
-    ORDER BY rowid`).all(day) ?? []) as Request[]
+    ORDER BY rowid`).all(day) ?? []
+  return rows.map(({ id, summary, session, turn }) => ({
+    id: String(id), summary: String(summary), ...(session && turn ? { session: String(session), turn: String(turn) } : {}),
+  }))
 }
 
 function checkVersion(current: Settings, version: number) {
@@ -112,16 +184,17 @@ export function prepare(db: DatabaseSync, at: string, change: Change): Proposal 
   return { command: 'configure', version: current.version, time, sections: sections as Section[] }
 }
 
-export function propose(db: DatabaseSync, home: string, proposal: Proposal) {
+export function propose(db: DatabaseSync, home: string, proposal: Proposal, session = '', turn = '') {
   if (proposal.command === 'today' && existsSync(pathFor(home, proposal.day)))
     throw new Error("Today's brief is already saved. Use show.")
   const body = JSON.stringify(proposal)
   const existing = db.prepare('SELECT id, summary FROM requests WHERE proposal=?').get(body) as Request | undefined
   if (existing) return { ...existing, reused: true }
+  const describe = (s: Settings) => s.time + ' · ' + s.sections.map(section => labels[section]).join(', ')
   const summary = proposal.command === 'today' ? `Save the Daily brief for ${proposal.day}`
-    : `Set the Daily brief time to ${proposal.time} and include ${proposal.sections.map(s => labels[s]).join(', ')}`
+    : `${describe(settings(db))} → ${describe(proposal)}`
   const key = id('b')
-  db.prepare('INSERT INTO requests VALUES (?,?,?)').run(key, summary, body)
+  db.prepare('INSERT INTO requests(id,summary,proposal,session,turn) VALUES (?,?,?,?,?)').run(key, summary, body, session, turn)
   return { id: key, summary, reused: false }
 }
 
@@ -144,8 +217,9 @@ export function apply(db: DatabaseSync, home: string, at: string, proposal: Prop
   db.exec("DELETE FROM requests WHERE json_extract(proposal, '$.command') = 'today'")
   const existing = show(home, day, db)
   if (existing) return existing
-  const { markdown, linked } = makePage(home, at, current.sections, pending(day, db).length)
-  db.prepare('INSERT OR REPLACE INTO history(day,created,learned) VALUES (?,?,?)').run(day, at, JSON.stringify(linked))
+  const { markdown, linked, sources } = makePage(home, at, current.sections, pending(day, db).length)
+  db.prepare('INSERT OR REPLACE INTO history(day,created,learned,sources) VALUES (?,?,?,?)')
+    .run(day, at, JSON.stringify(linked), JSON.stringify(sources))
   save(pathFor(home, day), markdown)
   return { day, markdown }
 }
