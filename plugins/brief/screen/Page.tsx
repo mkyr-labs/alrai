@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react'
 import { displayDate, displayTime, localDay } from '@alrai/kit/day'
 import type { View } from '../index'
 import { labels } from '../sections'
@@ -18,7 +19,7 @@ export function SymbolIcon({ name }: { name: keyof typeof paths }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>
 }
 
-type Props = { view: View, today: string, busy: boolean, create(): void, open(address: string): void }
+type Props = { view: View, today: string, busy: boolean, create(onError: () => void): void, open(address: string): void }
 const dateFormat = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
 
 function rowContent(text: string, section: string, current: boolean, due?: string) {
@@ -96,10 +97,47 @@ function entries({ view, open, current }: Pick<Props, 'view' | 'open'> & { curre
   })
 }
 
+function EmptyPage({ view, today, busy, create }: Omit<Props, 'open'>) {
+  const [failed, setFailed] = useState(false)
+  const current = view.day === today
+  const preparing = current && !view.created && new Date(view.at).toTimeString().slice(0, 5) >= view.settings.time
+  // The host runs the schedule once a minute and reports only successful
+  // saves. Allow one full tick, even when the local clock is frozen.
+  useEffect(() => {
+    if (!preparing) return
+    const timer = setTimeout(() => setFailed(true), 65_000)
+    return () => clearTimeout(timer)
+  }, [preparing])
+
+  let title = 'Today’s brief is scheduled'
+  let detail = ''
+  if (!current) title = 'No brief saved for this day'
+  else if (failed) {
+    title = 'Couldn’t save today’s brief.'
+    detail = 'Check that you can save files in the Daily brief folder.'
+  } else if (view.skipped) {
+    title = 'Today’s brief was moved to the trash'
+    detail = 'You can create it again. The next automatic brief is tomorrow.'
+  } else if (view.created) title = 'Today’s brief file is missing'
+  else if (preparing) title = 'Preparing your brief…'
+  else detail = `Keep Alrai open and it will be ready at ${displayTime(view.settings.time)}. Or create it now.`
+
+  return <div className="brief-empty">
+    <SymbolIcon name="sunrise" />
+    <div role={failed ? 'alert' : 'status'}>
+      <h3>{title}</h3>
+      {detail && <p>{detail}</p>}
+    </div>
+    {current && (failed || !preparing) &&
+      <button className="btn primary" disabled={busy} onClick={() => create(() => setFailed(true))}>
+        {failed ? 'Try again' : 'Create today’s brief'}
+      </button>}
+  </div>
+}
+
 export function Page({ view, today, busy, create, open }: Props) {
   const current = view.day === today
   const saved = view.markdown !== null
-  const preparing = !view.created && new Date(view.at).toTimeString().slice(0, 5) >= view.settings.time
   return <article className="brief-scroll">
     <div className="brief-paper">
       <div className="brief-date">
@@ -107,16 +145,7 @@ export function Page({ view, today, busy, create, open }: Props) {
         {saved && view.created && <span>Saved at {displayTime(new Date(view.created))}</span>}
       </div>
       {saved ? view.markdown!.trim() ? entries({ view, current, open }) : <p className="brief-note">This saved page is empty.</p>
-        : <div className="brief-empty">
-          <SymbolIcon name="sunrise" />
-          <h3>{!current ? 'No brief saved for this day' : view.skipped ? 'Today’s brief was moved to the trash'
-            : view.created ? 'Today’s brief file is missing' : preparing ? 'Preparing your brief…' : 'Today’s brief is scheduled'}</h3>
-          {current && <>
-            {view.skipped ? <p>You can create it again. The next automatic brief is tomorrow.</p>
-              : !view.created && !preparing && <p>Keep Alrai open and it will be ready at {displayTime(view.settings.time)}. Or create it now.</p>}
-            {(view.skipped || !preparing) && <button className="btn primary" disabled={busy} onClick={create}>Create today’s brief</button>}
-          </>}
-        </div>}
+        : <EmptyPage view={view} today={today} busy={busy} create={create} />}
     </div>
   </article>
 }

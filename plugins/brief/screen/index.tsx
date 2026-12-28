@@ -131,11 +131,11 @@ export default function Brief({ at, refreshCount, busy, run, refresh, setNotice,
     requestAnimationFrame(() => settingsButton.current?.focus())
   }
 
-  async function create() {
+  async function create(onError: () => void) {
     let receipt: { day: string, token?: string } | undefined
     const saved = await change(async () => {
       receipt = await run('create') as { day: string, token?: string }
-    })
+    }, undefined, onError)
     if (!saved) return
     select(today)
     reload()

@@ -33,6 +33,8 @@ By default all four sections are on, in the order shown above. The preferred tim
 
 Each list shows up to six entries, then the number left. Long lines are shortened. Open the source for full details. Planner and memory can both be empty.
 
+If a source can’t be read, the affected section names it. Saved Planner entries stay visible with a warning until Planner is available again. Approval counts include only the sources that responded correctly. If Alrai can’t save a brief, choose **Try again** after checking the Daily brief folder.
+
 ## Files and privacy
 
 Under `Documents/Alrai/brief/`, each `YYYY-MM-DD.md` holds the page itself. `brief.sqlite` holds the history dates, creation times, Planner and memory links, Undo details, settings and pending requests. A hash identifies each unchanged generated line so handwritten or edited bullets stay intact. Pages without saved links are left alone. `ALRAI_HOME` overrides the Alrai folder. The brief follows the local day from the computer clock, `alrai clock` or `ALRAI_NOW`.
