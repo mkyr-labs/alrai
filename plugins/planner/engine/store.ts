@@ -12,7 +12,8 @@ export function withPlan<T>(home: string, run: (store: Store) => T, readOnly = f
   if (readOnly) {
     const path = pathIn(home, file)
     if (!existsSync(path)) return run(new Store())
-    const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
+    // SQLite needs write access to roll back an interrupted transaction before reading.
+    const db = new DatabaseSync(path, { readOnly: !existsSync(path + '-journal'), timeout: 5000 })
     try {
       db.exec('BEGIN')
       return run(new Store(db))

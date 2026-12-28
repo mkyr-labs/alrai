@@ -23,7 +23,8 @@ const file = 'memory/memory.sqlite'
 export function memoryDigest(home: string, at: string, source: string | string[] | false = localDay(at, -1)) {
   const path = pathIn(home, file)
   if (!existsSync(path)) return { available: false, pending: 0, learned: [] }
-  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
+  // SQLite needs write access to roll back an interrupted transaction before reading.
+  const db = new DatabaseSync(path, { readOnly: !existsSync(path + '-journal'), timeout: 5000 })
   try {
     db.exec('BEGIN')
     const pending = db.prepare("SELECT count(*) AS n FROM suggestions WHERE status='pending'").get()!

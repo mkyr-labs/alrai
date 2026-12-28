@@ -31,7 +31,8 @@ export function show(home: string, day: string, db?: DatabaseSync): Page | null 
 export function read<T>(home: string, run: (db?: DatabaseSync) => T) {
   const path = pathIn(home, file)
   if (!existsSync(path)) return run()
-  const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
+  // SQLite needs write access to roll back an interrupted transaction before reading.
+  const db = new DatabaseSync(path, { readOnly: !existsSync(path + '-journal'), timeout: 5000 })
   try { return run(db) } finally { db.close() }
 }
 
