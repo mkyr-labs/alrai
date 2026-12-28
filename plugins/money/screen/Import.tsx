@@ -91,7 +91,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
       {error && <p className="money-warning" role="alert">{error}</p>}
       {result && "needs" in result && <div className="money-question">
         <h2>{result.question}</h2>
-        {result.needs === "columns" ? <Mapping columns={result.columns!} locked={locked} answer={values => inspect({ ...input, ...values })} />
+        {result.needs === "columns" ? <Mapping columns={result.columns!} current={input} locked={locked} answer={values => inspect({ ...input, ...values })} />
           : result.needs === "currency" ? <form className="money-retry" onSubmit={e => {
             e.preventDefault()
             void inspect({ ...input, currency })
@@ -120,10 +120,13 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
           <button className="btn" disabled={locked} onClick={() => inspect(input, true)}>Check again</button>
         </div>
         {preview.mapping && <div className="money-mapping">
-          <span>Date · {preview.mapping.dateColumn}　 Amount · {preview.mapping.amountColumn}
-            {preview.mapping.descriptionColumn && "　 Description · " + preview.mapping.descriptionColumn}</span>
-          <button className="btn" disabled={locked} onClick={() => setResult({ needs: "columns",
-            question: "Which columns does your bank use?", columns: preview.headers })}>Change columns</button>
+          <span>Date · {preview.mapping.dateColumn}</span><span>Amount · {preview.mapping.amountColumn}</span>
+          {preview.mapping.descriptionColumn && <span>Description · {preview.mapping.descriptionColumn}</span>}
+          {preview.mapping.currencyColumn && <span>Currency · {preview.mapping.currencyColumn}</span>}
+          <button className="btn" disabled={locked} onClick={() => {
+            setInput({ ...input, ...preview.mapping })
+            setResult({ needs: "columns", question: "Which columns does your bank use?", columns: preview.headers })
+          }}>Change columns</button>
         </div>}
         {!!preview.unusedColumns.length && <p className="money-warning">
           Money won’t import {preview.unusedColumns.map(name => "“" + name + "”").join(", ")}. Check which payments came in and which went out.</p>}
@@ -180,18 +183,19 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
   </section>
 }
 
-function Mapping({ columns, answer, locked }: {
-  columns: string[], answer(value: Partial<Csv>): void, locked: boolean
+function Mapping({ columns, current, answer, locked }: {
+  columns: string[], current: Csv, answer(value: Partial<Csv>): void, locked: boolean
 }) {
+  const fields = ["dateColumn", "amountColumn", "descriptionColumn", "currencyColumn"] as const
   return <form className="money-columns" onSubmit={e => {
     e.preventDefault()
-    answer(Object.fromEntries([...new FormData(e.currentTarget)].filter(([, value]) => value)))
+    answer(Object.fromEntries(new FormData(e.currentTarget)))
   }}>
     <p>Money will remember these columns for files with the same headings after you import.</p>
     {["Date", "Amount", "Description", "Currency"].map((label, index) =>
       <label key={label}>{label}
-        <select required={index < 2} name={label.toLowerCase() + "Column"}
-          defaultValue={columns.find(name => name.toLowerCase() === label.toLowerCase()) ?? ""}>
+        <select required={index < 2} name={fields[index]}
+          defaultValue={current[fields[index]] ?? columns.find(name => name.toLowerCase() === label.toLowerCase()) ?? ""}>
           <option value="">{index < 2 ? "Choose a column" : "No column"}</option>
           {columns.map((name, i) => <option key={i}>{name}</option>)}
         </select>

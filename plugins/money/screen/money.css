@@ -136,10 +136,10 @@
   .money-total-grid.money-summary, .money-total-grid.money-summary > b { font-size: 15px; }
   .money-preview-grid { gap: 2px 8px; grid-template-columns: 28px minmax(0, 1fr) minmax(98px, 24%) 80px; }
   .money-preview-grid.money-head > :nth-child(3), .money-saved:empty { display: none; }
-  .money-preview-grid:has(.money-saved:not(:empty)) { grid-template-rows: 1fr 1fr; }
-  .money-saved { grid-row: 2; grid-column: 2 / -1; display: flex; align-items: baseline; }
+  .money-preview-grid:has(.money-saved:not(:empty)) { grid-template-rows: 1fr auto; padding-block: 4px 8px; }
+  .money-preview-grid .money-saved { grid-row: 2; grid-column: 2 / -1; display: flex; gap: 8px; align-items: baseline; }
   .money-saved b { font-size: 12px; }
-  .money-saved small { flex: 1; }
+  .money-saved small { flex: 1; min-width: 90px; }
 }
 @container (max-width: 545px) {
   .money-symbol, .money:not(.money-trash) .money-open { display: none; }
@@ -159,6 +159,9 @@
   .money-total-grid > :nth-child(2) { text-align: left; }
   .money-total-grid.money-row { padding-block: 6px; }
   .money .money-toolbar .tabs { margin-left: 0; }
+  .money .money-toolbar select:has(option[value=month]:checked) { max-width: 112px; }
+  .money .money-toolbar input[type=month] { width: 134px; padding-inline: 5px; }
+  .money .money-search { flex-basis: 96px; }
   .money-preview-grid { gap: 4px; grid-template-columns: 26px minmax(0, 1fr) minmax(68px, 26%) 64px; }
   .money .money-preview-grid select { padding: 3px 0; font-size: 12px; }
   .money-info, .money-warning, .money-matches { --pad: 14px; }

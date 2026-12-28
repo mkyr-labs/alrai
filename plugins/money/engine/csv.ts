@@ -78,8 +78,8 @@ function columns(header: string[], data: string[][], input: Csv, home: string) {
     }
     date = header.indexOf(mapping.dateColumn)
     amount = header.indexOf(mapping.amountColumn)
-    if (mapping.descriptionColumn) note = header.indexOf(mapping.descriptionColumn)
-    if (mapping.currencyColumn) currency = header.indexOf(mapping.currencyColumn)
+    if (mapping.descriptionColumn !== undefined) note = mapping.descriptionColumn ? header.indexOf(mapping.descriptionColumn) : -1
+    if (mapping.currencyColumn !== undefined) currency = mapping.currencyColumn ? header.indexOf(mapping.currencyColumn) : -1
     const mapped = [date, amount, note, currency].filter(i => i >= 0)
     if (date < 0 || amount < 0 || (mapping.descriptionColumn && note < 0) || (mapping.currencyColumn && currency < 0)
       || new Set(mapped).size !== mapped.length)
