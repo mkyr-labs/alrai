@@ -14,7 +14,8 @@ function Suggestions({ run, select, value, exclude }: {
   const { data: platforms = commonPlatforms } = useRead<string[]>(run, "platforms", {}, "");
   const data = platforms.filter(v => v !== exclude);
   const custom = data.filter(v => !commonPlatforms.includes(v));
-  const choices = [...custom.slice(-3), ...commonPlatforms.filter(v => v !== exclude)].slice(0, 7);
+  const quick = exclude ? ["TikTok", "Instagram Reels", "YouTube Shorts", ...commonPlatforms] : commonPlatforms;
+  const choices = [...new Set([...custom.slice(-3), ...quick])].filter(v => v !== exclude).slice(0, 7);
   return <>
     <datalist id="cs-platforms">{data.map(v => <option key={v} value={v} />)}</datalist>
     <div className="cs-suggestions">{choices.map(v => <button key={v} type="button"
@@ -123,14 +124,14 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
           {!reviewing && <button className="btn" type="button" onClick={() => review(true)}>See latest</button>}
         </div>}
         <div className={reviewing ? "cs-fields" : undefined}>
-        <label className="cs-write">{reviewing ? "Your draft" : action.piece.title}
-          <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Write the script or post here…"
-            onKeyDown={e => {
-              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") e.currentTarget.form?.requestSubmit();
-            }} />
-        </label>
-        {reviewing && latest && <label className="cs-write">Latest script · {latest.title}
-          <textarea readOnly value={latest.text} placeholder="No script yet" /></label>}
+          <label className="cs-write">{reviewing ? "Your draft" : action.piece.title}
+            <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Write the script or post here…"
+              onKeyDown={e => {
+                if ((e.ctrlKey || e.metaKey) && e.key === "Enter") e.currentTarget.form?.requestSubmit();
+              }} />
+          </label>
+          {reviewing && latest && <label className="cs-write">Latest script · {latest.title}
+            <textarea readOnly value={latest.text} placeholder="No script yet" /></label>}
         </div>
         <div className="cs-footnote"><span>{current.text ? "The current draft will stay in Previous versions." : "Saved as a text file you can open anywhere."}</span>
           <span>{words(text)}</span></div>

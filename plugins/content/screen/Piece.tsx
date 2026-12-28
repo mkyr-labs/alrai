@@ -23,6 +23,7 @@ export function PieceView({ item, origin, back, run, revision, busy, open, move,
   const [version, select] = useState<number>();
   const { data, status } = useRead<ScriptHistory>(run, "script-history", { id: item.id, version }, revision);
   const text = data?.previous ?? data?.current.text ?? "";
+  const dates = data?.versions.map(v => displayDate(localDay(v.at), today) + " · " + displayTime(new Date(v.at))) ?? [];
   const posted = item.stage === "posted";
   const scheduled = item.stage === "scheduled";
   const stage = item.stage === "idea" ? "Idea" : stages[item.stage];
@@ -51,8 +52,9 @@ export function PieceView({ item, origin, back, run, revision, busy, open, move,
           {!!data?.versions.length && <select aria-label="Previous versions" value={version ?? ""}
             onChange={e => select(Number(e.target.value) || undefined)}>
             <option value="">Current script</option>
-            <optgroup label="Previous versions">{data.versions.map(v =>
-              <option key={v.version} value={v.version}>{displayDate(localDay(v.at), today)} · {displayTime(new Date(v.at))}</option>)}</optgroup>
+            <optgroup label="Previous versions">{data.versions.map((v, i) =>
+              <option key={v.version} value={v.version}>{dates[i]}
+                {(dates[i] === dates[i + 1] || dates[i] === dates[i - 1]) && " · #" + v.version}</option>)}</optgroup>
           </select>}
           {version && <button className="cs-link" onClick={() => select(undefined)}>Back to current</button>}
           {data && <button className="btn" disabled={busy || (!!version && text === data.current.text)}

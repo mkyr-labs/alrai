@@ -118,7 +118,8 @@
 .cs-dates section:not(:nth-child(7n)) { border-right: 1px solid var(--line); }
 .cs-day { display: block; color: var(--muted); font-size: 12px; font-weight: 600; padding: 3px 4px; margin-bottom: 5px; }
 .cs-day:enabled::after { content: ""; position: absolute; inset: 0; }
-.cs-day:enabled:hover::after { box-shadow: inset 0 0 0 1px var(--steel); }
+.cs-day:enabled:hover::after { outline: 1px solid var(--steel); outline-offset: -1px; }
+.cs-today .cs-day:enabled:hover { background: var(--text); color: var(--on-accent); }
 .cs-dates section > :not(.cs-day) { position: relative; }
 .cs-today .cs-day { background: var(--text); color: var(--on-accent); }
 .cs-outside { background: var(--chip); }
@@ -135,7 +136,7 @@
 .cs-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; min-width: 0; }
 .cs-suggestions { display: flex; flex-wrap: wrap; gap: 5px; }
 .cs-suggestions button { background: var(--chip); font-size: 12px; font-weight: 500; padding: 5px 8px; overflow-wrap: anywhere; }
-.cs-suggestions button[aria-pressed=true] { box-shadow: inset 0 0 0 1px var(--steel); }
+.cs-suggestions button[aria-pressed=true]:not(:focus-visible) { outline: 1px solid var(--steel); outline-offset: -1px; }
 .cs-subject { color: var(--muted); overflow-wrap: anywhere; }
 .cs-hint { color: var(--muted); font-size: 13px; line-height: 1.5; }
 .cs-root .editor:has(.cs-write) { width: min(760px, 92vw); }
