@@ -42,8 +42,10 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
       const field = ideas ? p.tag : p.platform;
       if (field) values.set(field.toLowerCase(), field);
     }
+    // Keep an active filter even when the last matching idea gets a new tag.
+    if (ideas && filter) values.set(filter.toLowerCase(), filter);
     return [...values.values()].sort((a, b) => a.localeCompare(b));
-  }, [rows, ideas]);
+  }, [rows, ideas, filter]);
   const active = options.includes(filter) ? filter : "";
   const visible = useMemo(() => {
     const words = query.toLowerCase().trim().split(/\s+/);
@@ -86,7 +88,7 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
     if (input.command === "idea") navigate("Ideas");
     if (input.command === "develop" || input.command === "copy") { navigate("Pipeline"); focus(result.id); }
     if (input.command === "delete") focus("");
-    if (input.command === "edit") { search(""); setFilter(""); }
+    if (input.command === "edit" && !ideas) { search(""); setFilter(""); }
     if (input.command === "schedule" && active && active !== result.platform) setFilter("");
     if (view === "Calendar" && (input.command === "schedule" || input.command === "posted"))
       setDay(result.postedDay ?? result.plannedDay ?? "");
