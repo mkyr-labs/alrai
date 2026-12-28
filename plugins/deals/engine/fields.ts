@@ -121,20 +121,21 @@ export function amount(money: Money) {
 
 export const closed = (stage: Stage) => stage === 'paid' || stage === 'lost'
 
-export function deadlines(deal: Pick<Deal, 'stage' | keyof Dates>) {
-  if (closed(deal.stage)) return []
-  const dates = [
-    { label: 'Follow up', day: deal.followUp },
-    { label: 'Deliver', day: deal.stage === 'delivered' ? '' : deal.deliverBy },
-    { label: 'Payment', day: deal.paymentDue },
-  ]
+type DatedRow = Pick<Deal, 'stage' | keyof Dates> | ClientRow
+export function deadlines(row: DatedRow) {
+  const dates = [{ label: 'Follow-up', day: row.followUp }]
+  if ('stage' in row) {
+    if (closed(row.stage)) return []
+    if (row.stage !== 'delivered') dates.push({ label: 'Deliver', day: row.deliverBy })
+    dates.push({ label: 'Payment', day: row.paymentDue })
+  }
   return dates.filter(d => d.day).sort((a, b) => a.day.localeCompare(b.day))
 }
 
-export function dueDeals(rows: DealRow[], today: string) {
-  return rows.map(deal => ({ deal, day: deadlines(deal)[0]?.day ?? '' }))
+export function dueRows<T extends DatedRow>(rows: T[], today: string) {
+  return rows.map(row => ({ row, day: deadlines(row)[0]?.day ?? '' }))
     .filter(d => d.day && d.day <= today)
-    .sort((a, b) => a.day.localeCompare(b.day)).map(d => d.deal)
+    .sort((a, b) => a.day.localeCompare(b.day)).map(d => d.row)
 }
 
 export function pipeline(rows: DealRow[]): Group[] {

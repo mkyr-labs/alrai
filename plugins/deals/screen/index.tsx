@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import {
-  amount, deadlines, type Change, type ClientDetail, type ClientRow, type DealRow,
+  amount, dueRows, type Change, type ClientDetail, type ClientRow,
   type Entry, type Group, type Stage,
 } from "../engine/fields";
 import { clientLabels, DealList, Icon, matches, Page, Search, Stages, title, type Actions } from "./Lists";
@@ -23,8 +23,6 @@ type Tab = "Pipeline" | "Clients" | "Follow-ups" | "Trash";
 function Empty({ heading, hint, children }: { heading: string; hint?: string; children?: ReactNode }) {
   return <div className="empty"><strong>{heading}</strong>{hint}{children}</div>;
 }
-
-const nextDay = (row: DealRow | ClientRow) => "name" in row ? row.followUp : deadlines(row)[0]?.day ?? "";
 
 function Details({ client, actions, open }: { client: ClientDetail; actions: Actions; open: (form: Form) => void }) {
   return <>
@@ -99,9 +97,7 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
   const lists = useMemo(() => {
     const clients = data?.clients ?? [];
     const deals = data?.groups.flatMap(g => g.deals) ?? [];
-    const due = [...clients, ...deals].map(row => ({ row, day: nextDay(row) }))
-      .filter(item => item.day && item.day <= today)
-      .sort((a, b) => a.day.localeCompare(b.day)).map(item => item.row);
+    const due = dueRows([...clients, ...deals], today);
     return { clients, deals, labels: clientLabels(clients), due };
   }, [data, today]);
   const { clients, labels, deals, due } = lists;

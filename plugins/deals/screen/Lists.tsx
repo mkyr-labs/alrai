@@ -90,25 +90,26 @@ export type Actions = {
 };
 
 function StagePicker({ deal, actions }: { deal: DealRow; actions: Actions }) {
-  const [choice, setChoice] = useState(deal.stage);
+  const [preview, setPreview] = useState<Stage>();
+  const choice = preview ?? deal.stage;
   function commit(stage: Stage) {
-    if (stage !== deal.stage) actions.move(deal, stage);
-    setChoice(deal.stage);
+    if (!actions.busy && stage !== deal.stage) actions.move(deal, stage);
+    setPreview(undefined);
   }
   return <label className="dl-stage" data-stage={choice}>
     <i className="diamond" />{title(choice)}<span aria-hidden="true" />
-    <select aria-label={"Stage for " + deal.title} value={choice} disabled={actions.busy}
-      onBlur={() => setChoice(deal.stage)}
+    <select aria-label={"Stage for " + deal.title} value={choice} aria-disabled={actions.busy}
+      onBlur={() => setPreview(undefined)}
       onKeyDown={event => {
         if (event.altKey || event.ctrlKey || event.metaKey) return;
         const index = stages.indexOf(choice);
         const position = { ArrowUp: index - 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowRight: index + 1,
           Home: 0, End: stages.length - 1, PageUp: 0, PageDown: stages.length - 1 }[event.key];
-        if (position !== undefined) setChoice(stages[position] ?? choice);
-        else if (event.key === "Escape") setChoice(deal.stage);
+        if (position !== undefined) setPreview(stages[position] ?? choice);
+        else if (event.key === "Escape") setPreview(undefined);
         else if (event.key === "Enter") commit(choice);
         else if (event.key.length === 1 && event.key !== " ") {
-          setChoice(stages.find(stage => stage.startsWith(event.key.toLowerCase())) ?? choice);
+          setPreview(stages.find(stage => stage.startsWith(event.key.toLowerCase())) ?? choice);
         } else return;
         event.preventDefault();
       }}
@@ -119,7 +120,7 @@ function StagePicker({ deal, actions }: { deal: DealRow; actions: Actions }) {
 }
 
 function When({ label, day, today, onClick }: { label: string; day: string; today: string; onClick: () => void }) {
-  const task = label === "Follow up" ? "Follow-up" : label === "Deliver" && day < today ? "Delivery" : label;
+  const task = label === "Deliver" && day < today ? "Delivery" : label;
   return <button className={"dl-when" + (day < today ? " late" : day === today ? " today" : "")} onClick={onClick}>
     <b>{task}{day < today && " late"}</b>
     <time dateTime={day}>{day === today ? "Today" : displayDate(day, today)}</time>
@@ -139,7 +140,7 @@ export function DealList({ rows, actions, mode = "pipeline" }: {
           <button onClick={() => openClient(d.id)}>{actions.labels.get(d.id) ?? d.name}</button>
           <small>{d.hint || "Client follow-up"}</small>
         </div>
-        <div className="dl-dates"><When label="Follow up" day={d.followUp} today={today} onClick={() => follow(d)} /></div>
+        <div className="dl-dates"><When label="Follow-up" day={d.followUp} today={today} onClick={() => follow(d)} /></div>
         <button className="btn dl-done" disabled={busy} onClick={() => done(d)}>Done</button>
       </div>;
       const dates = deadlines(d);
@@ -151,10 +152,10 @@ export function DealList({ rows, actions, mode = "pipeline" }: {
           {mode !== "client" && <button title={"Open " + client} onClick={() => openClient(d.client)}>{client}</button>}
         </div>
         <span className="dl-value">{amount(d)}</span>
-        <StagePicker key={d.stage} deal={d} actions={actions} />
+        <StagePicker deal={d} actions={actions} />
         <div className="dl-dates">
           {visible.map(({ label, day }) =>
-            <When key={label} {...{ label, day, today }} onClick={() => label === "Follow up" ? follow(d) : edit(d)} />)}
+            <When key={label} {...{ label, day, today }} onClick={() => label === "Follow-up" ? follow(d) : edit(d)} />)}
           {!dates.length && !closed(d.stage) && <button className="dl-when" title={"Set follow-up for " + d.title}
             onClick={() => follow(d)}><Icon name="calendar" />Set date</button>}
         </div>

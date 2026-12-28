@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import { displayDate } from '@alrai/kit/day'
 import {
-  amount, clientFields, closed, date, DealsError, decimal, dueDeals, matchName, pipeline, price, stage, text,
+  amount, clientFields, closed, date, DealsError, decimal, dueRows, matchName, pipeline, price, stage, text,
   type Change, type Client, type ClientRow, type Deal, type DealRow, type Entry, type Interaction, type Request,
 } from './fields.ts'
 
@@ -145,8 +145,7 @@ class Store {
   }
 
   dueClients(clients = this.clients()) {
-    return clients.filter(c => c.followUp && c.followUp <= this.today)
-      .sort((a, b) => a.followUp.localeCompare(b.followUp))
+    return dueRows(clients, this.today)
   }
 
   directory() {
@@ -221,7 +220,7 @@ class Store {
   }
 
   due(rows = this.deals()) {
-    return dueDeals(rows, this.today)
+    return dueRows(rows, this.today)
   }
 
   // Names and titles identify deals in chat. Keep contact fields, notes and
