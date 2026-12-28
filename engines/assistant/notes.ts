@@ -58,12 +58,10 @@ function line(value: unknown, limit = 600) {
 const greeting = /^(?:thanks|thank you|ty|cheers|danke)\b[!,\s]*/iu
 function acknowledgement(quote: string, social?: boolean) {
   const text = quote.toLowerCase().replace(/[\p{P}\p{S}\s]+$/u, '').trim()
-  // With conflicting labels, protect a substantive clause, name or
-  // number. A short isolated greeting needn't be in our vocabulary.
   const rest = text.replace(greeting, '')
-  if (social && !/[\d,;.!?]/.test(text) && !/\p{Lu}/u.test(quote.trim().slice(1)) &&
-      text.split(/\s+/).length <= 3) return true
+  if (social && /^\p{L}{1,3}!+$/u.test(quote)) return true
   if (rest === text) return /^(?:haha )?love it$/.test(text)
+  if (social && !/[,;.!?\d]/.test(text) && rest.split(/\s+/).length <= 2) return true
   if (social && /^(?:you['’]re|you are|du bist)\b/.test(rest)) return true
   return !rest || /^for \w+ing [\p{L} ]*(?:this|that|it)$/u.test(rest) ||
     /^(?:that (?:helps|worked)|(?:that was|you['’]re|you are|du bist) (?:the )?(?:best|great|perfect|super|helpful))$/.test(rest)
@@ -77,6 +75,7 @@ export function parseNotes(data: Partial<Query> & {
   if (sensitive(input.message) || data?.type === 'secret') return { facts: [], summary: '', secret: true }
   if (!Array.isArray(data?.facts)) throw new Error('Invalid memory response.')
   if (input.social && data.type === 'social') return { facts: [], summary: '' }
+  const disputed = input.social || data.type === 'social'
   data.facts = data.facts.filter(f => {
     const quote = line(f?.quote)
     if (f?.amount || f?.person || f?.replaces) return true
@@ -208,7 +207,7 @@ export function parseNotes(data: Partial<Query> & {
       quantity: line(f.quantity), returned: kind === 'return', price })
     if (!checked && flow && (correction || item.action === 'remove')) notes.paymentIssue = 'target'
     if (checked?.kind === 'event' && flow && !f.quantity) notes.paymentIssue ??= 'amount'
-    if (checked && (crossesPayment || f.action === 'keep' && checked.action === 'add' ||
+    if (checked && (disputed || crossesPayment || f.action === 'keep' && checked.action === 'add' ||
         kind === 'unpaid' && data.facts.some(other => other.kind === 'return' || other.kind === 'event') &&
         !checked.amount && !checked.person)) checked.action = 'none'
     // The store checks duplicate transfers by date, even if a model
@@ -233,7 +232,7 @@ export function parseNotes(data: Partial<Query> & {
   if (notes.facts.length < fresh.length) notes.missingFact = true
   // Keep the member's other clauses available for recall even if the
   // classifier misses a fact. Never turn the paragraph into a Map line.
-  if (data.type) notes.summary = (data.type === 'statement' && !/[?？]/.test(message) && notes.facts.length
+  if (data.type) notes.summary = (data.type === 'statement' && !/[?？]/.test(message) && (notes.facts.length || disputed)
     ? message : [...new Set(notes.facts.map(f => f.quote))].join(' ')).slice(0, 360)
   return notes
 }

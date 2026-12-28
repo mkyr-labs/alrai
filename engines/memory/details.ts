@@ -43,6 +43,7 @@ function openReceipt(item: Observation, input: Source) {
   const { quote, person, flow, replaces } = item
   const amount = minor(item.amount ?? '')
   const clause = quote.split(/[,;:!?]\s+/).find(s => numbers(s).some(n => n.amount === amount)) ?? quote
+  const figure = numbers(clause).find(n => n.amount === amount)
   const dated = item.when && quoted(quote, item.when) && period(item.when, input.at, true)?.from
   // A date on checking the receipt is not a new transfer. Only use
   // the payment's own date phrase or immediacy next to the payment verb.
@@ -67,7 +68,18 @@ function openReceipt(item: Observation, input: Source) {
     // An amount-only answer can rely on the explicit open receipt ID.
     if (!words.length && linked && f.flow) return [{ f, score: 1 }]
     const score = words.filter(w => source.includes(w)).length
-    if (replaces && !conflict) return linked && score ? [{ f, score }] : []
+    if (replaces && !conflict) {
+      if (!linked || !score) return []
+      // An addition can refer to a related job without closing it.
+      // Compare the item attached to the amount, not a shared noun.
+      if (!input.correction && item.action === 'add') return []
+      if (!input.correction && figure) {
+        const detail = clause.slice(clause.indexOf(figure.raw) + figure.raw.length)
+        const description = itemWords(detail, omit)
+        if (description.some(w => source.includes(w)) && description.some(w => !source.includes(w))) return []
+      }
+      return [{ f, score }]
+    }
     if (!followup || f.person && !quoted(quote, f.person) && !(person && quoted(quote, person))) return []
     return score && (score >= 2 || score === words.length || score === source.length) ? [{ f, score }] : []
   }).sort((a, b) => b.score - a.score)

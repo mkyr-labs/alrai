@@ -4,7 +4,7 @@ import { Lookup, database, id, label, localDay, mapPath, now, pages, pathIn, rea
 import { append, sessions, turns, type Turn } from './sessions.ts'
 import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
-import { changedDay, changedTime, hasSchedule, matchStatement, selectedTime, substitute } from './statements.ts'
+import { changedDay, changedTime, hasSchedule, matchStatement, substitute } from './statements.ts'
 import { datedLine, midnight } from './dates.ts'
 import { answerFromMemory, currencies, currencyFor, measureText, sameAmount, unknownPrice } from './money.ts'
 import { quoted } from './details.ts'
@@ -15,7 +15,7 @@ export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
 export { hasSchedule } from './statements.ts'
-export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, moneyQuestion, possibleTotal, verifyAmount } from './money.ts'
+export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, moneyQuestion, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
 export { period, lookupText, dayReply } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
@@ -273,7 +273,7 @@ export class Memory {
     // Schedule changes require a matching Map statement and approval.
     // A guessed ID/key must never retire another rule on its own.
     const schedule = !payment && ['detail', 'preference', 'pattern'].includes(item.kind) &&
-      item.action !== 'remove' && hasSchedule(item.text)
+      item.action !== 'remove' && (hasSchedule(item.text) || item.action === 'change' && hasSchedule(item.oldLine))
     const selected = schedule && item.action === 'change' ? context.facts.find(f =>
       f.id === item.replaces && f.about === about && !f.flow)?.text || item.oldLine : ''
     const current = all.filter(f => f.about === about && (!f.validUntil || !payment && f.validUntil > start))
@@ -336,8 +336,7 @@ export class Memory {
     const simple = item.oldLine.length <= 240 && !/[,;|]/.test(item.oldLine)
     if (matchStatement(body, [item.text])) return next
     if (schedule) {
-      const before = selected ? matchStatement(body, [selectedTime(selected, item.quote, item.text) && selected]) :
-        changedTime(body, turn.user, item.text)
+      const before = changedTime(body, item.quote, item.text, selected)
       this.propose(next, before ? 'change' : 'add', before ?? '', item.reason, false)
       return next
     }

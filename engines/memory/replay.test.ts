@@ -533,3 +533,86 @@ test('generalization across wording, language and provider picks', async t => {
   t.diagnostic([...counts].map(([group, score]) => group + ' ' + score.join('/')).join(', '))
   assert.deepEqual(missed, [])
 })
+
+test('review replays: distinguish lookups, writing tasks, and changes with a selected record', async t => {
+  const { memory, home, send, ask } = trial(t)
+  writePage(home, 'map:business/offers', 'Video edit: €120\nBrand audit: €900')
+  writePage(home, 'map:finance/fixed-costs', 'Rent: €980\nInsurance: €85 per month')
+  writePage(home, 'map:life/car', 'Lease: €210')
+  const rate = 'Podcast edit costs 140 EUR'
+  await send(2, rate, [fact(rate, '140', '', 'rate', '')])
+  for (const [question, subject, matches, expected] of [
+    ['What are my prices this month?', '', [], ['120', '900', '140']],
+    ['How much do I charge for an edit?', 'edit', [], ['120', '140']],
+    ['Was kostet ein Podcast-Schnitt?', 'Podcast-Schnitt', [1], ['140']],
+    ['How much is podcast editing?', 'podcast editing', [1], ['140']]
+  ] as const) {
+    const marker = '[PRICE]' + JSON.stringify({ scope: subject ? 'topic' : 'all', subject, matches, unit: '' })
+    const r = await ask(question, marker, { operation: 'rate' })
+    for (const amount of expected) assert.ok(r.answer.includes(amount), question)
+    assert.doesNotMatch(r.answer, /Rent|Lease|Insurance/)
+    assert.equal(r.preview, r.answer)
+  }
+  const returned = 'gave Ines back 48 USD for the recipe course today'
+  await send(4, returned, [fact(returned, '48', 'Ines', 'return')])
+  for (const [question, draft, type] of [
+    ['Write a caption for the recipe course', 'Cook along! My recipe course is $48.', 'request'],
+    ['How much did I send Ines?', 'You sent Ines $48 for the recipe course.', 'question'],
+    ['What did I give back for the recipe course?', 'You refunded $48.', 'question']
+  ] as const) {
+    const r = await ask(question, draft, { type, operation: 'recall' })
+    assert.deepEqual([r.preview, r.answer], [draft, draft])
+  }
+  const caption = 'Cook along! My recipe course is $48.'
+  const written = await ask('Could you draft an ad for the recipe course?', '[DRAFT] ' + caption, { type: 'request' })
+  assert.deepEqual([written.preview, written.answer], [caption, caption])
+  for (const [name, q] of [['Studio 54', 'Zeig mir die Zahlungen von Studio 54'],
+    ['Summer Okafor', 'What did Summer Okafor pay me?'], ['Winter & Co', 'any payments from Winter & Co?']] as const) {
+    const m = name + ' paid me 610 EUR for photos today'
+    await send(5, m, [fact(m, '610', name)])
+    const r = await ask(q, '[INCOME]' + JSON.stringify({ scope: 'party', subject: name }), { operation: 'recall' })
+    assert.ok(r.answer.includes(name))
+    assert.equal(r.answer.match(/610/g)?.length, 1)
+  }
+  const receipt = 'Dimitri paid me 220 EUR for a logo today'
+  const request = 'who else paid this month?'
+  const mixed = await send(6, receipt + ', ' + request, [fact(receipt, '220', 'Dimitri')],
+    { type: 'mixed', request, operation: 'income', scope: 'all', period: 'this month' }, '[INCOME]{"scope":"all"}')
+  assert.doesNotMatch(mixed.preview, /don’t remember/)
+  assert.match(mixed.answer, /Studio 54/)
+})
+
+test('review replays: open receipts and exceptions survive a related but different statement', async t => {
+  for (const [before, after, person, when] of [
+    ['Brooklyn paid me for the reel edit today', 'Brooklyn paid me 500 USD for the podcast edit', 'Brooklyn', 'today'],
+    ['Çelik Kahve hat heute für die Fotos bezahlt', 'Çelik Kahve hat 500 EUR für neue Fotos überwiesen', 'Çelik Kahve', 'heute']
+  ] as const) {
+    const { memory, send } = trial(t)
+    await send(4, before, [fact(before, '', person, 'income', when)])
+    await send(12, after, [{ ...fact(after, '500', person, 'income', ''), replaces: '1' }])
+    assert.deepEqual(memory.facts().map(f => [f.kind, localDay(f.validFrom)]),
+      [['payment', '2027-03-12'], ['event', '2027-03-04']])
+  }
+  for (const [old, next, action] of [
+    ['Bedtime is 23:00.', 'I go to bed at 22:15.', 'change'],
+    ['Feierabend ist um 18:00.', 'Schluss um 17:00.', 'change'],
+    ['I post at 18:00.', 'On weekends I post at 11:00.', 'add'],
+    ['Ich trainiere um 07:00.', 'Samstags trainiere ich um 10:00.', 'add']
+  ] as const) {
+    const { memory, send } = trial(t)
+    await send(3, old, [schedule(old)])
+    memory.decide(memory.suggestions()[0]!.id, 'accept')
+    await send(10, next, [{ ...schedule(next), action: 'change', replaces: '1' }], { type: 'correction' })
+    const card = memory.suggestions()[0]!
+    assert.equal(card.action, action)
+    assert.ok(memory.facts().some(f => f.text === old))
+    memory.decide(card.id, 'accept')
+    assert.equal(memory.facts().some(f => f.text === old), action === 'add')
+  }
+  const { send, memory } = trial(t)
+  for (const m of ["I'm vegan", 'no sugar please', 'ich bin Veganer']) {
+    await send(4, m, [fact(m, '', '', 'preference', '')], { type: 'statement' }, '[SOCIAL] 🙂')
+    assert.ok(memory.facts().some(f => f.text === m))
+  }
+  assert.equal(memory.suggestions().length, 0)
+})

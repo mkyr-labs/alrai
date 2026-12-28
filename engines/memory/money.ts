@@ -113,10 +113,22 @@ for (const unit of durations) {
   }
 }
 function duration(text: string) {
-  for (const word of terms(text)) {
-    const unit = aliases.get(word) ?? aliases.get(word.replace(/ly$/, ''))
+  for (const [, word] of text.toLowerCase().matchAll(/\b(?:per|a|pro|par)\s+(\p{L}+)/gu)) {
+    const unit = aliases.get(word!)
     if (unit) return unit
   }
+}
+
+// Older markers omit unit entirely. Keep an explicit modifier (e.g.
+// yearly) as a qualifier, never infer a frequency from a calendar noun.
+function qualifier(text: string) {
+  return terms(text).find(w => w.endsWith('ly') && durations.includes(w.slice(0, -2)))
+}
+
+export function withoutParty(message: string, query: Query) {
+  if (query.scope !== 'party' || !query.subject) return message
+  const index = message.toLowerCase().indexOf(query.subject.toLowerCase())
+  return index < 0 ? message : message.slice(0, index) + message.slice(index + query.subject.length)
 }
 
 function isRefund(f: Fact) {
@@ -149,9 +161,15 @@ export function possibleTotal(question: string, draft: string, facts: Context['f
 // A near match is not proof of a price. Check unsupported monetary
 // claims against their source, even if the provider skipped its marker.
 export function verifyAmount(message: string, draft: string, versions: Fact[], at: string, pages: Context['pages']) {
+  if (!moneyQuestion(message) || /\b(?:should|could) I (?:charge|price)\b/i.test(message)) return
   const active = selectVersions(versions, at)
   const lines = mapPrices(pages, versions)
   const unit = duration(message)
+  const modifier = qualifier(message)
+  const differentBasis = (text: string) => {
+    const saved = duration(text)
+    return !!saved && (unit ? saved !== unit : !!modifier && modifier !== saved + 'ly')
+  }
   const keywords = new Set(itemWords(message))
   const related = (f: Fact) => itemWords(f.text).some(w => keywords.has(w))
   for (const { currency, amount } of figures(draft)) {
@@ -161,12 +179,12 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
     const cited = active.filter(f => f.amount?.replace(/^-/, '') === amount && f.currency === currency && related(f))
     const prices = [...map, ...cited.filter(f => f.kind === 'rate').map(f => f.text)]
     if (prices.length) {
-      if (unit && prices.every(text => duration(text) && duration(text) !== unit)) return unknownPrice
+      if (prices.every(differentBasis)) return unknownPrice
       continue
     }
     if (cited.some(f => !isRefund(f))) continue
-    if (unit && versions.some(f => f.kind === 'rate' && f.amount === amount && f.currency === currency &&
-        related(f) && duration(f.text) && duration(f.text) !== unit)) return unknownPrice
+    if (versions.some(f => f.kind === 'rate' && f.amount === amount && f.currency === currency &&
+        related(f) && differentBasis(f.text))) return unknownPrice
     const old = versions.find(f => f.kind === 'payment' && f.replacedBy && f.amount === amount && f.currency === currency && related(f))
     if (old) {
       const current = active.find(f => f.kind === 'payment' && f.person === old.person && f.flow === old.flow)
@@ -176,10 +194,12 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
     if (refundWord.test(message)) continue
     // A provider can also explicitly cite a refund as its only source,
     // even when an older receipt has no structured payment direction.
-    const refund = /\b(?:based on|going by|from) (?:\w+ ){0,2}refund\b/i.test(draft) ||
-      active.some(f => isRefund(f) &&
+    const inferred = /\b(?:based on|going by|from) (?:\w+ ){0,2}refund\b/i.test(draft)
+    if (!inferred && refundWord.test(draft)) continue
+    const refunds = active.filter(f => isRefund(f) &&
       f.amount?.replace(/^-/, '') === amount && f.currency === currency)
-    if (refund) return unknownPrice
+    if (refunds.some(f => f.person && draft.toLowerCase().includes(f.person.toLowerCase()))) continue
+    if (inferred || refunds.length) return unknownPrice
   }
 }
 
@@ -187,39 +207,46 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
 // independent price lines from the Map, never a receipt as a rate.
 function mapPrices(pages: Context['pages'], versions: Fact[]) {
   const recorded = new Set(versions.map(f => f.text.trim()))
-  return pages.filter(page => !/(?:^|[:/])(?:budgets?|goals?)(?:\/|$)/i.test(page.address))
+  return pages.filter(page => /(?:^|[:/])(?:prices?|rates?|offers?|products?|preise|angebote|tarifs|offres)(?:\/|$)/i.test(page.address))
     .flatMap(page => page.text.split(/\r?\n/)).map(line => line.trim()).filter(line =>
     !recorded.has(line) && /[:=]|\b(?:per|costs?|prices?|rates?|charge)\b/i.test(line) &&
     !figures(line).next().done)
 }
 
 function prices(query: Query, facts: Fact[], lines: string[], message: string, currency: string) {
-  if (/\b(?:should|could) I (?:charge|price)\b/i.test(message)) {
-    return { answer: 'What’s included, how long will it take and what would you like to earn per hour?', ids: [] }
-  }
   const rates = facts.filter(f => f.kind === 'rate' && f.amount)
   const entries = [
     ...rates.map(f => ({ text: measureText(f, currency), id: f.id, person: f.person })),
     ...lines.map(text => ({ text, id: '', person: '' }))
   ]
   const party = query.scope === 'party' && query.subject
-  const unit = duration(message) || query.unit
+  const unit = query.unit || duration(message)
+  // Validate a single pick against the active typed records first.
+  // The model can translate or paraphrase the name of the service.
+  const matched = entries.filter(e => e.id && query.matches?.includes(e.id))
+  const result = (selected: typeof entries) => {
+    if (!selected.length) return { answer: unknownPrice, ids: [] }
+    const text = [...new Set(selected.map(e => e.text))].join('\n')
+    return { answer: (query.from ? query.from + ' — ' : '') + text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
+  }
+  if (matched.length === 1) {
+    const saved = duration(matched[0]!.text)
+    return result(query.unit && saved && saved !== query.unit ? [] : matched)
+  }
+  if (/\b(?:should|could) I (?:charge|price)\b/i.test(message)) {
+    return { answer: 'What’s included, how long will it take and what would you like to earn per hour?', ids: [] }
+  }
+  const modifier = query.unit === undefined ? qualifier(message) : undefined
   const candidates = entries.filter(e => (!party || (e.person || e.text).toLowerCase().includes(party.toLowerCase())) &&
-    (!unit || duration(e.text) === unit))
+    (!unit || duration(e.text) === unit) && (!modifier || !duration(e.text) || modifier === duration(e.text) + 'ly'))
   const topic = query.scope === 'topic' && query.subject
-  const words = itemWords(topic || message, [party || '', query.period].join(' ')).filter(w => !duration(w))
-  const matched = candidates.filter(e => e.id && query.matches?.includes(e.id))
+  const words = itemWords(topic || message, [party || '', query.period].join(' ')).filter(w => !qualifier(w))
   const all = query.scope === 'all' || !words.length && (party || unit || /\b(?:prices|rates)\b/i.test(message))
   const exact = candidates.filter(e => {
     const description = itemWords(e.text)
-    return words.length && words.every(w => description.includes(w))
+    return words.length && words.every(w => description.some(d => d === w || d.length >= 4 && w.startsWith(d)))
   })
-  // IDs let the provider group multiple services under a category. A
-  // single item still needs the entire name, even if its cadence matches.
-  const selected = all ? candidates : exact.length ? exact : topic && matched.length < 2 ? [] : matched
-  if (!selected.length) return { answer: unknownPrice, ids: [] }
-  const text = [...new Set(selected.map(e => e.text))].join('\n')
-  return { answer: (query.from ? query.from + ' — ' : '') + text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
+  return result(all ? candidates : exact.length ? exact : matched.filter(e => candidates.includes(e)))
 }
 
 export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string,
@@ -278,7 +305,8 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const narrow = query.scope === 'party' || !query.scope && !query.from
   // An item named for a season or weekday is not interchangeable with
   // the same client's unrelated receipts.
-  const named = narrow && lookupText(message, versions.filter(f => f.flow).map(f => f.text)) !== message
+  const item = withoutParty(message, query)
+  const named = narrow && lookupText(item, versions.filter(f => f.flow).map(f => f.text)) !== item
   const items = topic ? (ids.length ? ids : direct) : narrow && (direct.length || named) ? direct : candidates
   const overview = !refunds && query.operation === 'income' && query.from && query.until && query.from !== query.until &&
     !topic && query.scope !== 'party' && !subject

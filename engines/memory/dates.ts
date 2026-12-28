@@ -36,6 +36,21 @@ function exact(year: number, month: number, day: number) {
 // requested dates are unclear. No period at all is a different case.
 const season = /\b(?:spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu
 
+// A recurring exception adds a new rule. Match the same weekday names
+// as the calendar, including recurring forms such as Mondays and montags.
+export function weeklyScope(text: string) {
+  const days = new Set<number>()
+  for (const word of text.toLowerCase().match(/\p{L}+/gu) ?? []) {
+    const day = weekdays.get(word) ?? weekdays.get(word.replace(/s$/, ''))
+    if (day !== undefined) days.add(day)
+  }
+  if (/\b(?:week-?ends?|wochenende[ns]?|fin de semana|fine settimana|fim de semana)\b/iu.test(text)) {
+    days.add(0)
+    days.add(6)
+  }
+  return days
+}
+
 // Keep explicit seasonal ranges ambiguous, but don't treat a seasonal
 // name as a date constraint. Weekdays can also be part of an item name.
 export function lookupText(text: string, descriptions: string[]) {

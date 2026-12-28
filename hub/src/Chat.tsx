@@ -1,5 +1,5 @@
 import { ProviderStatus } from "./SignIn";
-import { Fragment, useEffect, useRef } from "react";
+import { Fragment, useLayoutEffect, useRef } from "react";
 import { displayTime } from "@alrai/kit/day";
 import { PluginReview } from "./Plugins";
 import { Icon } from "./Icon";
@@ -39,14 +39,22 @@ export function Chat({ hub }: { hub: Hub }) {
   const jobs = data.jobs.filter(job => job.session === hub.session);
   const active = data.jobs[0];
   const log = useRef<HTMLDivElement>(null);
+  const previousBottom = useRef(0);
   const full = display === "full";
   const sizeAction = full ? "Return to panel" : "Expand chat";
   const newChat = () => showChat(crypto.randomUUID(), full);
   const pending = data.suggestions.filter(s => s.source === "chat:" + hub.session);
 
-  useEffect(() => {
-    if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [data.turns.length, display, jobs.length, active?.partial, active?.reply, hub.session]);
+  useLayoutEffect(() => { previousBottom.current = 0; }, [hub.session]);
+  useLayoutEffect(() => {
+    const el = log.current;
+    if (!el || display === "closed") return;
+    // A reply update can precede the browser's scroll event. Read the
+    // position itself against the bottom before this update grew the log.
+    const bottom = el.scrollHeight - el.clientHeight;
+    if (el.scrollTop >= previousBottom.current - 4) el.scrollTop = bottom;
+    previousBottom.current = bottom;
+  }, [data.turns.length, display, jobs.length, jobs[0]?.partial, jobs[0]?.reply, hub.session]);
 
   return (
     <aside className="card assistant" aria-label="Assistant" hidden={display === "closed"}>

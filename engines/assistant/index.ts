@@ -1,6 +1,6 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, lookupText, Memory, moneyQuestion, period, possibleTotal, quoted, verifyAmount,
+import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, lookupText, Memory, moneyQuestion, period, possibleTotal, quoted, unknownPrice, verifyAmount, withoutParty,
   type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, safeReply } from './replies.ts'
@@ -34,15 +34,16 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
     requested && quoted(question, requested) ? requested : shortName || contact || (referenced ? requested : '')
   if (payments && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
   const descriptions = facts.filter(f => f.flow || f.kind === 'event').map(f => f.text)
-  const calendar = payments ? lookupText(question, descriptions) : question
+  const item = withoutParty(question, query)
+  const calendar = payments ? lookupText(item, descriptions) : item
   const range = period(calendar, at, payments)
-  if (calendar !== question && !range) query.period = ''
+  if (calendar !== item && !range) query.period = ''
   const phrase = payments && query.period
-  const verified = phrase && quoted(question, phrase) ? period(phrase, at, true) : undefined
+  const verified = phrase && quoted(item, phrase) ? period(phrase, at, true) : undefined
   // A normalized model label (e.g. "Q1 2027") may not be a verbatim
   // substring. A complete period in the member's question is sufficient.
-  if (payments && (range?.from === '' || !range && phrase && calendar === question && !verified?.from)) return 'Which dates should I use?'
-  Object.assign(query, range ?? (calendar === question ? verified : undefined))
+  if (payments && (range?.from === '' || !range && phrase && calendar === item && !verified?.from)) return 'Which dates should I use?'
+  Object.assign(query, range ?? (calendar === item ? verified : undefined))
 }
 
 // The reply call picks the lookup. Resolve IDs only against the facts
@@ -60,7 +61,7 @@ function lookupCommand(draft: string, request: string, context: Context): Query 
     if (typeof data.period === 'string' && quoted(request, data.period)) query.period = data.period
     if (typeof data.refund === 'boolean') query.refund = data.refund
     if (typeof data.total === 'boolean') query.total = data.total
-    if (['hour', 'day', 'week', 'month', 'year'].includes(data.unit)) query.unit = data.unit
+    if (['', 'hour', 'day', 'week', 'month', 'year'].includes(data.unit)) query.unit = data.unit
     if (Array.isArray(data.matches)) query.matches = context.facts.filter((_, i) =>
       data.matches.map(String).includes(String(i + 1))).map(f => f.id)
   } catch { /* A bare marker is still a lookup, never display the JSON. */ }
@@ -97,6 +98,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   // Commands, unverified figures and storage claims need the final
   // checks below. A partial reply is transient and never enters history.
   const partial = options?.onPartial && !privateInput ? (text: string) => {
+    text = text.replace(/^\s*\[DRAFT\]\s*/, '')
+    if (!text) return
     // Numbered steps are ordinary text. Hold other digits until a
     // potential price, card number or payment has been checked.
     const body = text.replace(/^\s*\d{1,2}[.)]\s+/gm, '')
@@ -108,17 +111,21 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const marker = draft.includes('[STATUS]') ? '[STATUS]' : draft.trim()
   const input = { at, today, context, recent, message, currency, pending, knownCurrencies, currencyTarget, unit,
     social: draft.includes('[SOCIAL]') }
-  const command = !privateTurn ? lookupCommand(marker, message, context) : undefined
+  const prose = input.social || marker.startsWith('[DRAFT]')
+  const command = !privateTurn && !prose ? lookupCommand(marker, message, context) : undefined
   // Don't preview yesterday's receipts when a provider sends a lookup
   // for a new amount. The second call can still classify a mixed request.
-  const statement = command && /\d/.test(message.replace(command.period || '', '')) && !moneyQuestion(message)
+  const unclassified = command && withoutParty(message, command).replace(command.period || '', '')
+  const statement = unclassified && /\d/.test(unclassified) && (!moneyQuestion(message) ||
+    currencies(unclassified).length > 0 && /[,.;!]\s+[^?？]+[?？]/.test(unclassified))
   const lookup = statement ? undefined : command
-  const checkFigure = !ran && !privateTurn && /\d/.test(draft) && currencies(draft).length
+  const checkFigure = !command && !ran && !privateTurn && !prose && moneyQuestion(message) &&
+    /\d/.test(draft) && currencies(draft).length
   const map = lookup || checkFigure ? memory.mapPages() : []
   const versions = lookup || checkFigure ? memory.evidence(map) : []
   const pages = lookup?.operation === 'rate' || checkFigure ? memory.pricePages(map) : []
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
-    marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[SOCIAL\]\s*/g, ''))
+    marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[(?:SOCIAL|DRAFT)\]\s*/g, ''))
   if (statement) answer = 'Understood.'
   else if (lookup) {
     const clarification = prepareQuery(lookup, facts, recent, at)
@@ -141,11 +148,19 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     notes = { facts: [], summary: '' }
     if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }
+  // A number can be a name, filter or date. If there was no statement
+  // to record, honor the first call's lookup even under a recall label.
+  if (statement && !warning && !notes.facts.length && !notes.paymentIssue && !notes.missingFact) {
+    notes.query = command
+    // Unknown prices normally leave a provider's prose intact. A bare
+    // command has no prose to preserve when no record matches.
+    if (command?.operation === 'rate') answer = unknownPrice
+  }
   // Keep the member's new facts, but don't replace a plugin answer with a memory lookup.
-  if (ran || lookup?.operation === 'rate' || notes.query?.operation === 'rate' && checkFigure ||
+  if (ran || prose || lookup?.operation === 'rate' || notes.query?.operation === 'rate' && checkFigure ||
       notes.query?.operation === 'remember') delete notes.query
   const query = notes.query
-  if (query && lookup) {
+  if (query && lookup && (!notes.facts.length || query.request === message)) {
     query.operation = lookup.operation
     if (lookup.scope || lookup.subject || lookup.matches) Object.assign(query, lookup)
     else if (lookup.from || lookup.until) query.period = lookup.period
