@@ -22,7 +22,7 @@ const file = 'memory/memory.sqlite'
 // Read without opening Memory, which also migrates, reflects and refreshes the lookup.
 export function memoryDigest(home: string, at: string, source: string | string[] | false = localDay(at, -1)) {
   const path = pathIn(home, file)
-  if (!existsSync(path)) return { pending: 0, learned: [] }
+  if (!existsSync(path)) return { available: false, pending: 0, learned: [] }
   const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
   try {
     db.exec('BEGIN')
@@ -34,7 +34,7 @@ export function memoryDigest(home: string, at: string, source: string | string[]
           AND replacedBy IS NULL AND (validUntil IS NULL OR validUntil > ?) ORDER BY created DESC, rowid DESC`)
         .all(midnight(source), midnight(localDay(midnight(source), 1)), at)
     const learned = rows.map(row => ({ id: String(row.id), text: String(row.text) }))
-    return { pending: Number(pending.n), learned }
+    return { available: true, pending: Number(pending.n), learned }
   } finally { db.close() }
 }
 
