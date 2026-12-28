@@ -59,7 +59,7 @@
       }, "required": []
     },
     "client-add": {
-      "description": "Propose adding a new client, even if another client has the same name. Include email, phone and notes only when the member supplied them for this client in the current request. Never infer them.",
+      "description": "Propose adding a new client, even if another active client has the same name. If the only match is in Trash, approval restores that client with the supplied details. Include email, phone and notes only when the member supplied them for this client in the current request. Never infer them.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "name": {"type": "string", "maxLength": 200},

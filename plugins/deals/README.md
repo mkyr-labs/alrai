@@ -11,7 +11,7 @@ Open **Deals & clients** from the rail. Start with **New client**, then add a de
 - **Follow-ups** shows client reminders, deal reminders, deliveries and payments through today, oldest first. Choose a date to reschedule. **Done** lets you log what happened and choose another follow-up in one step. Both fields are optional. Change the stage when delivered or paid.
 - Use **Undo** after a change, or open **Trash** to restore a removed record later. The export button saves a private CSV copy after confirmation. Choose **Open folder** to see those files.
 
-Chat proposals appear under **Needs your OK**. You can review deals in **Pipeline** and new clients in **Clients**. A deal marked **New client** adds the client and deal together when you choose **Approve**. **Restore client** brings the client back from Trash with their history and adds the deal. **Cancel** changes nothing.
+Chat proposals appear under **Needs your OK**. You can review deals in **Pipeline** and new or returning clients in **Clients**. A deal marked **New client** adds the client and deal together when you choose **Approve**. **Restore client** brings the client back from Trash with their history and saves any deal shown on the card. **Cancel** changes nothing.
 
 ## Follow a sponsorship
 
@@ -74,7 +74,7 @@ The connector can read `overview` immediately. It shows a short list of clients 
 
 If you explicitly ask chat for one client's email address or phone number, the `contact` tool can share just that field with your AI provider. If several names match, the question, client lookup and approval show the same clue. It can be a recent deal title, even after the deal closes, or a follow-up date. The connector cannot read saved notes or timeline entries.
 
-When adding a client in chat, you can include an email address, phone number and notes in your request. Check these fields in the approval summary before saving. To keep them off your AI provider, enter them locally instead.
+When adding a client in chat, you can include an email address, phone number and notes in your request. Check these fields in the approval summary before saving. If the only match is in Trash, approval restores that client, updates the contact fields shown and appends new notes. Omitted details stay unchanged. To keep contact details off your AI provider, enter them locally instead.
 
 All changes, including exports, wait for a member to review them locally with `alrai deals pending` and run `alrai deals approve ID` or `alrai deals cancel ID`. The connector cannot approve requests. It tells you if the same request is already waiting. In hub chat, a retry within the same message reuses the pending ID. A new message creates a separate request.
 

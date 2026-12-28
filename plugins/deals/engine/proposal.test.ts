@@ -81,3 +81,25 @@ test('restoring the selected client and saving the deal succeed or roll back tog
   assert.equal(detail.notes, 'Keep my history')
   assert.equal(detail.deals.length, 1)
 })
+
+test('a client proposal restores the original record with its history and the supplied details', t => {
+  const { home, clients, pending } = fixture(t)
+  const ghost = deals(home, { command: 'client-add', name: 'Ghost', kind: 'company',
+    email: 'previous@example.invalid', notes: 'Original note', followUp: '2027-02-08' }) as Client
+  deals(home, { command: 'client-delete', id: ghost.id, version: ghost.version })
+  const change = { command: 'client-add', name: '  ghost ', email: 'team@example.invalid',
+    phone: '+1 202 555 0145', notes: 'Prefers email' } as const
+  const { id } = deals(home, { command: 'propose', change })
+  assert.equal(pending()[0]?.stale, undefined)
+  assert.deepEqual(clients(), [])
+  deals(home, { command: 'approve', id })
+  assert.deepEqual(clients().map(c => c.id), [ghost.id])
+  assert.deepEqual(deals(home, { command: 'trash' }), [])
+  const saved = deals(home, { command: 'client', id: ghost.id }) as ClientDetail
+  assert.equal(saved.name, ghost.name)
+  assert.equal(saved.kind, ghost.kind)
+  assert.equal(saved.followUp, ghost.followUp)
+  assert.equal(saved.email, change.email)
+  assert.equal(saved.phone, change.phone)
+  assert.equal(saved.notes, ghost.notes + '\n' + change.notes)
+})

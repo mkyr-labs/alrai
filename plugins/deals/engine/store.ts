@@ -206,7 +206,14 @@ class Store {
     return this.names.get(fullName(name))
   }
 
-  private client(reference: string): Client
+  private trashedClient(name: string): Client | undefined {
+    const matches = this.named(name)
+    if (!matches || matches.active || !matches.trash.length) return
+    if (matches.trash.length > 1) throw new DealsError('Several clients in Trash have this name. Restore the right one first.')
+    return this.client(matches.trash[0]!, 'restore-client')
+  }
+
+  private client(reference: string, mode?: 'search' | 'restore-client'): Client
   private client(reference: string, mode: DealMode): Client | undefined
   private client(reference: string, mode: 'search' | DealMode = 'search') {
     const raw = text(reference, 'the client ID or name')
@@ -222,12 +229,7 @@ class Store {
         if (rows.length > choices.length) choices.push('And ' + (rows.length - choices.length) + ' more. Try a longer name.')
         throw new DealsError('Which client?\n' + choices.join('\n'))
       }
-      if (!rows.length && mode === 'proposal') {
-        const trash = this.named(name)?.trash
-        if (!trash?.length) return
-        if (trash.length > 1) throw new DealsError('Several clients in Trash have this name. Restore the right one first.')
-        return this.client(trash[0]!, 'restore-client')
-      }
+      if (!rows.length && mode === 'proposal') return this.trashedClient(name)
       key = rows[0]?.id ?? ''
     }
     const row = this.rows<Client>(`SELECT *,${this.clientDate()} FROM clients WHERE id=?`, key)[0]
@@ -409,7 +411,7 @@ class Store {
   }
 
   private saveClient({ followUp, ...fields }: ReturnType<typeof clientFields>, before?: Client) {
-    const client = before ? this.update(before, fields) : this.insert('c', fields)
+    const client = before ? this.update(before, { ...fields, deletedAt: null }) : this.insert('c', fields)
     this.saveClientDate(client.id, followUp)
     return { ...client, followUp }
   }
@@ -440,19 +442,28 @@ class Store {
     const changed = (field: string, from: string, to: string) => from === to ? '' : field + ' ' + from + ' → ' + to
 
     if (input.command === 'client-add' || input.command === 'client-edit') {
-      const before = input.command === 'client-edit' ? this.client(input.id) : undefined
+      const before = input.command === 'client-edit' ? this.client(input.id, mode === 'restore-client' ? mode : 'search')
+        : mode === 'proposal' ? this.trashedClient(text(input.name, 'the client name')) : undefined
       if (before && input.command === 'client-edit') checkVersion(before, input.version)
-      const fields = clientFields({ ...before, ...input })
-      const change = before ? { ...input, id: before.id, version: before.version } : input
-      const summary = before ? 'Edit client ' + this.label(before) : [
-        'Add client ' + fields.name, fields.kind, fields.email && 'Email ' + fields.email,
+      const restoreClient = before?.deletedAt ? true : undefined
+      // Bind the card to this exact record. Keep the saved spelling and show
+      // only the details offered in this request, not the archived contacts.
+      const fields = clientFields(before?.deletedAt ? { ...input, name: before.name } : { ...before, ...input })
+      const change: Change = before ? { ...input, command: 'client-edit', id: before.id, version: before.version } : input
+      const summary = before && !restoreClient ? 'Edit client ' + this.label(before) : [
+        (restoreClient ? 'Restore client: ' : 'Add client ') + fields.name, fields.kind, fields.email && 'Email ' + fields.email,
         fields.phone && 'Phone ' + fields.phone, fields.notes && 'Notes ' + fields.notes,
         fields.followUp && 'Follow up ' + when(fields.followUp),
       ].filter(Boolean).join(' · ')
+      const saved = before && restoreClient ? clientFields({
+        name: before.name, kind: fields.kind || before.kind, followUp: fields.followUp || before.followUp,
+        email: fields.email || before.email, phone: fields.phone || before.phone,
+        notes: fields.notes === before.notes ? before.notes : [before.notes, fields.notes].filter(Boolean).join('\n'),
+      }) : fields
       const newClient = !before && mode === 'proposal' ? !this.named(fields.name)?.active : undefined
-      return { change, summary, newClient, apply: () => {
-        const client = this.saveClient(fields, before)
-        if ('name' in client && (!before || fullName(before.name) !== fullName(client.name))) this.reofferDeals(client)
+      return { change, summary, newClient, restoreClient, apply: () => {
+        const client = this.saveClient(saved, before)
+        if ('name' in client && (!before || restoreClient || fullName(before.name) !== fullName(client.name))) this.reofferDeals(client)
         return client
       } }
     }
