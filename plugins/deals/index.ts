@@ -4,7 +4,7 @@ import { DealsError, pipeline, type Change } from './engine/fields.ts'
 
 export { manifest }
 export type * from './engine/fields.ts'
-export { amount, stages } from './engine/fields.ts'
+export { amount, openTotals, stages } from './engine/fields.ts'
 type Read =
   | { command: 'clients', query?: string }
   | { command: 'client', id: string }

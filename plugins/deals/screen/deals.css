@@ -63,10 +63,13 @@
 }
 .dl-bar { margin-bottom:16px; }
 .dl-totals {
+  display:flex; flex-wrap:wrap; column-gap:1em;
   margin:-8px 0 12px; font-size:13px; font-weight:500; line-height:1.55; font-variant-numeric:tabular-nums;
-  max-height:5em; overflow-y:auto; scrollbar-width:thin;
+  max-height:5em; overflow:hidden auto; scrollbar-width:thin;
 }
-.dl-totals span { display:inline-block; max-width:100%; overflow-wrap:anywhere; white-space:pre-wrap; }
+.dl-totals span { position:relative; max-width:100%; overflow-wrap:anywhere; }
+/* The separator sits in the gap and is clipped at the start of each line. */
+.dl-totals span + span::before { content:"·"; position:absolute; right:100%; width:1em; text-align:center; }
 .dl-search {
   display:flex; align-items:center; border:1px solid var(--line); border-radius:2px; gap:8px;
   padding:7px 10px; min-width:0; color:var(--muted);

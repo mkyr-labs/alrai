@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
 import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import {
-  amount, dueRows, totalsByCurrency, type Change, type ClientDetail, type ClientRow,
+  amount, dueRows, openTotals, totalsByCurrency, type Change, type ClientDetail, type ClientRow,
   type Entry, type Group, type Stage,
 } from "../engine/fields";
 import { clientLabels, DealList, Icon, matches, Page, Search, Stages, title, type Actions } from "./Lists";
@@ -174,8 +174,11 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
   const shown = useMemo(() => (isDue ? due : deals).filter(d => "name" in d ? matches(d.name, query) :
     (!stage || d.stage === stage) && (!query || matches(d.title + " " + d.clientName, query))),
     [isDue, due, deals, query, stage]);
-  const totals = useMemo(() => tab === "Pipeline"
-    ? totalsByCurrency(shown.filter(row => "valueMinor" in row)) : [], [tab, shown]);
+  const totals = useMemo(() => {
+    if (tab !== "Pipeline") return [];
+    const rows = shown.filter(row => "valueMinor" in row);
+    return stage ? totalsByCurrency(rows) : openTotals(rows);
+  }, [tab, shown, stage]);
   return <section className="card dl-screen">
     <header>
       <h1>Deals &amp; clients</h1>
@@ -241,7 +244,7 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
             <Search label="Find a deal or client" value={query} set={search} />
           </div>
           {totals.length > 0 && <p className="dl-totals">
-            {totals.map((t, i) => <span key={t.currency}>{i > 0 && " · "}{amount(t)}</span>)}
+            {totals.map((t, i) => <span key={t.currency}>{!stage && i === 0 && "Open: "}{amount(t)}</span>)}
           </p>}
           {isDue && <p className="dl-hint">Follow-ups, deliveries and payments through {displayDate(today)}. Change the stage when delivered or paid.</p>}
           {shown.length ? <Page rows={shown} key={query + "|" + stage + tab}>{rows =>

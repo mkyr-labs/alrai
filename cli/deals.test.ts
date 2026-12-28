@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setClock } from '@alrai/kit'
-import { deals, type Client, type ClientDetail, type Deal, type Group, type Request } from '@alrai/deals'
+import { deals, openTotals, type Client, type ClientDetail, type Deal, type Group, type Request } from '@alrai/deals'
 import { run } from './run.ts'
 
 function fixture(t: TestContext) {
@@ -79,6 +79,21 @@ test('deal values and stage totals stay exact in minor units, separately for eac
     { currency: 'JPY', valueMinor: '123' }, { currency: 'KWD', valueMinor: '1' },
   ])
   assert.deepEqual(groups.find(g => g.stage === 'agreed')?.totals, [{ currency: 'USD', valueMinor: '1000' }])
+})
+
+test('open totals include delivered deals and exclude paid and lost deals in each currency', async t => {
+  const go = fixture(t)
+  const client = await go<Client>('client-add', 'Studio')
+  const add = (stage: string, value: string, currency: string) =>
+    go<Deal>('add', 'Sponsor', '--client', client.id, '--stage', stage, '--value', value, '--currency', currency)
+  const rows = [
+    await add('lead', '4800', 'EUR'), await add('paid', '1200', 'EUR'),
+    await add('agreed', '4300', 'USD'), await add('delivered', '4800', 'USD'),
+    await add('paid', '700', 'USD'), await add('lost', '800', 'USD'),
+  ]
+  assert.deepEqual(openTotals(rows), [
+    { currency: 'EUR', valueMinor: '480000' }, { currency: 'USD', valueMinor: '910000' },
+  ])
 })
 
 test('a client with deals cannot be deleted and both records can be restored from trash', async t => {

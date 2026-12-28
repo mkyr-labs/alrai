@@ -162,6 +162,10 @@ export function totalsByCurrency(deals: Money[]): Money[] {
   return Array.from(totals, ([currency, sum]) => ({ currency, valueMinor: sum.toString() }))
 }
 
+export function openTotals(deals: Deal[]) {
+  return totalsByCurrency(deals.filter(deal => !closed(deal.stage)))
+}
+
 export function pipeline(rows: DealRow[]): Group[] {
   return stages.map(stage => {
     const deals = rows.filter(deal => deal.stage === stage)
