@@ -7,7 +7,7 @@ import { clearTrace, forgetTrace, traceDecision } from './trace.ts'
 export { clearTrace, traceTurn } from './trace.ts'
 import { recall } from './recall.ts'
 import { changedDay, changedTime, hasSchedule, locate, matchStatement, rendered, ruleOnPage, sameRule, scheduled, selectedTime, statements, substitute } from './statements.ts'
-import { datedLine, midnight, receiptDescription, validDay } from './dates.ts'
+import { datedLine, midnight, period, receiptDescription, validDay } from './dates.ts'
 import { answerFromMemory, currencies, currencyFor, debtTerms, display, editedAmount, measureText, numbers, orderTerms, priceChange, sameAmount, unknownPrice, withoutParty } from './money.ts'
 import { itemWords } from './items.ts'
 import { continuesReceipt, quoted } from './details.ts'
@@ -202,22 +202,24 @@ export class Memory {
   pricePages(map: Page[], day = localDay(now(this.home))) {
     // Approved dated lines are for the member to read. The new price
     // has its own typed record. Use only its predecessor before the date.
-    const dated = this.db.prepare(`SELECT s.fact,s.about,s.beforeText,s.afterText,f.validFrom FROM suggestions s
+    const dated = this.db.prepare(`SELECT s.fact,s.about,s.beforeText,s.afterText,s.status,f.validFrom FROM suggestions s
       JOIN facts f ON f.id=s.fact WHERE f.kind='rate' AND f.validFrom>f.created
-      AND s.status='accepted' AND s.action='change' AND s.afterText<>f.text`).all()
+      AND s.action='change' AND (s.status='pending' OR s.status='accepted' AND s.afterText<>f.text)`).all()
     const changes = this.suggestions().filter(s => s.action === 'change' && s.beforeText)
+    const pending = new Set(dated.filter(row => row.status === 'pending').map(row => row.fact))
     return map.map(page => {
       let text = page.text
       const scheduled = new Map<string, string>()
       for (const row of dated) {
-        const old = String(row.afterText)
+        const old = String(row.status === 'pending' ? row.beforeText : row.afterText)
         if (page.address === row.about && matchStatement(text, [old])) {
           const before = (day || localDay(now(this.home))) < localDay(String(row.validFrom)) ? String(row.beforeText) : ''
           if (before) scheduled.set(before, String(row.fact))
-          text = substitute(text, old, before)
+          if (old !== before) text = substitute(text, old, before)
         }
       }
       for (const s of changes) {
+        if (pending.has(s.fact)) continue
         if (page.address === s.about && matchStatement(text, [s.beforeText])) text = substitute(text, s.beforeText, '')
       }
       return { ...page, text, scheduled }
@@ -316,6 +318,24 @@ export class Memory {
       return true
     }).map(s => s.fact))
     const available = facts.filter(f => f.replacedBy || !stale.has(f.id))
+    // Older approvals could append a two-sentence change as a current
+    // rate after the interval parser rejected the second sentence.
+    // Recover only an unambiguous date and matching handwritten offer.
+    for (const f of available) {
+      if (f.kind !== 'rate' || !f.amount || f.validUntil || f.validFrom !== f.created) continue
+      const parts = statements(f.text)
+      const first = parts[0]?.source
+      if (parts.length !== 2 || !first || !sameAmount(f, first) || period(f.text, f.created)?.from !== '') continue
+      const start = period(first, f.created)?.from
+      if (!start || start <= localDay(f.created)) continue
+      const body = byPage.get(f.about)?.text
+      if (!body?.includes(f.text)) continue
+      const offer = priceChange(body, { ...f, quote: f.text, oldLine: '' }, true)
+      if (!offer) continue
+      f.validFrom = midnight(start)
+      f.previousOffer = offer.before
+      f.currency = offer.currency
+    }
     // Earlier split receipts sometimes kept only the amount clause.
     // Read the original sentence to check that both parts share a payer.
     // This is a lookup only. Never rewrite a member's approved wording.
@@ -814,7 +834,7 @@ export class Memory {
     const mapOnly = !prior && !current.some(f => f.key === normalize(item.key))
     const protectedLine = !payment && all.some(f => f.flow && f.about === about &&
       matchStatement(f.text, [item.oldLine]))
-    const offer = !prior && change && item.kind === 'rate' && !protectedLine && priceChange(body, item)
+    const offer = !prior && change && item.kind === 'rate' && !protectedLine && priceChange(body, item, effective > at)
     if (offer) {
       item.text = offer.text
       item.currency = offer.currency

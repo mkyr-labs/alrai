@@ -347,7 +347,11 @@ export function ground(item: Observation, input: Source) {
       item.text = message
     }
   } else {
-    const clause = withoutParty(item.quote, item.person)
+    // "Until then" in a second sentence qualifies the old amount.
+    // Validate the effective date against the sentence pricing the new one.
+    const priced = item.kind === 'rate' && item.amount ? statements(item.quote)
+      .filter(s => numbers(s.source).some(n => n.amount === item.amount && !n.unit)) : []
+    const clause = withoutParty(priced.length === 1 ? priced[0]!.source : item.quote, item.person)
     if (start && !supportedDay(start, clause, at) && !supportedDay(start, withoutParty(message, item.person), at)) item.validFrom = ''
     // A provider can label a future price with today's date. Recover
     // an explicit effective day from this price's own clause only.

@@ -56,6 +56,7 @@ export interface Notes {
 }
 
 export interface Fact extends Measures {
+  previousOffer?: string
   // Derived from the approval for this version, never stored on a second row.
   pending?: number
   corrected?: number

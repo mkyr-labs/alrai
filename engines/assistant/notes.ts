@@ -426,7 +426,8 @@ export function parseNotes(data: Partial<Query> & {
       item.oldLine = ''
       item.action = 'none'
     }
-    if (!flow && item.action === 'change' && !item.replaces && !item.oldLine && !hasSchedule(item.text)) item.action = 'add'
+    if (!flow && item.action === 'change' && !item.replaces && !item.oldLine && !hasSchedule(item.text) &&
+        !(kind === 'rate' && item.validFrom && item.validFrom > input.today)) item.action = 'add'
     const source = embedded && quoted(input.message, quote) ? quote : message
     const price = resolve(line(f.price))
     const checked = ground(item, { ...input, message: source, language: query.language, singlePayment, oneParty, shared, singleFact: data.facts.length === 1,

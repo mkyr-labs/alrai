@@ -4030,3 +4030,47 @@ replay('Priya sale dates, refunds and confirmed seats', 7, async (t, check) => {
   check('79 no third sale or pending income', !memory.suggestions().some(s => s.status === 'pending') &&
     memory.facts().filter(f => f.amount === '8900').length === 2, memory.suggestions().map(s => s.status))
 })
+
+replay('Priya current and scheduled course prices', 9, async (t, check) => {
+  const { page, send, accept, memory } = trial(t)
+  const about = 'map:course/prices'
+  const seat = 'Course seat: 89 EUR, lifetime access.'
+  page('course/prices', seat + ' Video editing course for creators.')
+  page('channel/sponsors/rates', 'Sponsor rates. Dedicated video: 2,400. Insta story: 600, max 2 per month.')
+  const quote = 'from December a course seat is 99. until then it stays 89'
+  await send(oct(13), 'heads up: ' + quote, [fact(quote, '99', '', 'rate', '', { action: 'change', about,
+    quantity: '1', unit_price: '99', currency: 'EUR', valid_from: '2027-12-01', key: 'course_seat_price' })], { scope: 'topic' })
+  const card = memory.suggestions()[0]
+  check('19 verified future change keeps old terms', card?.action === 'change' && card.beforeText === seat &&
+    includes('89', '99', 'December', 'lifetime access')(card.afterText), card?.afterText)
+  const askPrice = (day: string, q: string, subject = 'course seat', operation = 'recall') => send(day, q, [],
+    { operation, scope: subject ? 'topic' : 'all', language: 'en', request: q, matches: ['1'] },
+    k => marker('PRICE', subject, subject ? 'topic' : 'all', { language: 'en',
+      matches: k.filter(f => f.kind === 'rate' && f.text.includes('99')).map(f => f.id) }), 'exam', true)
+  const current = (s: string) => s.includes('89') && !s.includes('99')
+  both(check, 'before approval', await askPrice(oct(13), 'course seat price'), current)
+  accept()
+  const minimum = 'sponsor minimum 1,500 EUR'
+  const rate = { about: 'map:channel/sponsors/rates', key: 'sponsor_minimum' }
+  await send(oct(14), minimum, [fact(minimum, '1500', '', 'rate', '', { ...rate, currency: 'EUR', text: 'My minimum sponsor rate is 1,500 EUR.' })])
+  accept()
+  const reduction = 'sponsor minimum is 1,200 now'
+  await send(oct(16), reduction, k => [fact(reduction, '1200', '', 'rate', '', { ...rate, action: 'change',
+    replaces: k.find(f => f.text.includes('1,500'))!.id, text: 'My minimum sponsor rate is 1,200.' })])
+  accept()
+  const back = 'refunded one course seat, 89'
+  await send(oct(20), back, [fact(back, '89', '', 'return', '', { about: 'map:finance/income', action: 'new',
+    quantity: '1', unit_price: '89', text: 'I refunded one course seat for 89.' })], { scope: 'topic' })
+  accept()
+  both(check, '101 today', await askPrice(oct(23), 'course seat price'), current)
+  both(check, '119 price and return', await askPrice(oct(25), 'What does a course seat cost, and did I refund anyone a seat?'),
+    s => current(s) && /refund/i.test(s) && s.includes(oct(20)))
+  both(check, '120 December', await askPrice(oct(25), 'What will a course seat cost from December?', 'course seat', 'rate'),
+    s => s.includes('99') && !s.includes('89'))
+  both(check, '137 all prices', await askPrice(oct(25), 'What are all my prices?', ''), s =>
+    includes('2,400', '600', '€89 (€99 from 2027-12-01)')(s) && !/1,200|then it stays/.test(s) && s.match(/99/g)?.length === 1)
+  both(check, '142 minimum still available', await send(oct(25), 'What is my sponsor minimum now?', [], { operation: 'recall' },
+    k => marker('PRICE', '', 'topic', { matches: k.filter(f => f.text.includes('1,200')).map(f => f.id) })), includes('1,200'))
+  both(check, 'no early activation', await askPrice('2027-11-30', 'course seat price'), current)
+  both(check, 'starts December 1', await askPrice('2027-12-01', 'course seat price'), s => s.includes('99') && !s.includes('89'))
+})

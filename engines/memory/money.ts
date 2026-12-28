@@ -258,7 +258,7 @@ function namesParty(text: string, name: string) {
 export function verifyAmount(message: string, draft: string, versions: Fact[], at: string, pages: Context['pages']) {
   if (/\b(?:should|could) I (?:charge|price)\b/i.test(message)) return
   const active = selectVersions(versions, at)
-  const lines = mapPrices(pages, versions)
+  const lines = mapPrices(pages, versions, active)
   const unit = duration(message)
   const differentBasis = (text: string) => {
     const saved = duration(text)
@@ -324,15 +324,31 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
 
 // A price can share a sentence with a capacity or other limit. Match
 // exactly one cited price and replace only those digits on the card.
-export function priceChange(body: string, item: Observation) {
-  if (!item.oldLine || !item.amount) return
-  const [picked, second] = [...figures(item.oldLine)]
+export function priceChange(body: string, item: Pick<Observation, 'amount' | 'currency' | 'text' | 'quote' | 'oldLine'>, future: boolean) {
+  if (!item.amount) return
+  let old = item.oldLine
+  if (future && !old) {
+    // The old price can be supplied separately from the new price,
+    // without an ID for the handwritten offer. Require both the old
+    // amount and the full item heading in the member's message.
+    const values = numbers(item.quote).filter(n => n.amount && !n.unit && n.amount !== item.amount)
+    const names = itemWords(item.quote)
+    const offers = statements(body).filter(({ source }) => {
+      const heading = source.match(/^([^:\d]+):\s+/)?.[1]
+      const words = heading && itemWords(heading)
+      return words && words.length && words.every(w => names.includes(w)) &&
+        values.length === 1 && [...figures(source)].some(n => n.amount === values[0]!.amount)
+    })
+    if (offers.length === 1) old = offers[0]!.source
+  }
+  if (!old) return
+  const [picked, second] = [...figures(old)]
   if (!picked || second || item.currency && picked.currency !== item.currency) return
-  const hits = statements(body).filter(p => p.source.includes(item.oldLine.replace(/[.!?]$/, '')) &&
+  const hits = statements(body).filter(p => p.source.includes(old.replace(/[.!?]$/, '')) &&
     [...figures(p.source)].length === 1)
   if (hits.length !== 1) return
   const before = hits[0]!.source
-  if (!/[,|]/.test(before) || duration(before) !== duration(item.text)) return
+  if (!future && !/[,|]/.test(before) || duration(before) !== duration(item.text)) return
   const values = numbers(before).filter(n => n.amount === picked.amount)
   if (values.length !== 1) return
   const raw = values[0]!.raw
@@ -343,9 +359,9 @@ export function priceChange(body: string, item: Observation) {
 // A page can mix products, rates, appointments and receipts in one
 // paragraph. Only complete, independently verified statements qualify.
 type PricePage = Context['pages'][number] & { scheduled?: Map<string, string> }
-function mapPrices(pages: PricePage[], versions: Fact[], overview = false, offers: string[] = []) {
+function mapPrices(pages: PricePage[], versions: Fact[], active: Fact[], overview = false, offers: string[] = []) {
   const recorded = new Set(versions.flatMap(f => statements(f.text)
-    .filter(p => f.kind !== 'rate' || sameAmount(f, p.source) || f.validFrom > f.created && /^\d/.test(p.source))
+    .filter(p => f.kind !== 'rate' || f.previousOffer || sameAmount(f, p.source) || f.validFrom > f.created && /^\d/.test(p.source))
     .map(p => p.source)))
   const ratePages = new Set(versions.filter(f => f.kind === 'rate').map(f => f.about))
   const picked = new Set(offers.map(line => line.trim().replace(/[.!;]$/, '')))
@@ -364,6 +380,8 @@ function mapPrices(pages: PricePage[], versions: Fact[], overview = false, offer
     }
     return parts.flatMap(({ source, line }) => {
       if (recorded.has(source)) return []
+      const successor = versions.find(f => f.previousOffer === source && f.about === page.address)
+      if (successor && active.includes(successor)) return []
       const selected = picked.has(source.replace(/[.!;]$/, ''))
       const bare = plainOffer(source)
       const own = source.includes(': ') && bare?.name.toLowerCase() === label(page.address).split(' → ').at(-1)?.toLowerCase()
@@ -372,7 +390,7 @@ function mapPrices(pages: PricePage[], versions: Fact[], overview = false, offer
       if (!selected && overview && !sheet && !own && !menu) return []
       // A trailing abbreviated qualifier can look like a sentence break.
       const whole = overview && line.trim().startsWith(source) && /,\s*\p{L}{1,4}\.$/u.test(source)
-      const entry = { text: whole ? line.trim() : source, about: page.address, selected, menu, next: page.scheduled?.get(source) }
+      const entry = { text: whole ? line.trim() : source, about: page.address, selected, menu, next: page.scheduled?.get(source) ?? successor?.id }
       if (menu || !figures(source).next().done || numbers(source).some(n => !n.unit) && duration(source)) return [entry]
       if (bare && (sheet || selected || own || source.includes(': ') && !overview)) return [entry]
       // An offer can describe a billing basis without quoting a figure.
@@ -445,7 +463,10 @@ function offerLabel(line: string, query: Query) {
 }
 
 function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>, message: string, currency: string, future: Fact[]) {
-  const rates = facts.filter(f => f.kind === 'rate' && f.amount)
+  // A minimum is a negotiating rule, even when labelled as a rate.
+  // Keep the property available to direct questions about that rule.
+  const rates = facts.filter(f => f.kind === 'rate' && f.amount &&
+    !(query.scope === 'all' && terms(f.key.replaceAll('_', ' ')).includes('minimum')))
   // Only fold a handwritten price into a fact when the same page,
   // property, unit and amount identify it. Equal prices alone are common.
   const typed = rates.map(f => {
@@ -519,11 +540,24 @@ export function orderTerms(f: Pick<Fact, 'text' | 'amount'>) {
 }
 
 export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string,
-  pages: PricePage[] = [], open: Receipt[] = []) {
+  pages: PricePage[] = [], open: Receipt[] = []): { answer: string, ids: string[] } | undefined {
   const facts = selectVersions(versions, at, query.until || query.from)
   if (query.operation === 'rate') {
     const future = versions.filter(f => f.kind === 'rate' && f.amount && f.validFrom > at && !f.validUntil)
-    const current = prices(query, facts, mapPrices(pages, versions, query.scope === 'all', query.offers), message, currency, future)
+    const current = prices(query, facts, mapPrices(pages, versions, facts, query.scope === 'all', query.offers), message, currency, future)
+    if (query.scope === 'topic' && query.subject && (query.refund || refundWord.test(message))) {
+      const words = itemWords(query.subject)
+      const returns = facts.filter(f => f.kind === 'payment' && isRefund(f) &&
+        words.length && words.every(w => itemWords(f.text).includes(w)))
+      if (returns.length) {
+        const refund = answerFromMemory({ ...query, operation: 'income', refund: true, matches: returns.map(f => f.id) },
+          returns, at, message, currency)
+        if (refund?.ids.length) {
+          current.answer += '\n' + refund.answer
+          current.ids.push(...refund.ids)
+        }
+      }
+    }
     if (query.scope === 'party' && query.subject && !query.from && current.answer !== unknownPrice) {
       for (const f of future) {
         if (f.person?.toLowerCase() !== query.subject.toLowerCase()) continue
