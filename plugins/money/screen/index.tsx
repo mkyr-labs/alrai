@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react"
+import { useEffect, useRef, useState } from "react"
 import { localDay } from "@alrai/kit/day"
 import type { Entry, Exported, Group, Imported, Period, Suggestions, Total } from "../index"
 import { Edit, editable } from "./Edit"
 import { Import } from "./Import"
 import { Dates, Ledger, Totals } from "./Views"
-import { Mark, message, type ScreenProps } from "./shared"
+import { Mark, message, openFromButton, type ScreenProps } from "./shared"
 import "./money.css"
 
 const tabs = ["Entries", "Totals", "Import CSV"] as const
@@ -36,6 +36,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
   const [first, setFirst] = useState(false)
   const [totals, setTotals] = useState<Total[]>([])
   const [edit, setEdit] = useState<Entry | "new">()
+  const addButton = useRef<HTMLButtonElement>(null)
   const [defaults, setDefaults] = useState<Suggestions>()
   const [exporting, setExporting] = useState<Period>()
   const [file, setFile] = useState<Exported>()
@@ -132,6 +133,10 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
     }) as Entry
     await refresh()
     setEdit(undefined)
+    // A first payment removes the empty-state button. A deleted row can also disappear.
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) addButton.current?.focus({ preventScroll: true })
+    })
     if (command === "add") {
       setTrash(false)
       showDates([saved.day])
@@ -165,8 +170,8 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
       <div className="tabs">{tabs.map(name =>
         <button key={name} disabled={busy} aria-pressed={tab === name} onClick={() => navigate(name)}>{name}</button>)}</div>
       {tab !== "Import CSV" && <div className="money-actions">
-        <button disabled={busy} className="btn" onClick={() => setExporting(period)}><Mark name="download" />Export CSV</button>
-        <button disabled={busy} className="btn primary" onClick={add}>+ New entry</button>
+        <button disabled={busy} className="btn" onClick={openFromButton(() => setExporting(period))}><Mark name="download" />Export CSV</button>
+        <button ref={addButton} disabled={busy} className="btn primary" onClick={openFromButton(add)}>+ New entry</button>
       </div>}
     </header>
     {file && filename && <div className="money-info" role="status">

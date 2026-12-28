@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react"
 import type { Entry, Group, Period, Total } from "../index"
-import { Amount, dayLabel, kindName, Mark, number, Rows } from "./shared"
+import { Amount, dayLabel, kindName, Mark, number, openFromButton, Rows } from "./shared"
 
 export function Dates({ period, today, select }: { period: Period, today: string, select(value: Period): void }) {
   const [draft, setDraft] = useState(period)
@@ -87,7 +87,7 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
       <strong>{text || active ? "No matching entries" : trash ? "Trash is empty" : limited ? "No entries for this period" : "No entries yet"}</strong>
       {first && !text && !active && <p>Add your first payment or import a bank file.</p>}
       {!trash && !text && !active && <div className="money-start">
-        <button className="btn primary" disabled={busy} onClick={add}>+ New entry</button>
+        <button className="btn primary" disabled={busy} onClick={openFromButton(add)}>+ New entry</button>
         <button className="btn" disabled={busy} onClick={upload}><Mark name="upload" />Import CSV</button>
       </div>}
       {limited && <button className="btn" onClick={() => { clear(); if (!trash) reset() }}>
@@ -96,7 +96,7 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
       <div className="money-grid money-head"><span>Date</span><span>Details</span><span>Category</span>
         <span>Amount</span><span /></div>
       <Rows key={[query, kind, currency, status, JSON.stringify(period)].join("/")} items={items} height={64} label="Entries"
-        render={item => <button className="money-grid money-row" disabled={busy} onClick={() => trash ? restore(item) : open(item)}
+        render={item => <button className="money-grid money-row" disabled={busy} onClick={openFromButton(() => trash ? restore(item) : open(item))}
           title={[item.party, item.category, item.note, trash ? "Restore entry" : "Edit entry"].filter(Boolean).join(" · ")}>
           <time dateTime={item.day}>{dayLabel(item.day)}</time>
           <span className="money-detail">

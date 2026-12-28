@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ComponentType, type ReactNode } from "react"
+import { useLayoutEffect, useRef, useState, type ComponentType, type MouseEvent, type ReactNode } from "react"
 import type { Fields } from "../index"
 
 export type ScreenProps = {
@@ -34,6 +34,14 @@ export function Mark({ name }: { name: keyof typeof paths }) {
 
 export function message(e: unknown) {
   return String(e).replace(/^.*?Error invoking remote method '[^']+': /, "").replace(/^Error: /, "")
+}
+
+// The shared editor restores whichever element held focus when it opened.
+export function openFromButton(open: () => void) {
+  return (event: MouseEvent<HTMLButtonElement>) => {
+    event.currentTarget.focus({ preventScroll: true })
+    open()
+  }
 }
 
 // The engine has already placed the decimal point. Group digits without rounding.
