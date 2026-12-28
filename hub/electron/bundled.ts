@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import { discover, type Manifest } from "./plugins.ts";
+import { discover, type Manifest } from "@alrai/assistant/plugins";
 
 // Vite enumerates our source tree at build time. No path comes from IPC or a data folder.
 // Keep this import separate from Node's JSON-with-attributes imports in the engines.

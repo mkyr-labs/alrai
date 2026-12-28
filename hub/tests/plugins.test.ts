@@ -10,7 +10,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js"
 import { chat } from "@alrai/assistant";
 import { readPlugin } from "@alrai/kit";
 import { Memory } from "@alrai/memory";
-import { discover } from "../electron/plugins.ts";
+import { discover } from "@alrai/assistant/plugins";
 import planner from "../../plugins/planner/plugin.json" with { type: "json" };
 import money from "../../plugins/money/plugin.json" with { type: "json" };
 import echo from "./fixtures/echo/plugin.json" with { type: "json" };

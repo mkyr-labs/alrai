@@ -5,6 +5,7 @@ import { runContent, help as contentHelp } from '@alrai/content/cli'
 import { runDeals } from '@alrai/deals/cli'
 import { runMoney, help as moneyHelp } from '@alrai/money/cli'
 import { account } from './login.ts'
+import { bundled } from './bundled.ts'
 import { modelStatus, type Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
 import { clearTrace, Memory } from '@alrai/memory'
@@ -78,7 +79,9 @@ export async function run(args: string[], provider?: Provider, onReply?: (reply:
     switch (command) {
       case 'chat': {
         if (arg && (arg !== '--session' || !value || other.length)) throw new Error(help)
-        const result = await chat(memory, required(sub, 'a message'), value, provider, { onReply: json ? undefined : onReply })
+        const result = await chat(memory, required(sub, 'a message'), value, provider, {
+          tools: bundled(home).tools, onReply: json ? undefined : onReply
+        })
         if (result.warning) console.error(result.warning)
         return output(result, result.answer)
       }
