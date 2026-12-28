@@ -30,7 +30,7 @@ export function brief(home: string, input: Input) {
       return { cancelled: input.id }
     })
     case 'approve': return write(home, db => apply(db, home, now(home), take(db, input.id)))
-    case 'propose': return write(home, db => propose(db, prepare(db, now(home), input.change)))
+    case 'propose': return write(home, db => propose(db, home, prepare(db, now(home), input.change)))
     case 'today':
     case 'configure': {
       const at = now(home)

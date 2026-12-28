@@ -110,7 +110,9 @@ export function prepare(db: DatabaseSync, at: string, change: Change): Proposal 
   return { command: 'configure', version: current.version, time, sections: sections as Section[] }
 }
 
-export function propose(db: DatabaseSync, proposal: Proposal) {
+export function propose(db: DatabaseSync, home: string, proposal: Proposal) {
+  if (proposal.command === 'today' && existsSync(pathFor(home, proposal.day)))
+    throw new Error("Today's brief is already saved. Use show.")
   const body = JSON.stringify(proposal)
   const existing = db.prepare('SELECT id, summary FROM requests WHERE proposal=?').get(body) as Request | undefined
   if (existing) return { ...existing, reused: true }
