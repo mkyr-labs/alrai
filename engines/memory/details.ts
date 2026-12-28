@@ -2,7 +2,7 @@ import { localDay, terms } from '@alrai/kit'
 import { dayReply, paymentDay, period, receiptDescription, spelledCount, supportedDay } from './dates.ts'
 import { itemWords } from './items.ts'
 import { correctedTime, retimedRule, selectedTime, singleTime, statements } from './statements.ts'
-import { currencies, currencyReply, display, majorityCurrency, minor, numbers, orderTerms, usualCurrencyNote, withoutParty } from './money.ts'
+import { currencies, currencyReply, display, majorityCurrency, minor, numbers, orderTerms, possibleCurrency, usualCurrencyNote, withoutParty } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
@@ -238,11 +238,11 @@ export function ground(item: Observation, input: Source) {
   }
   const evidence = numbers(item.quote)
   if (evidence.some(v => !original.some(n => n.amount === v.amount && n.unit === v.unit))) return
-  const units = currencies(message, input.knownCurrencies)
-  const quotedUnits = currencies(item.quote, input.knownCurrencies)
+  const requested = currencies(item.currency?.toUpperCase() ?? '')[0]
+  const units = currencies(message, input.knownCurrencies, requested)
+  const quotedUnits = currencies(item.quote, input.knownCurrencies, requested)
   const supplied = quotedUnits.filter(u => units.includes(u))
   if (!supplied.length && units.length === 1) supplied.push(units[0]!)
-  const requested = currencies(item.currency?.toUpperCase() ?? '')[0]
   // For a correction the classifier can distinguish the new currency
   // from a rejected one. Require its literal name, code or symbol.
   if (requested && input.correction && !supplied.includes(requested) &&
@@ -547,7 +547,7 @@ export function ground(item: Observation, input: Source) {
 // the ISO code or correct the amount before accepting it.
 export function markUsualCurrency(item: Observation, currency: string) {
   if (!currency || item.currency || !item.amount || item.kind !== 'payment' ||
-      item.intent === 'correction' || currencies(item.quote).length || currencies(item.text).length) return
+      item.intent === 'correction' || possibleCurrency(item.quote) || currencies(item.text).length) return
   const amount = item.amount.replace(/^-/, '')
   const total = numbers(item.text).reverse().find(n => !n.unit && n.amount === amount)
   if (!total) return

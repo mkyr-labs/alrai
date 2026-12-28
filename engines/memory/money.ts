@@ -8,8 +8,8 @@ const units: Record<string, string> = { '£': 'GBP', '€': 'EUR', '$': 'USD' }
 const codes = new Set(Intl.supportedValuesOf('currency'))
 const common = new Set(['USD', 'EUR', 'GBP', 'CHF'])
 
-const currencyNames = new Map<string, string>()
 const names = new Intl.DisplayNames('en', { type: 'currency' })
+const currencyNames = new Map<string, string>()
 for (const code of codes) {
   const name = names.of(code)?.toLowerCase()
   if (name && name !== code.toLowerCase()) {
@@ -17,11 +17,59 @@ for (const code of codes) {
     currencyNames.set(name + 's', code)
   }
 }
-function namedCurrency(word: string) {
+
+// Learn currency nouns and their actual plurals from the calendar locales.
+function unitNames(locale: string, code: string) {
+  const format = new Intl.NumberFormat(locale, { style: 'currency', currency: code,
+    currencyDisplay: 'name', minimumFractionDigits: 0, maximumFractionDigits: 0 })
+  return [1, 2].map(n => format.formatToParts(n).find(p => p.type === 'currency')!.value.toLowerCase().replaceAll('-', ' '))
+}
+const qualifiers = new Map<string, Set<string>>()
+for (const code of common) for (const locale of locales) {
+  for (const name of unitNames(locale, code)) {
+    const prefix = ['en', 'de', 'nl'].includes(locale)
+    const noun = name.split(' ').at(prefix ? -1 : 0)!
+    currencyNames.set(name, code)
+    currencyNames.set(noun, code)
+    if (!prefix && noun !== name) {
+      const languages = qualifiers.get(noun) ?? new Set<string>()
+      languages.add(locale)
+      qualifiers.set(noun, languages)
+    }
+  }
+}
+
+function namedCurrency(word: string, next?: string) {
+  const first = word.toLowerCase()
+  if (next) {
+    // Check full names before short forms. Only load the remaining
+    // names when a noun could have a qualifier ("dólares canadienses").
+    const phrase = first + ' ' + next.toLowerCase()
+    if (currencyNames.has(phrase)) return currencyNames.get(phrase)
+    for (const locale of qualifiers.get(first) ?? []) {
+      for (const code of codes) for (const name of unitNames(locale, code)) {
+        if (name.startsWith(first + ' ')) currencyNames.set(name, code)
+      }
+    }
+    qualifiers.delete(first)
+    const full = currencyNames.get(phrase)
+    if (full) return full
+  }
   if (/^reais$/i.test(word)) return 'BRL'
-  if (/^pounds?$/i.test(word)) return 'GBP'
-  if (/^dollars?$/i.test(word)) return 'USD'
-  return currencyNames.get(word.toLowerCase())
+  return currencyNames.get(first)
+}
+
+// Never split R$ or A$ into a word and a US dollar sign. Only build
+// the wider symbol index if we encounter a nonstandard symbol.
+const symbols = new Map<string, string>()
+function symbolCurrency(symbol: string) {
+  if (units[symbol]) return units[symbol]
+  if (!symbols.size) for (const locale of locales) for (const code of codes) {
+    const format = new Intl.NumberFormat(locale, { style: 'currency', currency: code })
+    const part = format.formatToParts(1).find(p => p.type === 'currency')
+    if (part && /\p{Sc}/u.test(part.value)) symbols.set(part.value, code)
+  }
+  return symbols.get(symbol)
 }
 
 // A standalone clarification must contain only the unit, not another
@@ -29,23 +77,37 @@ function namedCurrency(word: string) {
 export function currencyReply(text: string, known: ReadonlySet<string>) {
   const unit = text.trim().replace(/^(?:it (?:was|is) |it's )?(?:in )?/i, '').replace(/[.!]$/, '').trim()
   const code = unit.toUpperCase()
-  if (units[unit]) return units[unit]
+  if (/\p{Sc}/u.test(unit)) return symbolCurrency(unit)
   if (codes.has(code) && (unit === code || common.has(code) || known.has(code))) return code
   const local = [...known].filter(code => codes.has(code) &&
     names.of(code)?.toLowerCase().split(' ').at(-1) === unit.toLowerCase().replace(/s$/, ''))
   return local.length === 1 ? local[0] : namedCurrency(unit)
 }
 
-export function currencies(text: string, known?: ReadonlySet<string>) {
-  // ALL, TOP and TRY are valid ISO codes. In lowercase only accept a
-  // familiar code next to a number, including the member's own currencies.
-  const tokens: string[] = text.match(/[£€$]|\b[A-Z]{3}\b|(?<=\d\s*)[a-zA-Z]{3}\b|\b[a-zA-Z]{3}(?=\s*\d)/g) ?? []
-  for (const match of text.matchAll(/\d[\d.,]*\s+(\p{L}+)/gu)) {
-    const unit = namedCurrency(match[1]!)
-    if (unit) tokens.push(unit)
+export function currencies(text: string, known?: ReadonlySet<string>, suggested?: string) {
+  // ALL, TOP and TRY are valid ISO codes. In lowercase require a
+  // familiar or labelled code next to the amount.
+  const found = new Set<string>()
+  for (const [raw] of text.matchAll(/\b[A-Z]{3}\b|(?<=\d\s*)[a-zA-Z]{3}\b|\b[a-zA-Z]{3}(?=\s*\d)/g)) {
+    const code = raw.toUpperCase()
+    if (codes.has(code) && (raw === code || common.has(code) || known?.has(code) || code === suggested)) found.add(code)
   }
-  return [...new Set(tokens.filter(u => u === u.toUpperCase() || common.has(u.toUpperCase()) || known?.has(u.toUpperCase()))
-    .map(u => units[u] ?? u.toUpperCase()).filter(u => codes.has(u)))]
+  for (const [symbol] of text.matchAll(/(?<!\p{L})\p{L}{1,2}\p{Sc}|\p{Sc}(?:\p{L}{1,2}(?!\p{L}))?/gu)) {
+    const code = symbolCurrency(symbol)
+    if (code) found.add(code)
+  }
+  // A comma can separate the amount from a short clause ("500, in pounds").
+  for (const [phrase, first, second] of text.matchAll(/\d[\d.,]*\s+(\p{L}+)(?:[ -](\p{L}+))?/gu)) {
+    const unit = namedCurrency(first!, second) ?? (second && /,\s/.test(phrase) ? namedCurrency(second) : undefined)
+    if (unit) found.add(unit)
+  }
+  return [...found]
+}
+
+// An unfamiliar lowercase ISO code or an unrecognised symbol is a
+// reason to leave the unit open, never to substitute the main currency.
+export function possibleCurrency(text: string) {
+  return /\p{Sc}/u.test(text) || currencies(text, codes).length > 0
 }
 
 // A currency label may span a main clause and a separate exception.

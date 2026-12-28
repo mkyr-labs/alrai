@@ -4157,6 +4157,29 @@ replay('r10- chat can correct a waiting payment without keeping the default hint
     memory.facts().find(f => f.kind === 'payment')?.currency === 'GBP', line)
 })
 
+replay('r10- a payment’s own currency wins over the main currency', 18, async (t, check) => {
+  for (const [wording, code] of [
+    ['500 US dollars', 'USD'], ['500 dólares', 'USD'], ['300 Franken', 'CHF'],
+    ['200 Pfund', 'GBP'], ['500, in pounds', 'GBP'], ['500 cad', 'CAD'],
+    ['500 dólares canadienses', 'CAD'], ['A$500', 'AUD'], ['R$500', 'BRL']
+  ] as const) {
+    for (const currency of [code, '']) {
+      const { page, send, accept, memory, home } = trial(t)
+      page('profile', 'Main currency: EUR')
+      const text = 'Nike paid me ' + wording
+      const amount = wording.match(/\d+/)![0]
+      await send(13, text, [fact(text, amount, 'Nike', 'income', '', { currency, action: 'new' })])
+      const card = memory.suggestions()[0]?.afterText ?? ''
+      accept()
+      const line = readPage(home, 'map:finance/income')?.text ?? ''
+      const [saved] = memory.facts()
+      const expected = wording === '500 cad' && !currency ? null : code
+      check(text + (currency ? ' labelled' : ' unlabelled'), saved?.amount === amount + '00' && saved.currency === expected &&
+        card.includes(wording) && line.includes(wording) && !/EUR|usual currency/.test(card + line), [card, line, saved?.currency])
+    }
+  }
+})
+
 replay('Priya stated main currency and editable cards', 12, async (t, check) => {
   const { send, accept, memory, home } = trial(t)
   const note = 'Most of my money is EUR, only some US sponsors pay USD.'

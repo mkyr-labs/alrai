@@ -456,7 +456,9 @@ export function parseNotes(data: Partial<Query> & {
         quoted(message, subject) && !quoted(quote, subject) && quoted(message, checked.text) && !/\d/.test(subject)) {
       checked.text = subject + ' — ' + display(checked.amount, checked.currency ?? '')
     }
-    if (checked) markUsualCurrency(checked, currency)
+    // A conflicting label can flag a unit we couldn't verify. Keep
+    // the member's words instead of filling the gap with a default.
+    if (checked && (!line(f.currency) || line(f.currency).toUpperCase() === currency)) markUsualCurrency(checked, currency)
     // Older "repeat" labels can describe a different item or a new
     // billing month. Only allow that interpretation with an actual
     // matching receipt. A stale pick must never create a payment.
