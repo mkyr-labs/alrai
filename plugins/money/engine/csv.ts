@@ -273,7 +273,7 @@ function pair(rows: BankRow[], existing: Saved[], found: Map<number, Match>) {
       const group = buckets.get(lookup(candidate))
       if (!group) continue
       while (group.length && owner.has(group.at(-1)!)) group.pop()
-      const entry = preferShop ? group.findLast(item => !owner.has(item) && similar(names.get(item)!, name)) : group.pop()
+      const entry = preferShop ? group.find(item => !owner.has(item) && similar(names.get(item)!, name)) : group.pop()
       if (entry) assign(row, entry)
     }
   }

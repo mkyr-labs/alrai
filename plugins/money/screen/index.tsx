@@ -65,7 +65,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
       : period.soFar ? !day.startsWith(today.slice(0, 7)) || day > today
       : (period.from && day < period.from) || (period.to && day > period.to))
     if (!outside) return
-    const sorted = days.toSorted()
+    const sorted = [...days].sort()
     const from = sorted[0]!, to = sorted.at(-1)!
     const month = from.slice(0, 7)
     choosePeriod(to.startsWith(month) ? { month } : { from, to })
