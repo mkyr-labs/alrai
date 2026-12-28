@@ -122,6 +122,9 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
   const back = () => focus("");
   return <section className="card cs-root" onClickCapture={event => {
     if (!action) opener.current = (event.target as Element).closest("button");
+  }} onMouseDownCapture={event => {
+    // The second press on an opener lands on the new dialog's backdrop.
+    if (event.detail === 2 && event.target instanceof HTMLDialogElement) event.preventDefault();
   }}>
     <header>
       <h1>Content Studio</h1>
