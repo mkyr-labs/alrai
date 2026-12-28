@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -95,6 +95,15 @@ test('showing yesterday’s brief removes a forgotten fact from the output and M
   assert.ok(readFileSync(path, 'utf8').includes(forgotten))
   appendFileSync(path, '- My own note.\n')
   setClock(home, '2026-12-29')
+  // Opening memory after moving its folder creates a new, empty database.
+  const saved = readFileSync(path, 'utf8')
+  const folder = join(home, 'memory')
+  renameSync(folder, join(home, 'original-memory'))
+  await run(['memory', 'show'])
+  assert.equal(await run(['brief', 'show', '2026-12-28']), saved.trimEnd())
+  assert.equal(readFileSync(path, 'utf8'), saved)
+  renameSync(folder, join(home, 'empty-memory'))
+  renameSync(join(home, 'original-memory'), folder)
   await run(['memory', 'forget', id])
   const page = await run(['brief', 'show', '2026-12-28'])
   assert.ok(!page.includes(forgotten))

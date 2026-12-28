@@ -36,13 +36,14 @@ export type SavedLine = LinkedLine | string // Older briefs stored just the IDs.
 
 // Only an exact, previously generated bullet can be removed. Consume each match
 // once, even if a member added another copy, and preserve the original line endings.
-export function refreshLearned(markdown: string, saved: SavedLine[], live: Map<string, string>) {
+export function refreshLearned(markdown: string, saved: SavedLine[], live: Map<string, string>, forgotten: Set<string>) {
   const candidates: LinkedLine[] = []
+  const linked: SavedLine[] = []
   for (const entry of saved) {
     if (typeof entry !== 'string') candidates.push(entry)
     else if (live.has(entry)) candidates.push({ hash: hash('- ' + plain(live.get(entry)!)), ids: [entry] })
+    else linked.push(entry)
   }
-  const linked: LinkedLine[] = []
   let inSection = false
   let firstRemoved = -1
   let hasContent = false
@@ -60,7 +61,7 @@ export function refreshLearned(markdown: string, saved: SavedLine[], live: Map<s
       return raw
     }
     const entry = candidates.splice(index, 1)[0]!
-    const ids = entry.ids.filter(id => live.has(id))
+    const ids = entry.ids.filter(id => !forgotten.has(id))
     if (!ids.length) {
       if (firstRemoved < 0) firstRemoved = position
       return ''

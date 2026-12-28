@@ -58,14 +58,15 @@ function refresh(home: string, db: DatabaseSync, only?: string) {
   const days = rows.map(row => ({ day: String(row.day), saved: JSON.parse(String(row.learned)) as SavedLine[] }))
   const ids = days.flatMap(row => row.saved.flatMap(line => typeof line === 'string' ? [line] : line.ids))
   const memory = memoryDigest(home, now(home), ids)
-  if (!memory.available) return // A missing database gives no evidence that a fact was forgotten.
+  const forgotten = new Set(memory.forgotten)
   const live = new Map(memory.learned.map(f => [f.id, f.text]))
   for (const { day, saved } of days) {
-    if (saved.every(line => typeof line !== 'string' && line.ids.every(id => live.has(id)))) continue
+    // Upgrade old ID-only links when their text is available. Otherwise wait for explicit Forget.
+    if (!saved.some(line => typeof line === 'string' ? live.has(line) : line.ids.some(id => forgotten.has(id)))) continue
     const path = pathFor(home, day)
     if (!existsSync(path)) continue
     const original = readFileSync(path, 'utf8')
-    const updated = refreshLearned(original, saved, live)
+    const updated = refreshLearned(original, saved, live, forgotten)
     if (updated.markdown !== original) save(path, updated.markdown)
     db.prepare('UPDATE history SET learned=? WHERE day=?').run(JSON.stringify(updated.linked), day)
   }
