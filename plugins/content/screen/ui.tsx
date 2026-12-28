@@ -28,6 +28,7 @@ export type Action =
   | { kind: "script"; piece: Piece; script: Script; text: string; previous?: number };
 export type Controls = {
   busy: boolean; open(action: Action): void; move(piece: Piece, stage: "ready" | "scripting"): void;
+  focusStep(piece: Piece, button: HTMLButtonElement | null): void;
 };
 
 const paths = {

@@ -19,7 +19,7 @@ function ScriptText({ text }: { text: string }) {
   })}</div>;
 }
 
-export function PieceView({ item, origin, back, run, revision, busy, open, move, today }: Props) {
+export function PieceView({ item, origin, back, run, revision, busy, open, move, today, focusStep }: Props) {
   const [version, select] = useState<number>();
   const { data, status } = useRead<ScriptHistory>(run, "script-history", { id: item.id, version }, revision);
   const text = data?.previous ?? data?.current.text ?? "";
@@ -30,7 +30,7 @@ export function PieceView({ item, origin, back, run, revision, busy, open, move,
   const stage = item.stage === "idea" ? "Idea" : stages[item.stage];
   const action = (kind: "schedule" | "posted" | "edit" | "delete" | "unpost" | "unschedule") =>
     () => open({ kind, piece: item });
-  return <div className="cs-focus">
+  return <div className="cs-focus" ref={root => focusStep(item, root?.querySelector("button.primary") ?? null)}>
     <div className="cs-focus-head">
       <div className="cs-row">
         <button className="cs-link" onClick={back}><Icon name="back" />{origin}</button>

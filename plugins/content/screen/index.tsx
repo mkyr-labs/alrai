@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { displayDate, localDay } from "@alrai/kit/day";
 import type { Change, ChangeResult, Period, Piece } from "../content";
 import { Calendar } from "./Calendar";
@@ -19,6 +19,14 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
   useLayoutEffect(() => setView(view), [view, setView]);
   const [selected, focus] = useState("");
   const [action, open] = useState<Action>();
+  const opener = useRef<HTMLButtonElement | null>(null);
+  const nextStep = useRef<Piece | null>(null);
+  useLayoutEffect(() => {
+    if (!action) {
+      if (opener.current?.isConnected) opener.current.focus();
+      opener.current = null;
+    }
+  }, [action]);
   const [query, search] = useState("");
   const [filter, setFilter] = useState("");
   const [anchor, setDay] = useState("");
@@ -57,6 +65,7 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
     });
   }, [rows, query, ideas, active]);
   function navigate(next: View) {
+    nextStep.current = null;
     setTab(next);
     focus("");
     search("");
@@ -70,15 +79,25 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
     let result: Piece;
     const ok = await change(async () => { result = await apply(input); });
     if (ok) {
+      if (input.command === "stage") nextStep.current = result!;
       reload();
       setNotice(message, undo ? () => quick(undo(result), "Change undone.") : undefined);
     }
   }
-  const controls: Controls = { busy, open, move(piece, stage) {
-    void quick({ command: "stage", id: piece.id, version: piece.version, stage },
-      stage === "ready" ? "Marked ready." : "Moved back to scripting.",
-      p => ({ command: "stage", id: p.id, version: p.version, stage: stage === "ready" ? "scripting" : "ready" }));
-  } };
+  const controls: Controls = {
+    busy, open,
+    move(piece, stage) {
+      void quick({ command: "stage", id: piece.id, version: piece.version, stage },
+        stage === "ready" ? "Marked ready." : "Moved back to scripting.",
+        p => ({ command: "stage", id: p.id, version: p.version, stage: stage === "ready" ? "scripting" : "ready" }));
+    },
+    // Developing or moving a piece replaces its button. Wait for the updated piece to render.
+    focusStep(piece, button) {
+      if (!button || action || busy || nextStep.current?.id !== piece.id || nextStep.current.version !== piece.version) return;
+      nextStep.current = null;
+      button.focus();
+    },
+  };
   async function save(input: Change) {
     const result = await apply(input).catch(error => {
       // Refresh the underlying piece on a conflict, keeping the editor and its unsaved text open.
@@ -87,6 +106,8 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
     });
     if (input.command === "idea") navigate("Ideas");
     if (input.command === "develop" || input.command === "copy") { navigate("Pipeline"); focus(result.id); }
+    if (result.format && !result.deletedAt && (selected || input.command === "develop" || input.command === "copy"))
+      nextStep.current = result;
     if (input.command === "delete") focus("");
     if (input.command === "edit" && !ideas) { search(""); setFilter(""); }
     if (input.command === "schedule" && active && active !== result.platform) setFilter("");
@@ -99,7 +120,9 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
       ? () => quick({ command: "restore", id: result.id, version: result.version }, "Restored.") : undefined);
   }
   const back = () => focus("");
-  return <section className="card cs-root">
+  return <section className="card cs-root" onClickCapture={event => {
+    if (!action) opener.current = (event.target as Element).closest("button");
+  }}>
     <header>
       <h1>Content Studio</h1>
       <div className="tabs">{(["Ideas", "Pipeline", "Calendar"] as const).map(name =>
@@ -168,7 +191,7 @@ function List({ items, trash, open, busy, restore }: {
   </div>;
 }
 
-function Column({ step, items, focus, today, busy, move, open }: Controls & {
+function Column({ step, items, focus, today, busy, move, open, focusStep }: Controls & {
   step: Step; items: Piece[]; focus(id: string): void; today: string;
 }) {
   const [limit, setLimit] = useState(20);
@@ -189,7 +212,7 @@ function Column({ step, items, focus, today, busy, move, open }: Controls & {
         </button>
         <div className="cs-step">
           <button onClick={() => focus(p.id)} aria-label={"Open script for " + p.title}><Icon name="edit" /> Script</button>
-          <button disabled={busy} onClick={() => step === "scripting" ? move(p, "ready")
+          <button ref={button => focusStep(p, button)} disabled={busy} onClick={() => step === "scripting" ? move(p, "ready")
             : open({ kind: step === "ready" ? "schedule" : "posted", piece: p })}>
             {{ scripting: "Mark ready", ready: "Schedule", scheduled: "Mark as posted", posted: "Edit post" }[step]}
             <Icon name="next" />
