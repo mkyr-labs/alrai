@@ -53,7 +53,7 @@ export function measureText(f: Pick<Fact, 'text' | 'amount' | 'currency'>, fallb
   return value ? f.text.replace(value.raw, display(f.amount, currency)) : f.text
 }
 
-export function sameAmount(fact: Fact, text: string) {
+export function sameAmount(fact: Pick<Fact, 'amount' | 'currency'>, text: string) {
   const units = currencies(text)
   if (!fact.amount || units.length && fact.currency && !units.includes(fact.currency)) return false
   const amounts = numbers(text).filter(n => !n.unit).map(n => n.amount)
@@ -66,21 +66,21 @@ export const financeNotice = 'Payment totals will be available later with the Fi
 // A provider may give a figure instead of the payment lookup marker.
 // Check for a new monetary amount, never an unrelated time, date or count.
 export function possibleTotal(question: string, draft: string, facts: Context['facts'], at: string) {
-  if (!/[?？]/.test(question) || !/\d/.test(draft)) return false
+  if (!/[?？]/.test(question) || !/\d/.test(draft) || !currencies(draft).length) return false
+  // Don't mistake an estimate or a writing task for a payment question.
+  // Look for a period, a named party or receipts cited in the answer.
+  const range = period(question, at, true)
+  const payments = facts.filter(f => f.kind === 'payment' &&
+    (!range?.from || localDay(f.validFrom) >= range.from) && (!range?.until || localDay(f.validFrom) <= range.until))
+  if (!range && !payments.some(f => f.person && question.toLowerCase().includes(f.person.toLowerCase()) ||
+    f.amount && sameAmount(f, draft))) return false
   for (const match of draft.matchAll(/(?:[£€$]|\b[A-Z]{3})\s*\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*\s*(?:[£€$]|[A-Z]{3}\b)/gi)) {
     const currency = currencies(match[0])[0]
     const amount = numbers(match[0])[0]?.amount
     if (!currency || !amount || numbers(question).some(n => n.amount === amount)) continue
     if (facts.some(f => f.amount === amount || numbers(f.text).some(n => n.amount === amount))) continue
-    const range = period(question, at, true)
-    const flows = new Set<Fact['flow']>()
-    for (const f of facts) {
-      if (f.kind !== 'payment' || f.currency !== currency) continue
-      const day = localDay(f.validFrom)
-      if (range?.from && day < range.from || range?.until && day > range.until) continue
-      if (flows.has(f.flow)) return true
-      flows.add(f.flow)
-    }
+    const flows = payments.filter(f => f.currency === currency).map(f => f.flow)
+    if (new Set(flows).size < flows.length) return true
   }
   return false
 }

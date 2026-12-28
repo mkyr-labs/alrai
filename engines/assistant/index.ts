@@ -1,6 +1,6 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { currencies, currencyFor, financeNotice, Memory, period, possibleTotal, quoted, type Context, type Notes, type Query, type Turn } from '@alrai/memory'
+import { currencyFor, financeNotice, Memory, period, possibleTotal, quoted, type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, instruction, safeReply } from './replies.ts'
 
@@ -63,11 +63,13 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const draft = await ai.complete('chat', instruction + JSON.stringify(prompt), undefined, signal)
   const privateTurn = privateInput || sensitive(draft)
-  // Don't preview a model's figures while we check whether the member
-  // asked for a payment list. Keep ordinary replies immediate.
+  // Only lookup markers need the second call before there's a reply.
+  // For a suspected sum, give the Finance answer immediately. A verified
+  // payment lookup can then add the individual receipts, never a draft sum.
   const marker = draft.trim()
   const lookup = marker === '[INCOME]' || marker === '[EXPENSE]'
-  const deferred = !privateTurn && (lookup || marker === '[STATUS]' || possibleTotal(message, draft, context.facts, at))
+  const unverified = possibleTotal(message, draft, context.facts, at)
+  const deferred = !privateTurn && (lookup || marker === '[STATUS]')
   // Ranked chat context can omit older receipts for the same topic.
   // Let the classifier select IDs from the full period, not just top hits.
   if (lookup) {
@@ -81,7 +83,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     }
   }
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
-    lookup ? financeNotice : marker === '[STATUS]' ? 'I couldn’t verify that.' : safeReply(draft)
+    lookup || unverified ? financeNotice : marker === '[STATUS]' ? 'I couldn’t verify that.' : safeReply(draft)
   signal?.throwIfAborted()
   if (!deferred) options?.onReply?.(answer)
 
@@ -91,9 +93,6 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     notes = await extract(ai, input, signal)
   } catch {
     notes = { facts: [], summary: '' }
-    const figures = /\d/.test(draft) && (facts.some(f => f.kind === 'payment') ||
-      currencies(message).length > 0 || /[?？]/.test(message) && currencies(draft).length > 0)
-    if (figures) answer = financeNotice
     if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }
   const query = notes.query

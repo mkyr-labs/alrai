@@ -164,6 +164,9 @@ export function parseNotes(data: Partial<Query> & {
   // Some providers echo older observations as well. Only ask about
   // missing current details, never about an unrelated prior turn.
   const current = (f: Record<string, unknown>) => {
+    // Older replies containing only facts give no indication that the
+    // member made a statement. Don't ask them to complete a guessed fact.
+    if (!data.type && !data.operation) return false
     const quote = line(f?.quote)
     return !/[?？]/.test(quote) && quoted(input.message, quote) && !quoted(request, quote)
   }

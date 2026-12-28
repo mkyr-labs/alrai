@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { chat } from '@alrai/assistant'
 import { localDay, readPage, setClock, writePage } from '@alrai/kit'
-import { Memory } from './index.ts'
+import { financeNotice, Memory } from './index.ts'
 
 const pit = 'map:business/clients/pit'
 
@@ -83,7 +83,7 @@ test('chat lists dated payments without displaying or logging a draft total', as
       })
     }
   }, { onReply: text => previews.push(text) })
-  assert.deepEqual(previews, [result.answer])
+  assert.deepEqual(previews, [financeNotice])
   assert.equal(memory.recent('test').at(-1)?.answer, result.answer)
   assert.match(result.answer, /2026-01-01 .*£34\.99/)
   assert.match(result.answer, /2026-01-01 .*£0\.01/)
