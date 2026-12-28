@@ -13,10 +13,11 @@ alrai deals pipeline | move ID lead|talking|agreed|delivering|delivered|paid|los
 alrai deals edit ID [--title "title"] [--value amount --currency code] [date options]
 alrai deals log CLIENT "note" | log-edit ID "note" | follow-up ID DATE|clear [--note "text"] | due
 alrai deals delete DEAL-OR-LOG --confirm | client-delete ID --confirm | trash | restore ID
+alrai deals purge ID --yes
 alrai deals export | overview [CLIENT] [--query text] [--view open|due|paid|lost|all] | pending | approve ID | cancel ID
 Use YYYY-MM-DD or clear for dates. Add --version NUMBER to check an edit against a previous read.`
 
-type Command = Exclude<Input['command'], 'propose' | 'undo-follow-up' | 'undo-move' | 'directory'>
+type Command = Exclude<Input['command'], 'propose' | 'undo-follow-up' | 'undo-move' | 'directory' | 'purge'>
 const positions: Record<Command, string[]> = {
   'client-add': ['name'], 'client-edit': ['id'], 'client-delete': ['id'], clients: ['query'], client: ['id'],
   contact: ['id', 'field'],
@@ -86,6 +87,13 @@ function groupLines(groups: Group[]) {
 export function runDeals(home: string, args: string[], json: boolean) {
   const [command, ...rest] = args
   if (!command || command === '--help' || command === 'help') return json ? JSON.stringify({ help }) : help
+  if (command === 'purge') {
+    if (!rest.includes('--yes')) throw new Error("Add --yes to delete forever. This can't be undone.")
+    const [key] = rest.filter(arg => arg !== '--yes')
+    if (!key || key.startsWith('--') || rest.length !== 2) throw new Error(help)
+    const result = cliCommand(home, { command, id: key.replace(/^deals:/, '') })
+    return json ? JSON.stringify(result) : 'Deleted for good.'
+  }
   const result = cliCommand(home, parse(command, rest))
   if (json) return JSON.stringify(result)
   if (Array.isArray(result)) {

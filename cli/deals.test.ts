@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { mkdtempSync, rmSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -94,6 +95,30 @@ test('open totals include delivered deals and exclude paid and lost deals in eac
   assert.deepEqual(openTotals(rows), [
     { currency: 'EUR', valueMinor: '480000' }, { currency: 'USD', valueMinor: '910000' },
   ])
+})
+
+test('purging a client clears only their timeline, follow-up, deals and requests', async t => {
+  const go = fixture(t)
+  const client = await go<Client>('client-add', 'Studio', '--follow-up', '2027-01-11')
+  const other = await go<Client>('client-add', 'Studio', '--follow-up', '2027-01-12')
+  for (const owner of [client, other]) {
+    await go('log', owner.id, 'Call')
+    const deal = await go<Deal>('add', 'Spot', '--client', owner.id)
+    if (owner === client) await go('delete', deal.id, '--confirm')
+  }
+  const before = await go<ClientDetail>('client', other.id)
+  await go('client-delete', client.id, '--confirm')
+  const home = process.env.ALRAI_HOME!
+  deals(home, { command: 'propose', change: { command: 'restore', id: client.id } })
+  await go('purge', client.id, '--yes')
+  assert.deepEqual(await go('client', other.id), before)
+  assert.deepEqual(await go('pending'), [])
+  const db = new DatabaseSync(join(home, 'deals/deals.sqlite'), { readOnly: true })
+  try {
+    assert.equal(db.prepare('SELECT 1 FROM clients WHERE id=?').get(client.id), undefined)
+    for (const table of ['deals', 'interactions', 'client_followups'])
+      assert.equal(db.prepare('SELECT 1 FROM ' + table + ' WHERE client=?').get(client.id), undefined)
+  } finally { db.close() }
 })
 
 test('a client with deals cannot be deleted and both records can be restored from trash', async t => {

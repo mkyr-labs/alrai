@@ -12,7 +12,8 @@ type Read =
   | { command: 'pipeline' | 'due' | 'trash' | 'pending' | 'directory' }
   | { command: 'overview', client?: string, query?: string, view?: string }
 type Proposal = { command: 'propose', change: Change, session?: string, turn?: string }
-export type Input = Read | Change | Proposal | { command: 'approve' | 'cancel', id: string }
+export type Input = Read | Change | Proposal
+  | { command: 'purge', id: string, version?: number, dealCount?: number } | { command: 'approve' | 'cancel', id: string }
 
 const commands = manifest.commands
 
@@ -28,7 +29,7 @@ function validate(input: Input, cli = false) {
   for (const [key, value] of Object.entries(input)) {
     if (key === 'command') continue
     const type = fields[key]?.type
-    const valid = type === 'integer' ? Number.isSafeInteger(value) && Number(value) > 0
+    const valid = type === 'integer' ? Number.isSafeInteger(value) && Number(value) >= (key === 'dealCount' ? 0 : 1)
       : value !== null && typeof value === type
     if (!Object.hasOwn(fields, key) || !valid)
       throw new DealsError('Check the fields for this command.')
@@ -51,6 +52,7 @@ function execute(home: string, input: Input, cli: boolean) {
       case 'due': return { today: store.today, deals: store.due(), clients: store.dueClients() }
       case 'overview': return store.overview(input.client, input.query, input.view)
       case 'trash': return store.trash()
+      case 'purge': return store.purge(input.id, input.version, input.dealCount)
       case 'propose': {
         const change = input.change
         const action = validate(change)
