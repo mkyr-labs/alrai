@@ -13,7 +13,7 @@ export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
-export { currencies, currencyFor, financeNotice } from './money.ts'
+export { currencies, currencyFor, financeNotice, possibleTotal } from './money.ts'
 export { period, dayReply } from './dates.ts'
 
 const file = 'memory/memory.sqlite'

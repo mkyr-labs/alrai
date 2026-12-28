@@ -1,6 +1,6 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { currencies, currencyFor, financeNotice, Memory, period, quoted, type Context, type Notes, type Query, type Turn } from '@alrai/memory'
+import { currencies, currencyFor, financeNotice, Memory, period, possibleTotal, quoted, type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, instruction, safeReply } from './replies.ts'
 
@@ -66,9 +66,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   // asked for a payment list. Keep ordinary replies immediate.
   const marker = draft.trim()
   const lookup = marker === '[INCOME]' || marker === '[EXPENSE]'
-  const figures = /\d/.test(draft) && (facts.some(f => f.kind === 'payment') ||
-    currencies(message).length > 0 || /[?？]/.test(message) && currencies(draft).length > 0)
-  const deferred = !privateTurn && (lookup || marker === '[STATUS]' || figures)
+  const deferred = !privateTurn && (lookup || marker === '[STATUS]' || possibleTotal(message, draft, context.facts, at))
   // Ranked chat context can omit older receipts for the same topic.
   // Let the classifier select IDs from the full period, not just top hits.
   if (lookup) {
@@ -92,6 +90,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     notes = await extract(ai, input, signal)
   } catch {
     notes = { facts: [], summary: '' }
+    const figures = /\d/.test(draft) && (facts.some(f => f.kind === 'payment') ||
+      currencies(message).length > 0 || /[?？]/.test(message) && currencies(draft).length > 0)
     if (figures) answer = financeNotice
     if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }

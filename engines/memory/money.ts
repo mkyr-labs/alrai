@@ -1,6 +1,6 @@
 import { localDay, terms } from '@alrai/kit'
-import { selectVersions } from './dates.ts'
-import type { Fact, Query } from './types.ts'
+import { period, selectVersions } from './dates.ts'
+import type { Context, Fact, Query } from './types.ts'
 
 const units: Record<string, string> = { '£': 'GBP', '€': 'EUR', '$': 'USD' }
 const codes = new Set(Intl.supportedValuesOf('currency'))
@@ -60,6 +60,28 @@ export function sameAmount(fact: Fact, text: string) {
 }
 
 export const financeNotice = 'Payment totals will be available later with the Finance plugin.'
+
+// A provider may give a figure instead of the payment lookup marker.
+// Check for a new monetary amount, never an unrelated time, date or count.
+export function possibleTotal(question: string, draft: string, facts: Context['facts'], at: string) {
+  if (!/[?？]/.test(question) || !/\d/.test(draft)) return false
+  for (const match of draft.matchAll(/(?:[£€$]|\b[A-Z]{3})\s*\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*\s*(?:[£€$]|[A-Z]{3}\b)/gi)) {
+    const currency = currencies(match[0])[0]
+    const amount = numbers(match[0])[0]?.amount
+    if (!currency || !amount || numbers(question).some(n => n.amount === amount)) continue
+    if (facts.some(f => f.amount === amount || numbers(f.text).some(n => n.amount === amount))) continue
+    const range = period(question, at, true)
+    const flows = new Set<Fact['flow']>()
+    for (const f of facts) {
+      if (f.kind !== 'payment' || f.currency !== currency) continue
+      const day = localDay(f.validFrom)
+      if (range?.from && day < range.from || range?.until && day > range.until) continue
+      if (flows.has(f.flow)) return true
+      flows.add(f.flow)
+    }
+  }
+  return false
+}
 
 export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string) {
   const facts = selectVersions(versions, at, query.until || query.from)
