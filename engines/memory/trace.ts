@@ -88,7 +88,7 @@ export function traceTurn(memory: Memory, turn: Turn, context: Context, notes: N
     const labels = Array.isArray(raw?.facts) ? raw.facts.slice(0, 12).map((f: Labels) => ({
       kind: choice(f?.kind, kinds), action: choice(f?.action, actions), replaces: pick(f?.replaces), price: pick(f?.price),
       page: context.pages.findIndex(p => p.address === f?.about), quote: span(f?.quote), person: span(f?.person),
-      when: span(f?.when), amount: amount(f?.amount), currency: currency(f?.currency),
+      when: span(f?.when), amount: amount(f?.amount), quantity: amount(f?.quantity), currency: currency(f?.currency),
       valid_from: day(f?.valid_from), valid_until: day(f?.valid_until)
     })) : []
     const checked = notes.facts.map(f => ({

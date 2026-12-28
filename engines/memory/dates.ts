@@ -52,6 +52,11 @@ for (const label of ["l'altro ieri", 'antes de ayer', 'antes de ontem', 'the day
   relative.set(calendarWords(label), { unit: 'day', delta: -2 })
   dayLabels.add(label)
 }
+for (const label of ['this morning', 'this afternoon', 'this evening', 'heute Morgen', 'ce matin',
+  'esta mañana', 'stamattina', 'esta manhã', 'vanochtend']) {
+  relative.set(calendarWords(label), { unit: 'day', delta: 0 })
+  dayLabels.add(label)
+}
 const relativePhrases = [...relative].sort(([a], [b]) => b.length - a.length)
 
 // Keep the receipt anchored to its own local day, including in an answer

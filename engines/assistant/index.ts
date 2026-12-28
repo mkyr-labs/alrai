@@ -1,6 +1,6 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, lookupText, Memory, period, possibleTotal, quoted, traceTurn, unknownPrice, verifyAmount, withoutParty,
+import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, itemWords, lookupText, Memory, period, possibleTotal, quoted, traceTurn, unknownPrice, verifyAmount, withoutParty,
   type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
 import { forChat, safeReply } from './replies.ts'
@@ -27,9 +27,10 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
   const contacts = [...new Set(facts.flatMap(f => f.person && (!payments || f.flow) ? [f.person] : []))]
     .sort((a, b) => b.length - a.length)
   const candidates = contacts.filter(name => name.split(' ').some(w => w.length >= 4 && quoted(question, w)))
-  const explicit = requested && quoted(question, requested) && facts.some(f =>
-    f.person && quoted(f.text, requested) && quoted(f.text, f.person)) ? requested : undefined
-  const contact = contacts.find(name => quoted(question, name)) ?? explicit ?? (candidates.length === 1 ? candidates[0] : undefined)
+  const explicit = requested && quoted(question, requested) && (itemWords(requested).length > 1 ||
+    facts.some(f => f.person && quoted(f.text, requested) && quoted(f.text, f.person))) ? requested : undefined
+  const contact = explicit && itemWords(explicit).length > 1 ? explicit :
+    contacts.find(name => quoted(question, name)) ?? explicit ?? (candidates.length === 1 ? candidates[0] : undefined)
   const shortName = requested && terms(requested).find(w => w.length >= 4 && quoted(question, w))
   if (!query.scope && contact) query.scope = 'party'
   query.subject = payments && query.scope === 'all' ? '' : query.scope === 'party' && contact ? contact :

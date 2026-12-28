@@ -105,8 +105,8 @@ export async function run(args: string[], provider?: Provider, onReply?: (reply:
             return output(rows, rows.map(e => e.scope + ' ' + e.name + '\n' + e.summary).join('\n'))
           }
           case 'forget': {
-            memory.forget(required(arg, 'a fact ID'))
-            return output({ forgotten: arg }, 'Fact forgotten. Original chats and Map pages are unchanged.')
+            const message = memory.forget(required(arg, 'a fact ID'))
+            return output({ forgotten: arg, message }, message)
           }
           case 'reflect':
             memory.reflect()

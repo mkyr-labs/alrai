@@ -78,7 +78,7 @@ export function pages(home: string, warn = console.warn): Page[] {
   return result
 }
 
-// Only the user's Map commands and explicit suggestion acceptance call this.
+// Only the user's Map commands, approved cards and explicit Forget call this.
 export function writePage(home: string, input: string, text: string, links?: string[], title?: string) {
   const addr = mapPath(input)
   const parts = addr.slice(4).split('/')

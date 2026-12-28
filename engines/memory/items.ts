@@ -11,5 +11,5 @@ const general = new Set(('did have had been were will would could should please 
 export function itemWords(text: string, exclude = '') {
   const omit = new Set(terms(exclude))
   return terms(text).filter(w => w.length >= 3 && !/\d/.test(w) && !omit.has(w) &&
-    !filler.has(w) && !general.has(w)).map(w => w.replace(/([^s])s$/, '$1'))
+    !filler.has(w) && !general.has(w)).map(w => w.replace(/sses$/, 'ss').replace(/([^s])s$/, '$1'))
 }

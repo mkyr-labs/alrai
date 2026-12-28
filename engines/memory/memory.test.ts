@@ -609,7 +609,8 @@ test('a new invoice day after Forget changes the existing Map line even when ext
   await say(memory, 'Pit wants invoices on the 1st', 'first')
   memory.decide(memory.suggestions()[0]!.id, 'accept')
   memory.forget(memory.facts()[0]!.id)
-  assert.equal(readPage(home, pit)!.text, 'Invoices on the 1st\n')
+  assert.equal(readPage(home, pit)!.text, '')
+  writePage(home, pit, 'Invoices on the 1st\n')
   await say(memory, 'Pit now wants invoices on the 15th', 'second')
   const change = memory.suggestions()[0]!
   assert.equal(change.action, 'change')

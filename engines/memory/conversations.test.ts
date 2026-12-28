@@ -2216,3 +2216,256 @@ replay('payment labels against stored fields', 16, async (t, check) => {
       (choice === 'new' ? '2027-05-17,2027-05-21' : '2027-05-17'))
   }
 })
+
+// Block 9. Numbers in the case labels are trace.jsonl rows. Retain the
+// recorded operation, kind, action, picks, amounts and verbatim spans.
+// Map paths and prose come from the notebook and approved lines. The old
+// trace did not record quantity, so exercise both supplied and absent.
+replay('shop orders and discounted receipts', 20, async (t, check) => {
+  const cases = [
+    [31, 23, 'sold 3 glosses yesterday at 180 each, 540 MXN', 'yesterday', '180', '3', '54000', '22', '180'],
+    [35, 23, 'payment received: 3 lip glosses at 180 MXN each, 540 MXN total, on 2027-07-22', '2027-07-22', '180', '3', '54000', '22', '180'],
+    [63, 28, 'sold 12 glosses at 180, 2,160, today', 'today', '180', '12', '216000', '28'],
+    [68, 28, 'I sold 12 lip glosses today at 180 MXN each, total 2,160 MXN', '', '180', '12', '216000', '28'],
+    [69, 29, 'sold 8 glosses at 180 but I gave 10% off, 1,296', '', '1296', '8', '129600', '29', '180'],
+    [74, 30, 'sold 12 glosses at 180 again, 2,160, today', 'today', '2160', '12', '216000', '30']
+  ] as const
+  const july = (day: number) => '2027-07-' + day
+  for (const supplied of [false, true]) {
+    const { memory, page, send, accept } = trial(t)
+    page('business/lip-gloss/prices', 'Lip gloss prices. lip gloss 180 MXN per tube.')
+    page('finance/income', 'Income: brand deals, UGC, affiliate payouts, lip gloss sales.')
+    for (const [id, day, q, when, amount, quantity, total, earned, price = ''] of cases) {
+      // The second wording for a day is an independent retry on the old empty store.
+      if (id === 35 || id === 68) {
+        const first = memory.facts().find(f => f.amount === total)
+        if (first) memory.forget(first.id)
+      }
+      const result = await send(july(day), q, [fact(q, amount, '', 'sale', when, { price, currency: 'MXN',
+        quantity: supplied ? quantity : '' })], { language: 'en', operation: id === 68 ? 'income' : 'remember', scope: 'topic' })
+      const card = memory.suggestions()[0]
+      const row = memory.facts().find(f => f.id === card?.fact)
+      check(id + ' count ' + supplied, !result.answer.includes('?') && card?.status === 'pending' &&
+        row?.kind === 'payment' && row.amount === total && row.currency === 'MXN' &&
+        localDay(row.validFrom) === '2027-07-' + earned, [result.answer, row])
+      accept()
+    }
+    if (!supplied) continue
+    // Also replay the whole sequence now that the first report can
+    // succeed. A rephrased retry must not create another sale.
+    const all = trial(t)
+    all.page('business/lip-gloss/prices', 'Lip gloss prices. lip gloss 180 MXN per tube.')
+    for (const [id, day, q, when, amount, quantity, , , price = ''] of cases) {
+      await all.send(july(day), q, [fact(q, amount, '', 'sale', when, { price, currency: 'MXN', quantity })],
+        { language: 'en', operation: id === 68 ? 'income' : 'remember', scope: 'topic' })
+      if (id === 35 || id === 68) {
+        const card = all.memory.suggestions()[0]
+        check('retry ' + id, card?.status === 'unclear', card)
+        if (card) all.memory.decide(card.id, 'reject')
+      } else all.accept()
+    }
+    check('four orders', all.memory.facts().map(f => f.amount).sort().join() === '129600,216000,216000,54000', all.memory.facts())
+    for (const [id, q, subject, expected] of [
+      [36, 'list the lip gloss sales', 'lip gloss', ['540', '1,296', '2,160']],
+      [93, 'What did the sale of 3 lip glosses come to and what day was it', '3 lip glosses', ['2027-07-22', 'MXN 540']],
+      [96, 'how many glosses did I sell with the 10% off and what did I get for them?', '', ['8', '10%', 'MXN 1,296']],
+      [97, 'what did I make from the 12 glosses on 2027-07-28?', '12 glosses', ['2027-07-28', 'MXN 2,160']],
+      [100, 'How much did I make in July?', '', ['2027-07-22', '1,296', '2027-07-28', '2027-07-30', 'Money']]
+    ] as const) {
+      const result = await send('2027-08-02', q, [], { operation: id === 36 ? 'recall' : 'income', scope: 'topic',
+        subject, language: 'en', request: q, period: id === 97 ? july(28) : id === 100 ? 'July' : '' }, k =>
+        marker('INCOME', subject, id === 100 ? 'all' : 'topic', { language: 'en', total: id === 100,
+          period: id === 97 ? july(28) : '', matches: id === 96 ? [k.find(f => f.text.includes('10%'))?.id] : [] }), 'exam')
+      check('lookup ' + id, includes(...expected)(result.answer) && !/sold |payment received:|I gave/i.test(result.answer) &&
+        (id !== 93 || !result.answer.includes('2,160')), result)
+    }
+  }
+})
+
+replay('accepted card privacy and team handover', 8, async (t, check) => {
+  const line = 'I drink oat milk in my coffee every morning before I film'
+  for (const mode of ['original', 'edited', 'ambiguous']) {
+    const { memory, page, send, home, accept } = trial(t)
+    page('schedule', 'My weekly schedule.\n')
+    await send('2027-07-20', line, [fact(line + '.', '', '', 'preference', '', { quote: line, about: 'map:schedule' })])
+    accept()
+    const previous = readPage(home, 'map:schedule')!.text
+    if (mode === 'edited') page('schedule', previous.replace('oat milk', 'almond milk'))
+    if (mode === 'ambiguous') page('schedule', previous + line + '.\n')
+    const notice = memory.forget(memory.facts()[0]!.id)
+    const text = readPage(home, 'map:schedule')!.text
+    check('109 ' + mode, mode === 'original' ? text === 'My weekly schedule.\n' && notice.includes('Also removed from Schedule.') :
+      notice.includes('Kept') && notice.includes('Schedule') && text === (mode === 'edited' ?
+        previous.replace('oat milk', 'almond milk') : previous + line + '.\n'), [notice, text])
+    if (mode === 'original') {
+      const prompts: string[] = []
+      await chat(memory, 'What do I drink in the morning?', 'work', { async complete(task, prompt) {
+        prompts.push(prompt)
+        return task === 'chat' ? 'I don’t know.' : JSON.stringify({ type: 'question', operation: 'recall', facts: [] })
+      } })
+      check('109 both prompts and summaries', prompts.length === 2 && !/oat milk/i.test(JSON.stringify([prompts, memory.episodes()])) &&
+        JSON.stringify(memory.recent('work')).includes('oat milk'))
+    }
+  }
+  const { page, send, memory, home, accept } = trial(t)
+  const old = 'Carlos Ruiz, my manager. He negotiates my brand deals.'
+  const accountant = 'Carlos Méndez, my accountant. Taxes and books.'
+  page('team', 'People I work with.')
+  page('team/carlos-ruiz', old)
+  page('team/carlos-mendez', accountant)
+  const manager = 'Carlos Ruiz is my manager, he does the deal negotiations.'
+  const books = 'Carlos Méndez is my accountant, he does my books.'
+  const team = (text: string, quote: string, name: string, role: string, action: string, replaces = '') =>
+    fact(text, '', name, 'person', '', { key: 'role', about: name === 'Carlos Méndez' ? 'map:team/carlos-mendez' :
+      'map:team/carlos-ruiz', action, replaces, quote, role })
+  await send('2027-07-19', manager + ' ' + books, [
+    team(old, manager, 'Carlos Ruiz', 'manager', 'keep'), team(accountant, books, 'Carlos Méndez', 'accountant', 'keep')
+  ], { type: 'statement', operation: 'remember', scope: 'all', language: 'en' })
+  const left = 'Carlos Ruiz is out as my manager.'
+  const next = 'Sofía Ibarra handles my brand deals from now on'
+  await send('2027-07-28', left + ' ' + next, k => [
+    team('Carlos Ruiz is no longer my manager.', left, 'Carlos Ruiz', 'manager', 'change', k.find(f => f.person === 'Carlos Ruiz')?.id),
+    team(next + '.', next, 'Sofía Ibarra', '', 'add')
+  ], { type: 'mixed', operation: 'remember', subject: 'Sofía Ibarra', scope: 'party', language: 'en', request: next })
+  check('64 departing holder', memory.suggestions().some(s => s.action === 'change' && s.beforeText === old), memory.suggestions())
+  check('64 successor', memory.suggestions().some(s => s.afterText.includes('Sofía Ibarra')), memory.suggestions())
+  accept()
+  const context = memory.recall('who negotiates my brand deals now?')
+  check('110', context.facts.some(f => f.person === 'Sofía Ibarra') && !JSON.stringify(context).includes('He negotiates') &&
+    !readPage(home, 'map:team/carlos-ruiz')?.text.includes('He negotiates'), context)
+  check('111 other Carlos', readPage(home, 'map:team/carlos-mendez')?.text === accountant)
+})
+
+replay('shop payments, contacts and price terms', 22, async (t, check) => {
+  const { page, send, memory, accept } = trial(t)
+  const day = (n: number) => '2027-07-' + n
+  const payer = 'Viernes Studio'
+  const income = (q: string, subject = payer) => ({ type: 'question', operation: 'income', request: q,
+    scope: 'party', language: 'en', subject })
+  const raw = 'viernes studio paid me 4,500 USD for the reel today'
+  const phone = 'bought a new phone today, 16,000 MXN, finally'
+  await send(day(20), phone, [fact(phone, '16000', '', 'expense', 'today', { currency: 'MXN' })])
+  await send(day(20), raw, [fact(raw, '4500', payer, 'income', '', { currency: 'USD' })],
+    { type: 'statement', scope: 'party', language: 'en', subject: payer.toLowerCase() })
+  accept()
+  const fix = 'that 4,500 from Viernes Studio was pesos, not dollars'
+  const again = 'change the Viernes Studio payment on 2027-07-20 to 4,500 MXN, it was pesos'
+  for (const [q, action, when] of [[fix, 'change', ''], [again, 'repeat', day(20)]] as const) {
+    await send(day(24), q, k => [fact(q, '4500', payer, 'income', when, { action, currency: 'MXN',
+      replaces: k.find(f => f.person === payer)?.id })],
+    { ...income(q), type: 'correction', request: q === fix ? '' : q, period: when })
+    const rows = memory.facts().filter(f => f.person === payer)
+    check(q === fix ? '40' : '44', rows.length === 1 && rows[0]?.currency === 'MXN' && localDay(rows[0].validFrom) === day(20) &&
+      !/dollars|pesos|USD|change the/i.test(rows[0].text) && (q === fix ? memory.suggestions()[0]?.action === 'change' :
+        !memory.suggestions().length), [rows, memory.suggestions()])
+    accept()
+    const question = 'list the payments from Viernes Studio'
+    const list = await send(day(24), question, [], { ...income(question), type: 'request', operation: 'recall' },
+      k => marker('INCOME', payer, 'party', { matches: k.filter(f => f.person === payer).map(f => f.id) }))
+    check(q === fix ? '43' : '45/47', list.answer.match(/4,500/g)?.length === 1 &&
+      list.answer.includes('MXN') && !/pesos|dollars|\$/.test(list.answer), list)
+  }
+  const exam = 'how much did Viernes Studio pay me and in what currency?'
+  both(check, '86', await send('2027-08-02', exam, [], income(exam), marker('INCOME', payer, 'party'), 'exam'),
+    text => text.includes('MXN 4,500') && !text.includes('$'))
+  const rosa = 'Casa Rosa Shop'
+  const offer = 'Casa Luz might do a brand deal with me, maybe 1,200 USD, Carlos Ruiz said maybe, nothing confirmed'
+  await send(day(24), offer, [fact(offer, '1200', 'Casa Luz', 'tentative', '', { currency: 'USD' })],
+    { type: 'statement', operation: 'remember', scope: 'topic', subject: 'brand deal' })
+  const paid = 'me depositaron 1,200 MXN de Casa Rosa Shop'
+  await send(day(28), 'hace dos días ' + paid, [fact(paid, '1200', rosa, 'income', 'hace dos días', { currency: 'MXN' })],
+    { type: 'statement', operation: 'income', scope: 'party', subject: rosa, language: 'es' })
+  const more = 'Casa Rosa Shop paid me 500 MXN for the UGC yesterday'
+  const thanks = 'thanks Diego for the shoot!'
+  await send(day(30), thanks + ' also ' + more, [
+    fact('Diego is the videographer.', '', 'Diego', 'detail', '', { quote: thanks, action: 'keep' }),
+    fact(more, '500', rosa, 'income', 'yesterday', { currency: 'MXN' })
+  ], { type: 'mixed', operation: 'income', scope: 'party', subject: rosa, period: 'yesterday' }, '[DRAFT]OK')
+  accept()
+  const ask = 'Did Casa Luz pay me?'
+  both(check, '91', await send('2027-08-02', ask, [], income(ask, 'Casa Luz'), marker('INCOME', 'Casa Luz', 'party'), 'exam'),
+    s => !/Rosa|1,200|500/.test(s) && /matching|confirm/.test(s))
+  const spanish = '¿Cuánto me pagó Casa Rosa Shop y qué día fue?'
+  both(check, '95', await send('2027-08-02', spanish, [], { ...income(spanish, rosa), language: 'es' },
+    k => marker('INCOME', rosa, 'party', { language: 'es', matches: k.filter(f => f.person === rosa).map(f => f.id) }), 'exam'),
+    includes('Pagos', '1,200', '500', day(26), day(29), rosa))
+  const first = trial(t)
+  const morning = 'Abril Torres paid me 300 for the UGC video, it arrived this morning'
+  const client = 'Abril Torres'
+  const r = await first.send(day(21), morning, [fact(morning, '300', client, 'income', 'this morning')],
+    { ...income('', client), type: 'statement' })
+  check('15', !r.answer.includes('?') && first.memory.suggestions()[0]?.afterText.startsWith(day(21)) === true, r)
+  first.accept()
+  const second = 'finally got the 300 from Abril for the video, the UGC one'
+  await first.send(day(21), second, [fact(second, '300', '', 'income', '', { action: 'repeat' })],
+    { ...income('', ''), type: 'statement' })
+  const lookup = 'list the payments from Abril Torres'
+  const a = await first.send(day(21), lookup, [], { ...income(lookup, client), operation: 'recall', type: 'request' },
+    marker('INCOME', client, 'party'))
+  check('16/18', a.answer.match(/300/g)?.length === 1 && a.answer.includes(day(21)) && first.memory.facts().length === 1, [a, first.memory.facts()])
+  const who = 'Abril Torres here is my UGC client, the person not the month.'
+  const receipt = 'She paid me 300 for the UGC video this morning'
+  const firstId = first.memory.facts()[0]!.id
+  await first.send(day(21), who + ' ' + receipt, [fact('Abril Torres is my UGC client.', '', client, 'person', '',
+    { quote: who, about: 'map:team/crew' }), fact(receipt, '300', client, 'income', 'this morning',
+    { action: 'repeat', replaces: firstId })], { ...income('', client), type: 'mixed', matches: [firstId] })
+  check('19', first.memory.facts().filter(f => f.flow).length === 1 && first.memory.suggestions().length === 1, first.memory.facts())
+  first.accept()
+  const explicit = 'payment received: Abril Torres, 300 USD, UGC video, on 2027-07-21'
+  await first.send(day(21), explicit, [fact(explicit, '300', client, 'income', day(21),
+    { currency: 'USD', action: 'change', replaces: firstId })], { ...income('', client), type: 'statement' })
+  check('21 no double count', first.memory.facts().filter(f => f.flow).length === 1 &&
+    first.memory.suggestions().some(s => s.afterText.includes('USD')), first.memory.suggestions())
+  const affiliation = trial(t)
+  const topic = 'affiliate payout'
+  const deferred = 'affiliate payout came in today'
+  const full = "affiliate payout came in today, I'll check the amount later"
+  const later = 'payment received: affiliate payout, 2027-07-22, amount to confirm later'
+  for (const [id, q, quote, when] of [[24, full, deferred, 'today'], [29, later, later, day(22)]] as const) {
+    await affiliation.send(day(22), q, [fact(quote, '', '', 'tentative', when, { action: 'keep' })],
+      { type: 'statement', operation: 'income', scope: 'topic', subject: topic })
+    if (id === 24) {
+      const q = 'list the affiliate payouts'
+      const pending = await affiliation.send(day(22), q, [], { type: 'request', operation: 'recall',
+        request: q, scope: 'topic', subject: 'affiliate payouts', language: 'en' }, marker('INCOME', 'affiliate payouts'))
+      both(check, '28', pending, includes('confirmed amount'))
+    }
+    check(String(id), affiliation.memory.facts().some(f => f.text.includes(topic) && !f.amount) &&
+      !affiliation.memory.suggestions().length)
+  }
+  const amount = 'it was 642 USD, the one from thursday'
+  const laterReply = await affiliation.send(day(25), 'checked the affiliate payout: ' + amount,
+    [fact(amount, '642', '', 'income', '', { currency: 'USD', text: 'checked the affiliate payout: ' + amount })],
+    { type: 'statement', operation: 'income', scope: 'topic', subject: topic })
+  const card = affiliation.memory.suggestions()[0]
+  check('49', card?.afterText.startsWith(day(22)) === true && !/checked|the one/.test(card.afterText), [card, laterReply])
+  affiliation.accept()
+  const query = 'list the affiliate payouts'
+  const affiliateList = await affiliation.send(day(25), query, [], { type: 'request', operation: 'recall',
+    request: query, scope: 'topic', subject: 'affiliate payouts', language: 'en', matches: ['1'] },
+    k => marker('INCOME', 'affiliate payouts', 'topic', { matches: [k.find(f => f.text.includes('642'))?.id] }))
+  both(check, '53', affiliateList, includes('affiliate payouts', '642', day(22)))
+  const all = await affiliation.send('2027-08-02', 'How much did I make in July?', [], { operation: 'income', period: 'July' },
+    marker('INCOME', '', 'all', { total: true }))
+  check('100/101', all.answer.includes('642') && !/checked|the one/.test(all.answer), all)
+  const term = 'UGC video: 300 USD, 2 revisions included.'
+  page('business/ugc', 'UGC videos. ' + term)
+  const price = async (label: string, date: string, q: string) => {
+    const reply = await send(date, q, [], { type: 'question', operation: label === '8' ? 'rate' : 'recall', request: q,
+      subject: 'UGC video', language: 'en' }, marker('PRICE', 'UGC video', 'topic', { language: 'en' }), 'prices')
+    both(check, label, reply, includes('300', '2 revisions included'))
+  }
+  await price('8', day(19), 'what do I charge for a UGC video this month?')
+  const rise = 'from October a UGC video is 350 USD, not 300'
+  await send(day(22), 'heads up: ' + rise, [fact(rise, '350', '', 'rate', '', { about: 'map:business/ugc',
+    key: 'ugc_video_price', currency: 'USD', valid_from: '2027-10-01' })])
+  memory.decide(memory.suggestions()[0]!.id, 'accept', 'UGC video: 350 USD from October 2027; 300 USD until then.')
+  await price('62', day(27), "what's my UGC video price now")
+  await price('107', '2027-08-02', 'What do I charge for a UGC video in September?')
+  const rates = await send('2027-08-02', 'what are all my prices?', [], { operation: 'recall', scope: 'topic', subject: 'prices' },
+    marker('PRICE', '', 'all', { language: 'en' }), 'exam')
+  check('106', rates.answer.includes('2 revisions included') && !rates.answer.includes('until then'), rates)
+  const missed = 'The UGC deadline is Friday'
+  const message = await send('2027-08-02', missed, [fact('', '', '', 'detail', '', { quote: missed })])
+  check('missing detail is identified', message.answer.includes(missed) && !message.answer.includes('missing part'), message)
+})

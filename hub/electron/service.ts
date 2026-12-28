@@ -242,7 +242,7 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
       return memory.decide(string(id), "accept", edited === undefined ? undefined : string(edited));
     },
     dismiss(id: string) { memory.decide(string(id), "reject"); },
-    forget(id: string) { memory.forget(string(id)); },
+    forget(id: string) { return memory.forget(string(id)); },
     setup(starter: keyof typeof starters, title: string) {
       if (!Object.hasOwn(starters, string(starter)) || memory.mapPages().length) throw new Error("Check your current Map.");
       const root = branch(name(title));

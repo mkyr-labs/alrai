@@ -81,9 +81,9 @@ export function Facts({ hub }: { hub: Hub }) {
         <button key={link} disabled={hub.busy} onClick={() => hub.open(link)}>Chat · {hub.title(link)}</button>)}</div>
     </div>)}
     {forget && <Editor title="Forget this fact?" danger submit="Forget" close={() => setForget(undefined)}
-      save={async () => { await window.alrai.forget(forget.id); await hub.refresh(); }}>
+      save={async () => { const message = await window.alrai.forget(forget.id); await hub.refresh(); hub.setNotice(message); }}>
       <p>{forget.text}</p>
-      <p className="hint">This also removes its suggestions and linked summaries. Your chats stay visible. Your Map stays unchanged and Alrai can still use what’s on it.</p>
+      <p className="hint">This removes the fact, its suggestions, linked summaries and any unchanged Map line from its card. Your chats and edited Map lines stay. Alrai can still use those edited lines.</p>
     </Editor>}
   </div>;
 }

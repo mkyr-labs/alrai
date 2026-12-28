@@ -133,18 +133,22 @@ export function changedTime(text: string, quote: string, next: string, selected:
 
 // Require an exact match again at approval time. Never replace a partial word or a changed statement.
 export function locate(text: string, before: string) {
-  const matches = statements(text).filter(p => p.source === before)
-  return matches.length === 1 ? matches[0] : undefined
+  const matches = statements(text).filter(p => p.source === before || p.start === p.lineStart && p.line === before)
+  return matches.length === 1 ? { ...matches[0]!, source: before } : undefined
+}
+
+export function rendered(before: string, after: string) {
+  if (!after) return ''
+  const prefix = bullet.test(after) ? '' : before.match(bullet)?.[0] ?? ''
+  const suffix = /[.!?;]$/.test(after) ? '' : before.match(/[.!?;]$/)?.[0] ?? ''
+  return prefix + after + suffix
 }
 
 export function substitute(text: string, before: string, after: string) {
   const part = locate(text, before)
   if (!part) throw new Error('Page changed or line is ambiguous. Review the page before editing.')
-  let replacement = after
-  if (replacement) {
-    if (!bullet.test(replacement)) replacement = (before.match(bullet)?.[0] ?? '') + replacement
-    if (!/[.!?;]$/.test(replacement)) replacement += before.match(/[.!?;]$/)?.[0] ?? ''
-  } else if (part.line.trim() === before) {
+  const replacement = rendered(before, after)
+  if (!replacement && part.line.trim() === before) {
     const tail = text.slice(part.lineStart + part.line.length).replace(/^\r?\n/, '')
     return text.slice(0, part.lineStart) + tail
   }

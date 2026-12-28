@@ -30,7 +30,9 @@ export function currencyReply(text: string, known: ReadonlySet<string>) {
   const code = unit.toUpperCase()
   if (units[unit]) return units[unit]
   if (codes.has(code) && (unit === code || common.has(code) || known.has(code))) return code
-  return namedCurrency(unit)
+  const local = [...known].filter(code => codes.has(code) &&
+    names.of(code)?.toLowerCase().split(' ').at(-1) === unit.toLowerCase().replace(/s$/, ''))
+  return local.length === 1 ? local[0] : namedCurrency(unit)
 }
 
 export function currencies(text: string, known?: ReadonlySet<string>) {
@@ -96,6 +98,12 @@ export const financeNotice = 'For totals, use the Money plugin.'
 export const unknownPrice = 'I don’t have a confirmed price for that.'
 
 const translations = {
+  es: {
+    heading: 'Pagos que recuerdo', none: 'No recuerdo ningún pago que coincida.', unknown: 'moneda desconocida',
+    income: 'Recibido de', expense: 'Pagado a', refund: 'Reembolso de', returned: 'Reembolso a',
+    other: 'Otros pagos en este período', total: 'Para calcular los totales, usa el plugin Money.',
+    price: 'No tengo un precio confirmado.'
+  },
   nl: {
     heading: 'Betalingen die ik onthouden heb', none: 'Ik heb geen bijpassende betalingen gevonden.', unknown: 'valuta onbekend',
     income: 'Ontvangen van', expense: 'Betaald aan', refund: 'Teruggekregen van', returned: 'Terugbetaald aan',
@@ -115,7 +123,8 @@ const translations = {
     price: 'Não tenho um preço confirmado.'
   }
 }
-const translation = (q: Query) => q.language === 'nl' || q.language === 'fr' || q.language === 'pt' ? translations[q.language] : undefined
+const translation = (q: Query) => q.language && Object.hasOwn(translations, q.language)
+  ? translations[q.language as keyof typeof translations] : undefined
 
 function* figures(text: string) {
   for (const [raw] of text.matchAll(/(?:(?:[£€$]|\b[A-Z]{3})\s*)?\d+(?:[.,]\d+)*(?:\s*(?:[£€$]|[A-Z]{3}\b))?/gi)) {
@@ -275,7 +284,8 @@ export function priceChange(body: string, item: Observation) {
 // paragraph. Only complete, independently verified statements qualify.
 function mapPrices(pages: Context['pages'], versions: Fact[], overview = false, offers: string[] = []) {
   const recorded = new Set(versions.flatMap(f => statements(f.text)
-    .filter(p => f.kind !== 'rate' || sameAmount(f, p.source)).map(p => p.source)))
+    .filter(p => f.kind !== 'rate' || sameAmount(f, p.source) || f.validFrom > f.created && /^\d/.test(p.source))
+    .map(p => p.source)))
   const ratePages = new Set(versions.filter(f => f.kind === 'rate').map(f => f.about))
   const picked = new Set(offers.map(line => line.trim().replace(/[.!;]$/, '')))
   return pages.flatMap(page => {
@@ -352,7 +362,8 @@ function offerLabel(line: string, query: Query) {
     value.split(/[£€$\d]/)[0]!.trim()
   const price = display(amount, first?.currency)
   if (!/\p{L}/u.test(subject) || heading.length > 1 && part.includes('. ')) return line
-  return subject + ' — ' + price + basis(part, query)
+  const terms = !basis(part, query) && part.match(/,\s*(\d+\s+\p{L}[^,]*)$/u)?.[1]
+  return subject + ' — ' + price + basis(part, query) + (terms ? ', ' + terms : '')
 }
 
 function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>, message: string, currency: string) {
@@ -402,6 +413,19 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
     (!unit || duration(candidates[0]!.text) === unit)
   return result(all || soleParty ?
     candidates : exact.length ? exact : matched.filter(e => candidates.includes(e)))
+}
+
+// Use a quoted count and unit price only when they reconcile with the
+// receipt. The stated payment always stands, even with other discounts.
+export function orderTerms(f: Pick<Fact, 'text' | 'amount'>) {
+  const text = f.text.replace(/\b\d{4}-\d\d-\d\d\b/g, '')
+  const values = numbers(text)
+  const [count, price, total, other] = values.filter(v => !v.unit)
+  const discount = values.find(v => v.unit === '%')
+  if (other || !count || !/^\d{1,9}$/.test(count.raw) || !price?.amount || !total?.amount || total.amount !== f.amount) return
+  const factor = 10000n - BigInt(discount?.amount ?? 0)
+  if (BigInt(count.raw) * BigInt(price.amount) * factor !== BigInt(f.amount) * 10000n) return
+  return { count: count.raw, unit: price.amount, discount: discount?.raw, item: itemWords(text.slice(count.index, price.index)) }
 }
 
 export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string,
@@ -467,7 +491,26 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     }
     return words.filter(w => description.has(w)).length
   }
-  const scores = candidates.map(score)
+  const requested = topic && query.subject ? numbers(query.subject).filter(n => !n.unit) : []
+  const subjectWords = itemWords(subject || '')
+  // Orders may abbreviate a product. Check its unit price and item
+  // before grouping it with another receipt that names the full product.
+  const orderPrices = new Set(topic && !requested.length && subjectWords.length > 1 ?
+    candidates.flatMap(f => {
+      const order = orderTerms(f)
+      return order && subjectWords.every(w => order.item.includes(w)) ? [f.currency + ':' + order.unit] : []
+    }) : [])
+  const scores = candidates.map(f => {
+    const relevance = score(f)
+    if (!relevance || !topic) return relevance
+    if (!requested.length) {
+      const order = orderPrices.size ? orderTerms(f) : undefined
+      return order && order.item.length && order.item.every(w => subjectWords.includes(w)) &&
+        orderPrices.has(f.currency + ':' + order.unit) ? words.length + 1 : relevance
+    }
+    const values = numbers(receiptDescription(f.text, localDay(f.validFrom), f.created))
+    return relevance + Number(requested.every(n => values.some(v => n.amount === v.amount))) * (words.length + 1)
+  })
   const best = Math.max(0, ...scores)
   // An incomplete receipt can be a better match than another payment
   // from the same party. Never substitute that other payment's amount.
@@ -475,6 +518,11 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
       (f.flow === query.operation || !f.flow && matches.has(f.id) && !ids.length) && !f.amount &&
       (party(f) || f.person && subject.startsWith(f.person.toLowerCase() + ' ')) &&
       score(f) > best)) return { answer: 'I don’t have a confirmed amount for that payment.', ids: [] }
+  if (topic && !best && !ids.length && subjectWords.length) {
+    const open = facts.find(f => f.kind === 'event' && !f.amount && (!f.flow || f.flow === query.operation) &&
+      subjectWords.every(w => itemWords(f.text).includes(w)))
+    if (open) return { answer: 'I don’t have a confirmed amount for that payment.', ids: [open.id] }
+  }
   const direct = candidates.filter((_, i) => best && scores[i] === best)
   const narrow = query.scope === 'party' || !query.scope && !query.from
   // An item named for a season or weekday is not interchangeable with
@@ -512,13 +560,13 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
       f.flow === 'income' ? 'From' : 'To'
     const person = f.person || (query.scope === 'party' && query.subject)
     const showItem = counts.get(signature(f))! > 1
-    // Include an order's stated quantity and unit price when giving
-    // the receipt. Don't calculate either from the total.
-    const extra = numbers(f.text.replace(/\b\d{4}-\d\d-\d\d\b/g, '')).filter(n =>
-      n.amount !== f.amount!.replace(/^-/, '') && !n.unit)
-    const quantity = extra.length === 2 && extra[0]!.raw.match(/^\d+$/) && extra[1]!.amount &&
-      BigInt(extra[0]!.raw) * BigInt(extra[1]!.amount) === BigInt(f.amount!)
-      ? ' (' + extra[0]!.raw + ' × ' + display(extra[1]!.amount, code) + ')' : ''
+    const order = orderTerms(f)
+    const quantity = order ? ' (' + order.count + ' × ' + display(order.unit, code) +
+      (order.discount ? ', −' + order.discount + '%' : '') + ')' : ''
+    if (!showItem && !person && quantity) {
+      lines.push('• ' + day + ' — ' + amount + quantity)
+      continue
+    }
     if (wordsFor && !showItem && (person || topic && query.subject)) {
       const direction = f.amount!.startsWith('-') ? 'returned' : f.flow ?? query.operation
       const what = person ? wordsFor[direction] + ' ' + person : query.subject

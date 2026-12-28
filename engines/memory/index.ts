@@ -6,9 +6,9 @@ import { openSchema } from './schema.ts'
 import { clearTrace, forgetTrace, traceDecision } from './trace.ts'
 export { clearTrace, traceTurn } from './trace.ts'
 import { recall } from './recall.ts'
-import { changedDay, changedTime, hasSchedule, matchStatement, ruleOnPage, sameRule, scheduled, selectedTime, statements, substitute } from './statements.ts'
+import { changedDay, changedTime, hasSchedule, locate, matchStatement, rendered, ruleOnPage, sameRule, scheduled, selectedTime, statements, substitute } from './statements.ts'
 import { datedLine, midnight, receiptDescription, validDay } from './dates.ts'
-import { answerFromMemory, currencies, currencyFor, display, editedAmount, measureText, numbers, priceChange, sameAmount, unknownPrice, withoutParty } from './money.ts'
+import { answerFromMemory, currencies, currencyFor, display, editedAmount, measureText, numbers, orderTerms, priceChange, sameAmount, unknownPrice, withoutParty } from './money.ts'
 import { itemWords } from './items.ts'
 import { continuesReceipt, quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
@@ -19,7 +19,7 @@ export { turns, sessions } from './sessions.ts'
 export { continuesReceipt, ground, quoted, statedAmount } from './details.ts'
 export { itemWords } from './items.ts'
 export { hasSchedule } from './statements.ts'
-export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, minor, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
+export { answerFromMemory, currencies, currencyFor, currencyReply, display, financeNotice, measureText, minor, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
 export { period, lookupText, dayReply, addedDay } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
@@ -58,7 +58,7 @@ function datedKey(key: string, day: string) {
   return key.replace(/^(\S+ )\d{4}-\d\d-\d\d /, (_, flow) => flow + day + ' ')
 }
 
-type Receipt = Pick<Fact, 'text' | 'flow' | 'currency' | 'amount' | 'person' | 'role'> & { when?: string, quote?: string }
+type Receipt = Pick<Fact, 'text' | 'flow' | 'currency' | 'amount' | 'person' | 'role'> & Partial<Pick<Observation, 'when' | 'quote' | 'intent'>>
 type StoredReceipt = Receipt & Pick<Fact, 'kind' | 'validFrom'> & { validUntil?: string | null }
 export interface Snapshot {
   map: Page[]
@@ -98,10 +98,15 @@ function sameReceipt(f: StoredReceipt, item: Receipt, day: string, together = fa
   const a = parts(f), b = parts(item)
   const differs = (x: string[], y: string[]) => x.some(w => !y.includes(w))
   if (a.digits.length && b.digits.length && a.digits.join() !== b.digits.join()) return false
-  if (a.words.length && b.words.length && differs(a.words, b.words) && differs(b.words, a.words)) return false
+  if (a.words.length && b.words.length && differs(a.words, b.words) && differs(b.words, a.words) &&
+      !(item.intent === 'same' && a.words.filter(w => b.words.includes(w)).length >= 2)) return false
   if (together && a.full.join() !== b.full.join()) return false
-  if (!person && differs(a.full, b.full) && differs(b.full, a.full)) return false
-  if (localDay(f.validFrom) !== day) return person || a.full.some(w => b.full.includes(w)) ? 'other-day' : false
+  if (!person && differs(a.full, b.full) && differs(b.full, a.full)) {
+    const left = orderTerms(f), right = orderTerms(item)
+    if (!left?.item.length || !right?.item.length || left.unit !== right.unit || left.count !== right.count ||
+        differs(left.item, right.item) && differs(right.item, left.item)) return false
+  }
+  if (localDay(f.validFrom) !== day) return person ? 'other-day' : false
   if (item.quote && differs(parts({ ...item, text: item.quote }).full, a.full)) return 'ask'
   return a.full.join() === b.full.join() && a.digits.join() === b.digits.join() ? true : 'ask'
 }
@@ -470,7 +475,7 @@ export class Memory {
         const key = this.observe(turn, item, context, map)
         if (key) mention.run(turn.id, key)
         else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue ??= 'target'
-        else notes.missingFact = true
+        else notes.missingFact = item.quote.slice(0, 100)
       }
       // Select payments after recording new facts in the same turn.
       // The member, the transcript and Forget must see the same inputs.
@@ -504,7 +509,7 @@ export class Memory {
       if (notes.paymentIssue === 'amount') turn.notice ??= 'How much was it?'
       if (notes.paymentIssue === 'target') turn.notice ??= 'Which payment did you mean?'
       if (uncertain) turn.notice ??= 'What day did that payment happen?'
-      if (notes.missingFact) turn.notice ??= 'I couldn’t verify every detail. Could you repeat the missing part?'
+      if (notes.missingFact) turn.notice ??= 'Could you repeat the detail about “' + notes.missingFact + '”?'
       append(this.home, turn)
     })
     this.refresh()
@@ -637,7 +642,9 @@ export class Memory {
       item.currency = offer.currency
       this.db.prepare('UPDATE facts SET text=?,currency=? WHERE id=?').run(item.text, item.currency ?? null, next)
     }
-    const old = (offer && offer.before) || (matchStatement(body, [original, prior?.text, simple && !protectedLine ? item.oldLine : '']) ??
+    const holder = prior?.kind === 'person' && item.kind === 'person' && prior.id === item.replaces &&
+      locate(body, prior.text)?.source
+    const old = holder || (offer && offer.before) || (matchStatement(body, [original, prior?.text, simple && !protectedLine ? item.oldLine : '']) ??
       (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
         ? changedDay(body, item.text) : undefined))
     if (item.action === 'remove' && !old) return next
@@ -784,7 +791,8 @@ export class Memory {
           if (codes.length === 1) this.db.prepare('UPDATE facts SET currency=? WHERE id=?').run(codes[0]!, s.fact)
         }
       }
-      this.db.prepare("UPDATE suggestions SET status='accepted', afterText=? WHERE id=?").run(after, key)
+      const before = s.action === 'add' ? text === old ? after : '' : s.beforeText
+      this.db.prepare("UPDATE suggestions SET status='accepted', afterText=?, beforeText=? WHERE id=?").run(s.action === 'change' ? rendered(before, after) : after, before, key)
       writePage(this.home, s.about, text)
       return s
     })
@@ -794,9 +802,23 @@ export class Memory {
   }
 
   forget(key: string) {
+    const result = ['Fact forgotten.']
     transaction(this.db, () => {
       const fact = this.db.prepare('SELECT id,turn,amount FROM facts WHERE id=?').get(key)
       if (!fact) throw new Error('Unknown fact.')
+      // Only remove the exact text written by this approval. Hand edits,
+      // ambiguous copies and content predating an addition belong to the member.
+      const cards = this.db.prepare("SELECT * FROM suggestions WHERE fact=? AND status='accepted' AND afterText<>''")
+        .all(key) as unknown as Suggestion[]
+      for (const card of cards) {
+        const page = readPage(this.home, card.about)
+        if (!page) continue
+        const part = locate(page.text, card.afterText)
+        if (part && card.beforeText !== card.afterText && (card.action === 'change' || !card.beforeText && part.line === card.afterText)) {
+          writePage(this.home, card.about, substitute(page.text, card.afterText, ''))
+          result.push('Also removed from ' + label(card.about) + '.')
+        } else result.push('Kept your Map text on ' + label(card.about) + '.')
+      }
       forgetTrace(this, key, String(fact.turn), String(fact.amount ?? '').replace(/^-/, ''))
       this.db.prepare("INSERT OR IGNORE INTO state(name,value) VALUES ('forgotten:' || ?, '1')").run(key)
       // Keep the original transcript visible to the member. Never feed these turns back to a model.
@@ -807,6 +829,7 @@ export class Memory {
       this.db.prepare('UPDATE facts SET replacedBy=NULL WHERE replacedBy=?').run(key)
     })
     this.refresh()
+    return result.join(' ') + ' Original chats are unchanged.'
   }
 
   reflect(map = this.mapPages()) {
