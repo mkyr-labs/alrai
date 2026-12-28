@@ -66,13 +66,14 @@ function columns(header: string[], data: string[][], input: Csv, home: string) {
   const credit = find('credit', 'moneyin', 'deposit')
   let mapping: Mapping | undefined
   const file = pathIn(home, 'money/columns-' + hash(header) + '.json')
+  let saved: Partial<Mapping> & { currency?: string } = {}
+  if (existsSync(file)) {
+    try { saved = JSON.parse(readFileSync(file, 'utf8')) ?? {} } catch { /* Ask again for unreadable settings. */ }
+  }
   if (input.dateColumn || input.amountColumn || date < 0 || (amount < 0 && (debit < 0 || credit < 0))) {
-    if (!input.dateColumn && !input.amountColumn && existsSync(file)) {
-      try { mapping = JSON.parse(readFileSync(file, 'utf8')) } catch { /* Ask again for unreadable settings. */ }
-    } else if (input.dateColumn && input.amountColumn) {
-      const { dateColumn, amountColumn, descriptionColumn, currencyColumn } = input
-      mapping = { dateColumn, amountColumn, descriptionColumn, currencyColumn }
-    }
+    const { dateColumn, amountColumn, descriptionColumn, currencyColumn } =
+      input.dateColumn || input.amountColumn ? input : saved
+    if (dateColumn && amountColumn) mapping = { dateColumn, amountColumn, descriptionColumn, currencyColumn }
     if (!mapping) {
       if (header.length < 2 || !data.some(row => row.some(cell => /^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$/.test(cell))
         && row.some(cell => /^[+-]?\d[\d.,]*$/.test(cell)))) throw new Error(notBank)
@@ -92,7 +93,11 @@ function columns(header: string[], data: string[][], input: Csv, home: string) {
   const col = { date, amount, debit, credit, currency, direction: find('direction'),
     kind: find('kind'), status: find('status'), category: find('category'), party: party < 0 ? description : party,
     note: note < 0 && party >= 0 ? description : note, bankId: find('transactionid'), moneyId: find('moneyid') }
-  return { col, mapping, remember() { if (mapping && input.dateColumn) save(file, JSON.stringify(mapping)) } }
+  const fallback = data.some(row => !row[currency]) ? input.currency?.toUpperCase() ?? saved.currency : undefined
+  function remember() {
+    if (input.dateColumn || (input.currency && fallback)) save(file, JSON.stringify({ ...mapping, currency: fallback }))
+  }
+  return { col, mapping, fallback, remember }
 }
 
 function parseDay(raw: string, order: Order) {
@@ -127,7 +132,7 @@ export function parseCsv(input: Csv, home: string) {
   const separator = [';', '\t', ','].find(s => header.includes(s)) ?? ','
   const [first, ...data] = records(csv, separator)
   if (!first || !data.length) throw new Error(notBank)
-  const { col, mapping, remember } = columns(first, data, input, home)
+  const { col, mapping, fallback, remember } = columns(first, data, input, home)
   const used = new Set(Object.values(col))
   const unusedColumns = first.filter((name, i) => !used.has(i) &&
     /^(type|transactiontype|paymenttype|sign|flow|drcr|crdr|dc|debitcredit|creditdebit|creditdebitindicator|sollhaben|buchungsart)$/i
@@ -161,7 +166,7 @@ export function parseCsv(input: Csv, home: string) {
   const integers = rows.every(({ raw }) => /^[+-]?\d+$/.test(raw))
   if (!integers && formats.length > 1) throw new FormatQuestion('decimal', 'Does this file use a dot or a comma for decimal places?')
   const dateOrder = dates[0]!, format = formats[0]!
-  if (rows.some(({ row }) => !row[col.currency]) && !currencyCodes.includes(input.currency?.toUpperCase() ?? ''))
+  if (rows.some(({ row }) => !row[col.currency]) && !currencyCodes.includes(fallback ?? ''))
     throw new FormatQuestion('currency', input.currency ? 'Choose a currency code such as EUR, USD or JPY.' : 'Which currency is this account in?')
   const positiveOnly = col.amount >= 0 && rows.every(({ raw, row }) =>
     !raw.startsWith('-') && !row[col.direction] && !row[col.kind])
@@ -170,7 +175,7 @@ export function parseCsv(input: Csv, home: string) {
     throw new Error('Only change directions for rows in an all-positive statement.')
   return {
     dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns, directionWarning, positiveOnly,
-    suggestCategories: input.suggestCategories, mapping, remember, headers: first,
+    suggestCategories: input.suggestCategories, mapping, fallback, remember, headers: first,
     keep: input.keep?.split(',').map(Number) ?? [], skip: input.skip?.split(',').map(Number) ?? [],
     rows: rows.map(({ row, record, raw, direction }) => {
       const cell = (index: number) => row[col.moneyId] ? unescapeCell(row[index] ?? '') : row[index] ?? ''
@@ -179,7 +184,7 @@ export function parseCsv(input: Csv, home: string) {
         const normal = input.positive ?? direction as Add['direction']
         const refund = refunds.has(record)
         const item = fields({ day, direction: refund ? (normal === 'in' ? 'out' : 'in') : normal, amount: parseAmount(raw, format)!,
-          currency: row[col.currency] || input.currency, kind: refund ? 'refund' : (row[col.kind]?.toLowerCase() || undefined) as Add['kind'],
+          currency: row[col.currency] || fallback, kind: refund ? 'refund' : (row[col.kind]?.toLowerCase() || undefined) as Add['kind'],
           status: (row[col.status]?.toLowerCase() || undefined) as Add['status'],
           category: cell(col.category), party: cell(col.party), note: cell(col.note) }, day)
         const source = row[col.bankId] ? 'bank:' + hash([row[col.bankId]!, item.currency, item.direction, item.amountMinor, item.status])
@@ -273,7 +278,7 @@ export function preview(batch: Batch, existing: Saved[]) {
   const review = createHash('sha256').update(JSON.stringify([batch.rows, rows.map(row => [row.match, row.suggestion])])).digest('hex')
   return { review, dateOrder: batch.dateOrder, decimal: batch.decimal, unusedColumns: batch.unusedColumns,
     directionWarning: batch.directionWarning,
-    positiveOnly: batch.positiveOnly, mapping: batch.mapping, headers: batch.headers,
+    positiveOnly: batch.positiveOnly, mapping: batch.mapping, fallback: batch.fallback, headers: batch.headers,
     inCount, outCount: rows.length - inCount, rows, duplicates, skipped, newEntries: rows.length - skipped }
 }
 

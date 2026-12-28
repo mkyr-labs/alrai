@@ -119,8 +119,14 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
         <div className="money-overview">
           <strong>{preview.rows.length} {preview.rows.length === 1 ? "row" : "rows"} · Money in {preview.inCount} · Money out {preview.outCount}</strong>
           <span>{{ dmy: "Day first", mdy: "Month first", ymd: "Year first" }[preview.dateOrder]} · {
-            preview.decimal === "whole numbers" ? "Whole numbers" : preview.decimal === "dot" ? "Decimal point" : "Decimal comma"}
-            {input.currency && " · Missing currencies use " + input.currency}</span>
+            preview.decimal === "whole numbers" ? "Whole numbers" : preview.decimal === "dot" ? "Decimal point" : "Decimal comma"}</span>
+          {preview.fallback && <span className="money-fallback">
+            Account currency · {preview.fallback}
+            <button type="button" className="btn" disabled={locked} onClick={() => {
+              setCurrency(preview.fallback!)
+              setResult({ needs: "currency", question: "Which currency is this account in?" })
+            }}>Change</button>
+          </span>}
           <button className="btn" disabled={locked} onClick={() => inspect(input, true)}>Check again</button>
         </div>
         {preview.mapping && <div className="money-mapping">
