@@ -2,6 +2,8 @@
   "name": "Daily brief",
   "id": "brief",
   "version": "0.1.0",
+  "screen": "@alrai/brief/screen",
+  "icon": "M3 16h18M5 20h14M6 16a6 6 0 0 1 12 0M12 3v3M3.5 7.5l2 2M20.5 7.5l-2 2",
   "schedule": { "command": "tick", "every": "1m" },
   "reads": [
     "planner.list", "planner.search", "planner.pending",

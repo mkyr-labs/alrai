@@ -1,10 +1,17 @@
 # Daily brief
 
-Run `alrai brief today` to save a short page for the current local day. Run it again to read the same page. This works without the hub or an AI provider. The preferred time is saved for future use. Creation is manual for now.
+Open Daily brief in the hub to see today’s page. Alrai checks at startup and once a minute while open. It saves one page at the selected local time or when you open Alrai later that day. No AI provider is needed.
+
+## In the hub
+
+- Select a saved day in **History** or change the month. Select **Today** to return. Linked entries open the Planner item or memory fact. Older pages without links remain readable.
+- Use **Settings** for the time and sections. **Undo** restores your previous settings if they have not changed again.
+- **Create today’s brief** saves the page early. Its **Undo** moves the unchanged file to `brief/.trash/` and skips automatic creation for that day. You can still create another brief manually.
+- Chat requests to save a brief or change settings appear under **Needs your OK**. Approve or cancel them there or in the chat.
 
 ## Command line
 
-From the project root, use Node 24 or later and run `npm ci`. Use the workspace `alrai` command or `npm run alrai -- brief today`. Append `--json` for structured results.
+From the project root, use Node 24 or later and run `npm ci`. Use the workspace `alrai` command or `npm run alrai -- brief today`. This saves today’s brief once or shows the saved page, even with the hub closed. Append `--json` for structured results.
 
 ```sh
 alrai brief settings
