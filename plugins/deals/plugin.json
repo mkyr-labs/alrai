@@ -49,10 +49,12 @@
       "arguments": {}, "required": []
     },
     "overview": {
-      "description": "Read client names, deal titles, IDs, versions, stages, amounts by currency, dates and IDs of due deals. Filter by client ID or unambiguous name. Excludes contact fields, notes and timeline entries.",
+      "description": "Short list of open deals and clients with IDs, versions, dates and totals by currency. Use view due for deadlines including client follow-ups. For a named deal or client always set query. Report omitted counts. No contacts or notes.",
       "tool": true, "requiresApproval": false, "readOnly": true,
       "arguments": {
-        "client": {"type": "string"}
+        "client": {"type": "string", "description": "One client ID or unambiguous name."},
+        "query": {"type": "string", "description": "Match part of a deal title or client name."},
+        "view": {"type": "string", "enum": ["open", "due", "paid", "lost", "all"]}
       }, "required": []
     },
     "client-add": {

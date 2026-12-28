@@ -13,7 +13,7 @@ alrai deals pipeline | move ID lead|talking|agreed|delivering|delivered|paid|los
 alrai deals edit ID [--title "title"] [--value amount --currency code] [date options]
 alrai deals log CLIENT "note" | log-edit ID "note" | follow-up ID DATE|clear [--note "text"] | due
 alrai deals delete DEAL-OR-LOG --confirm | client-delete ID --confirm | trash | restore ID
-alrai deals export | overview [CLIENT] | pending | approve ID | cancel ID
+alrai deals export | overview [CLIENT] [--query text] [--view open|due|paid|lost|all] | pending | approve ID | cancel ID
 Use YYYY-MM-DD or clear for dates. Add --version NUMBER to check an edit against a previous read.`
 
 type Command = Exclude<Input['command'], 'propose' | 'undo-follow-up' | 'directory'>
@@ -98,12 +98,17 @@ export function runDeals(home: string, args: string[], json: boolean) {
   if ('pipeline' in result && result.pipeline) {
     const groups = result.pipeline.filter(g => g.deals.length)
     const due = new Set(result.due)
-    return ['Today  ' + result.today, 'Deals due  ' + due.size,
+    const { remaining } = result
+    return ['Today  ' + result.today, 'Due  ' + result.dueCount,
+      ...result.clients.filter(c => due.has(c.id)).map(clientLine),
       ...groups.flatMap(g => [g.stage + '  ' + g.totals.map(t => t.amount).join(' · '),
         ...g.deals.map(d => '  ' + [d.title, d.clientName, d.amount, due.has(d.id) &&
           deadlines(d).filter(item => item.day <= result.today).map(item => item.label + ' ' + item.day).join(' · ')]
           .filter(Boolean).join('  '))]),
-      !groups.length && 'No deals yet.'].filter(Boolean).join('\n')
+      !groups.length && 'No matching deals.',
+      remaining.deals > 0 && remaining.deals + ' more deals.',
+      remaining.clients > 0 && remaining.clients + ' more clients.',
+      remaining.totals > 0 && remaining.totals + ' more currency totals.'].filter(Boolean).join('\n')
   }
   if ('deals' in result && result.deals) return [
     ...result.deals.map(d => ({ day: deadlines(d)[0]!.day, line: dealLine(d) })),
