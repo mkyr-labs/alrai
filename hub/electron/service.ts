@@ -167,15 +167,15 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
     return page;
   }
 
-  async function overview(session: string, day?: string) {
+  async function overview(session: string, day?: string, itemId?: string) {
     memory.refresh();
     const at = now(home);
-    let plan: { today: CalendarItem[]; items: CalendarItem[]; todos: CalendarItem[] } = { today: [], items: [], todos: [] };
+    let plan: { today: CalendarItem[]; items: CalendarItem[]; todos: CalendarItem[]; linked?: CalendarItem } = { today: [], items: [], todos: [] };
     let planError = "";
     if (calendar) {
       try {
-        const { today, items, todos } = await plugins.bind(calendar.id)("view", day ? { day } : {}) as typeof plan;
-        plan = { today, items, todos };
+        const { today, items, todos, linked } = await plugins.bind(calendar.id)("view", itemId ? { itemId } : day ? { day } : {}) as typeof plan;
+        plan = { today, items, todos, linked };
       } catch { planError = "Couldn’t open " + calendar.name + ". Check your " + calendar.name + " data folder and try again."; }
     }
     const pending = await plugins.pending();

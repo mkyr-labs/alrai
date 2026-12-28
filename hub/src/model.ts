@@ -27,6 +27,7 @@ export function useModel() {
   }
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [planDay, setPlanDay] = useState("");
+  const [planLink, setPlanLink] = useState("");
   const [planView, setPlanView] = useState<"Day" | "Week" | "Month" | "To-dos">("Day");
   const [planFocus, setPlanFocus] = useState<CalendarItem>();
   const [page, setPage] = useState(initialPage);
@@ -62,9 +63,18 @@ export function useModel() {
     const ticket = ++request.current;
     try {
       if (!window.alrai) throw new Error("Open Alrai on your desktop to use your chats and memory.");
-      const next = await window.alrai.overview(session, planDay);
+      const next = await window.alrai.overview(session, planDay, planLink);
       if (ticket !== request.current) return;
       setClockStyle(next.clock);
+      if (planLink) {
+        const item = next.plan.linked;
+        setPlanLink("");
+        if (item) {
+          setPlanDay(item.day);
+          setPlanView(item.day ? "Day" : "To-dos");
+          setPlanFocus(item);
+        } else if (!next.planError) setError("This calendar item is no longer available.");
+      }
       setData({
         ...next,
         facts: next.facts.map(f => ({ ...f, text: memoryText(f.text) })),
@@ -72,7 +82,7 @@ export function useModel() {
         suggestions: next.suggestions.map(s => ({ ...s, reason: memoryText(s.reason) })),
       });
     } catch (e) { setError(errorText(e)); }
-  }, [session, planDay]);
+  }, [session, planDay, planLink]);
 
   function restore(session: string, text: string) {
     setDrafts(old => ({ ...old, [session]: [text, old[session]].filter(Boolean).join("\n") }));
@@ -123,6 +133,7 @@ export function useModel() {
     if (display === "full" || isSection(id) || window.innerWidth < 940) setDisplay("closed");
     setPage(id);
     setFocus("");
+    setPlanLink("");
   }
 
   function memory(view: Tab, address = "") {
@@ -152,9 +163,23 @@ export function useModel() {
   }
 
   function open(address: string) {
-    if (address.startsWith("chat:")) showChat(address.slice(5));
-    else if (address.startsWith("map:")) memory("map", address);
-    else memory("facts", address);
+    if (typeof address !== "string" || !data) return;
+    if (address.startsWith("chat:") && data.chats.some(c => c.address === address)) showChat(address.slice(5));
+    else if (address.startsWith("map:") && address.length > 4) memory("map", address);
+    else if (address.startsWith("memory:") && address.length > 7) memory("facts", address);
+    else if (data.calendar && address.startsWith(data.calendar.id + ":")) {
+      const target = address.slice(data.calendar.id.length + 1);
+      if (/^[12]\d{3}-\d\d-\d\d$/.test(target) && localDay(target + "T12:00:00") === target) {
+        openPlan();
+        setPlanDay(target);
+      } else if (/^[a-z][a-z0-9_-]*$/i.test(target)) {
+        const { today, todos, items } = data.plan;
+        const item = today.find(t => t.id === target) ?? todos.find(t => t.id === target) ?? items.find(t => t.id === target);
+        openPlan(item);
+        // An event outside the current grid is resolved by the next calendar view.
+        if (!item) setPlanLink(target);
+      }
+    }
   }
 
   async function change(job: () => Promise<unknown>, message = "", onError: (message: string) => void = setError) {

@@ -78,6 +78,7 @@ and take the props you need.
 ```ts
 type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>
+  open(address: string): void
   at: string
   busy: boolean
   refresh(): Promise<void>
@@ -100,8 +101,14 @@ buttons. `Editor` handles form errors and closing. After a successful
 Reload your screen’s own data as needed. Never import hub code, use
 `window.alrai`, or reach into another plugin.
 
+Use `open(address)` for a navigation link. Use `planner:<id>` for an item,
+`planner:YYYY-MM-DD` for a local calendar day, `memory:<id>` for a fact or
+summary, `map:<path>` for a page and `chat:<session>` for an existing chat.
+For example, `open("planner:2026-12-28")` opens that day. This prop only
+navigates. It does not dispatch commands or open URLs.
+
 Planner also declares `calendar: true`. The first such screen provides
-Home’s agenda through `view({ day? })`, search through `search({ query })`,
+Home’s agenda through `view({ day?, itemId? })`, search through `search({ query })`,
 and alerts through `reminders({ since?, catchUp })`. Its extra `calendar`
 prop carries the view, date, mode and focused item with their controls
 (see Planner’s `ScreenProps`). Other screens omit this flag.
