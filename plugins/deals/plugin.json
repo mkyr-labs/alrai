@@ -85,7 +85,7 @@
       }, "required": ["id", "version"]
     },
     "add": {
-      "description": "Propose one deal. If the client is new, approval adds the client and deal together. Do not propose a separate client-add. Defaults to lead. Omit both value and currency for an unpriced lead.",
+      "description": "Propose one deal. Approval adds a new client or restores a single matching client from Trash with the deal. Do not propose a separate client-add. Defaults to lead. Omit both value and currency for an unpriced lead.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "client": {"type": "string", "maxLength": 200, "description": "Client ID or full name. Match the whole name, ignoring case and extra spaces. Never guess from a partial match."},

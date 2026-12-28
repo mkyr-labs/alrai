@@ -10,7 +10,7 @@ alrai deals clients ["name"] | client ID | client-edit ID [--name "name"] [conta
 alrai deals contact CLIENT email|phone
 alrai deals add "title" --client ID [--value 1500.00 --currency USD] [--stage lead] [--deliver-by DATE] [--payment-due DATE] [--follow-up DATE]
 alrai deals propose "title" --client "full name or ID" [same options as add]
-Approval adds a new client with the deal if the full name is unknown.
+Approval adds a new client or restores a single match from Trash with the deal.
 alrai deals pipeline | move ID lead|talking|agreed|delivering|delivered|paid|lost
 alrai deals edit ID [--title "title"] [--value amount --currency code] [date options]
 alrai deals log CLIENT "note" | log-edit ID "note" | follow-up ID DATE|clear [--note "text"] | due

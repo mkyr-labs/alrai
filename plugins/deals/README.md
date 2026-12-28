@@ -11,7 +11,7 @@ Open **Deals & clients** from the rail. Start with **New client**, then add a de
 - **Follow-ups** shows client reminders, deal reminders, deliveries and payments through today, oldest first. Choose a date to reschedule. **Done** lets you log what happened and choose another follow-up in one step. Both fields are optional. Change the stage when delivered or paid.
 - Use **Undo** after a change, or open **Trash** to restore a removed record later. The export button saves a private CSV copy after confirmation. Choose **Open folder** to see those files.
 
-Chat proposals appear under **Needs your OK**. You can also review proposed deals in **Pipeline**. A deal marked **New client** adds the client and the deal together when you choose **Approve**. **Cancel** saves neither.
+Chat proposals appear under **Needs your OK**. You can review deals in **Pipeline** and new clients in **Clients**. A deal marked **New client** adds the client and deal together when you choose **Approve**. **Restore client** brings the client back from Trash with their history and adds the deal. **Cancel** changes nothing.
 
 ## Follow a sponsorship
 
@@ -39,7 +39,9 @@ alrai deals export
 
 Run `alrai deals propose "Video" --client "Nike" --value 2000 --currency EUR` and check `alrai deals pending`. Use the same options as `add`. Approve or cancel with the request ID.
 
-Deals matches the full name, ignoring case and extra spaces. Nike and Nike Inc stay separate. If more than one client has the same name, choose a client ID. If someone adds the client while the request is waiting, cancel it and propose the deal again to review the match.
+Deals matches the full name, ignoring case and extra spaces. Nike and Nike Inc stay separate. If more than one active client has the same name, choose a client ID. If the only match is in Trash, approval restores that client and saves the deal together.
+
+If someone adds the client while a deal is waiting, Deals replaces the card with one showing the existing client. Use the updated card or the new ID from `alrai deals pending`. A separate request to create the same new client goes out of date.
 
 ## Correct or undo a change
 

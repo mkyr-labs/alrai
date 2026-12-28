@@ -96,8 +96,7 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
     Promise.all([run("directory"), run("pipeline"), inTrash ? run("trash") : undefined, run("pending")])
       .then(([directory, groups, removed, pending]) => {
         if (!live) return;
-        const proposals = (pending as Request[]).filter(item => item.change.command === "add");
-        setData({ ...directory as Pick<Data, "clients" | "currency">, groups: groups as Group[], proposals });
+        setData({ ...directory as Pick<Data, "clients" | "currency">, groups: groups as Group[], proposals: pending as Request[] });
         setTrash(removed as Trashed[] | undefined);
         setError("");
       }).catch(() => { if (live) setError("Couldn’t load Deals & clients."); });
@@ -195,7 +194,8 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
     done: row => open({ kind: "done", row }),
   };
   const newClient = tab === "Clients" || !clients.length;
-  const proposals = tab === "Pipeline" && !error ? data?.proposals ?? [] : [];
+  const proposals = !data || error ? [] : data.proposals.filter(item =>
+    tab === "Pipeline" ? item.change.command === "add" : tab === "Clients" && item.newClient);
   const isDue = tab === "Follow-ups";
   const shown = useMemo(() => (isDue ? due : deals).filter(d => "name" in d ? matches(d.name, query) :
     (!stage || d.stage === stage) && (!query || matches(d.title + " " + d.clientName, query))),
