@@ -1,0 +1,11 @@
+{
+  "id": "echo", "name": "Echo", "version": "1.0.0", "reads": [],
+  "screen": "@alrai/echo/screen", "icon": "M4 5h16v11H9l-5 4z",
+  "commands": {
+    "say": {
+      "description": "Repeat a word.", "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": { "word": { "type": "string", "minLength": 1, "maxLength": 32 } },
+      "required": ["word"]
+    }
+  }
+}
