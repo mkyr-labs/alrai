@@ -36,6 +36,7 @@ export function planner(home: string, input: { command: 'pending' }): (Request &
 export function planner(home: string, input: Proposal): Request & { reused?: boolean }
 export function planner(home: string, input: Input) {
   if (!Object.hasOwn(manifest.commands, input.command)) throw new Error('Unknown Planner command.')
+  const spec = manifest.commands[input.command]
   const at = now(home)
   const today = localDay(at)
   return withPlan(home, store => {
@@ -74,5 +75,5 @@ export function planner(home: string, input: Input) {
       }
       default: return store.apply(normalize(input), today)
     }
-  })
+  }, 'readOnly' in spec && spec.readOnly)
 }

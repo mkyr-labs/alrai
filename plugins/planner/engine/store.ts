@@ -1,11 +1,25 @@
+import { existsSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { database, id, transaction } from '@alrai/kit'
+import { database, id, pathIn, transaction } from '@alrai/kit'
 import { date, fields, latestDue, nextDay, shift, type Change, type Entry, type Fields, type Request, type Target } from '../calendar.ts'
 
 type Row = Fields & { id: string, version: number }
 
-export function withPlan<T>(home: string, run: (store: Store) => T) {
-  const db = database(home, 'planner/planner.sqlite')
+const file = 'planner/planner.sqlite'
+
+export function withPlan<T>(home: string, run: (store: Store) => T, readOnly = false) {
+  if (readOnly) {
+    const path = pathIn(home, file)
+    if (!existsSync(path)) return run(new Store())
+    // SQLite needs write access to roll back an interrupted transaction before reading.
+    const db = new DatabaseSync(path, { readOnly: !existsSync(path + '-journal'), timeout: 5000 })
+    try {
+      db.exec('BEGIN')
+      return run(new Store(db))
+    } finally { db.close() }
+  }
+  const db = database(home, file)
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS items(
       id TEXT PRIMARY KEY, version INTEGER NOT NULL, kind TEXT, title TEXT, day TEXT, time TEXT,
@@ -18,17 +32,23 @@ export function withPlan<T>(home: string, run: (store: Store) => T) {
 }
 
 export class Store {
-  private db
+  private connection?: DatabaseSync
   private loaded?: Row[]
   private stops = new Map<string, string>()
   private states = new Map<string, string>()
 
-  constructor(db: ReturnType<typeof database>) {
-    this.db = db
+  constructor(db?: DatabaseSync) {
+    this.connection = db
+  }
+
+  private get db() {
+    if (!this.connection) throw new Error('Planner is open for reading only.')
+    return this.connection
   }
 
   // Checking for new connector requests should not load the entire calendar.
   private get rows() {
+    if (!this.connection) return []
     if (this.loaded) return this.loaded
     this.loaded = this.db.prepare('SELECT * FROM items ORDER BY day,time,title').all() as unknown as Row[]
     for (const row of this.db.prepare('SELECT * FROM exceptions').all()) {
@@ -199,6 +219,7 @@ export class Store {
   }
 
   pending(): Request[] {
+    if (!this.connection) return []
     return this.db.prepare('SELECT proposal FROM requests ORDER BY rowid').all().map(row => JSON.parse(String(row.proposal)))
   }
 

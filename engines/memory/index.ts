@@ -1,5 +1,6 @@
-import type { DatabaseSync } from 'node:sqlite'
-import { Lookup, database, id, label, localDay, mapPath, now, pages, readPage, transaction, writePage, type Item, type Page, type Related } from '@alrai/kit'
+import { existsSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
+import { Lookup, database, id, label, localDay, mapPath, now, pages, pathIn, readPage, transaction, writePage, type Item, type Page, type Related } from '@alrai/kit'
 import { append, sessions, turns, type Turn } from './sessions.ts'
 import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
@@ -17,6 +18,29 @@ export { currencies, currencyFor, financeNotice, possibleTotal } from './money.t
 export { period, dayReply } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
+
+// Read without opening Memory, which also migrates, reflects and refreshes the lookup.
+export function memoryDigest(home: string, at: string, source: string | string[] | false = localDay(at, -1)) {
+  const path = pathIn(home, file)
+  if (!existsSync(path)) return { pending: 0, learned: [], forgotten: [] }
+  // SQLite needs write access to roll back an interrupted transaction before reading.
+  const db = new DatabaseSync(path, { readOnly: !existsSync(path + '-journal'), timeout: 5000 })
+  try {
+    db.exec('BEGIN')
+    const pending = db.prepare("SELECT count(*) AS n FROM suggestions WHERE status='pending'").get()!
+    // Missing facts can also mean the database was recreated. Only Forget leaves this marker.
+    const forgotten = Array.isArray(source) ? db.prepare(`SELECT ids.value AS id FROM json_each(?) ids
+      JOIN state ON state.name = 'forgotten:' || ids.value`).all(JSON.stringify(source)).map(row => String(row.id)) : []
+    const rows = source === false ? [] : Array.isArray(source)
+      ? db.prepare('SELECT id, text FROM facts WHERE id IN (SELECT value FROM json_each(?))').all(JSON.stringify(source))
+      : db.prepare(`SELECT id, text FROM facts WHERE created >= ? AND created < ?
+          AND replacedBy IS NULL AND (validUntil IS NULL OR validUntil > ?) ORDER BY created DESC, rowid DESC`)
+        .all(midnight(source), midnight(localDay(midnight(source), 1)), at)
+    const learned = rows.map(row => ({ id: String(row.id), text: String(row.text) }))
+    return { pending: Number(pending.n), learned, forgotten }
+  } finally { db.close() }
+}
+
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
 const lines = (text: string) => text.split(/\r?\n/)
 const waiting = 'Waiting for your OK: '
@@ -354,6 +378,7 @@ export class Memory {
     transaction(this.db, () => {
       const fact = this.facts(true).find(f => f.id === key)
       if (!fact) throw new Error('Unknown fact.')
+      this.db.prepare("INSERT OR IGNORE INTO state(name,value) VALUES ('forgotten:' || ?, '1')").run(key)
       // Keep the original transcript visible to the member. Never feed these turns back to a model.
       this.db.prepare(`INSERT OR IGNORE INTO state(name,value)
         SELECT 'forgotten:' || turn, '1' FROM mentions WHERE fact=?`).run(key)

@@ -1,7 +1,9 @@
 import { runPlanner, help as plannerHelp } from '@alrai/planner/cli'
+import { runBrief, help as briefHelp } from '@alrai/brief/cli'
 import { runNotes, help as notesHelp } from '@alrai/notes/cli'
 import { runContent, help as contentHelp } from '@alrai/content/cli'
 import { runDeals } from '@alrai/deals/cli'
+import { runMoney, help as moneyHelp } from '@alrai/money/cli'
 import { account } from './login.ts'
 import type { Provider } from '@alrai/ai'
 import { chat } from '@alrai/assistant'
@@ -21,9 +23,11 @@ Create the linked page first so the link resolves. For example
 alrai search "words" | links address | index rebuild
 alrai clock [set ISO|reset] (local time unless you give a time zone)
 ${plannerHelp}
+${briefHelp}
 ${notesHelp}
 ${contentHelp}
 alrai deals help  (clients, deals, follow-ups and exports)
+${moneyHelp}
 Use --json for structured results. Simulations require a separate ALRAI_HOME.`
 
 function link(value: string) {
@@ -45,9 +49,11 @@ export async function run(args: string[], provider?: Provider) {
     return account(home, sub, command === 'login', json)
   }
   if (command === 'planner') return runPlanner(home, args.slice(1).filter(v => v !== '--json'), json)
+  if (command === 'brief') return runBrief(home, args.slice(1).filter(v => v !== '--json'), json)
   if (command === 'notes') return runNotes(home, args.filter(v => v !== '--json').slice(1), json)
   if (command === 'content') return runContent(home, args.slice(1).filter(v => v !== '--json'), json)
   if (command === 'deals') return runDeals(home, args.slice(1).filter(v => v !== '--json'), json)
+  if (command === 'money') return runMoney(home, args.slice(1).filter(v => v !== '--json'), json)
   if (command === 'clock' && sub === 'set') setClock(home, required(arg, 'an ISO date or time'))
   if (command === 'clock' && sub === 'reset') setClock(home, 'reset')
   const memory = new Memory(home)

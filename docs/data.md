@@ -34,6 +34,10 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 - **Plugin tables** belong in one SQLite file per data owner. A row has a stable address, a type, a Map area and optional links. CSV is the interchange format for spreadsheet exports. Each plugin supplies its own records through its commands. It never opens another plugin's database. Adding structure to existing pages is a later member-approved operation.
 - **The shared lookup** in `.index/lookup.sqlite` can be removed while Alrai is closed. It contains searchable copies of titles, text, addresses, relative source paths and edges, including previous facts marked as replaced. It is never the only copy. Back up the source folders together while Alrai is closed.
 
+## Daily brief
+
+`alrai brief today` saves one local-day snapshot in `brief/YYYY-MM-DD.md`. The plugin keeps settings, pending requests, saved dates and linked memory fact IDs in `brief/brief.sqlite`. It reads other plugins through declared read-only commands. Memory supplies yesterday's facts and its pending count without refreshing the Map or index. Opening a brief removes forgotten facts from its Markdown. Later corrections or expiry leave the historical record intact. `alrai brief history` checks all saved pages. See [Daily brief](../plugins/brief/README.md).
+
 ## Notes
 
 Notes keeps working documents separate from memory and the Map. Each UTF-8 file in `notes/*.md` holds its title, tags, creation time, pin and archive settings, and Markdown text. The filename without the extension is its ID. A hand edit changes the version. Run `alrai notes read ID` for the latest version before editing or appending. Delete moves the original file to `notes/.trash/`. Use `alrai notes list --trash` and `alrai notes restore ID` to recover it.
@@ -49,6 +53,9 @@ Notes keeps working documents separate from memory and the Map. Each UTF-8 file 
 Lists and searches exclude contact details. If you ask chat for one client's email address or phone number, the `contact` tool can send that field to your selected AI provider. Choose the client by ID if several names match.
 
 `alrai deals export` creates a new `deals/export-YYYY-MM-DD-<id>/` folder with `deals.csv`, `clients.csv` and `interactions.csv`. These local files include contact details and notes. The client ID links the files. Records in the trash are excluded. See [Deals & clients](../plugins/deals/README.md).
+## Money
+
+[Money](../plugins/money/README.md) keeps entries, versions, duplicate checks, trash and pending requests in `money/money.sqlite`. Amounts are positive whole minor units with a currency code and a direction. Totals use inclusive local days and keep currencies separate. Only completed entries count. Refunds reduce the corresponding income or spending. Transfers between your accounts have no effect. `alrai money import bank.csv` previews without saving. Add `--confirm` to import. Each export writes a separate `money/entries-*.csv`. Money reads no chat, Map or memory records.
 
 ## Addresses and links
 
