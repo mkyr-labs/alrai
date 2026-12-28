@@ -6,6 +6,7 @@ import { currencyCodes } from './currencies.ts'
 
 type Order = 'ymd' | 'mdy' | 'dmy'
 type Decimal = 'dot' | 'comma'
+type SignMix = 'positive' | 'negative' | 'mixed'
 type Mapping = { dateColumn: string, amountColumn: string, descriptionColumn?: string, currencyColumn?: string }
 export type Csv = Partial<Mapping> & {
   csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal, keep?: string, skip?: string,
@@ -69,7 +70,7 @@ function columns(header: string[], data: string[][], input: Csv, home: string) {
   const credit = find('credit', 'moneyin', 'deposit')
   let mapping: Mapping | undefined
   const file = pathIn(home, 'money/columns-' + hash(header) + '.json')
-  let saved: Partial<Mapping> & Pick<Csv, 'currency' | 'dateOrder' | 'positive'> = {}
+  let saved: Partial<Mapping> & Pick<Csv, 'currency' | 'dateOrder' | 'positive'> & { signMix?: SignMix } = {}
   if (existsSync(file)) {
     try { saved = JSON.parse(readFileSync(file, 'utf8')) ?? {} } catch { /* Ask again for unreadable settings. */ }
   }
@@ -97,8 +98,8 @@ function columns(header: string[], data: string[][], input: Csv, home: string) {
     kind: find('kind'), status: find('status'), category: find('category'), party: party < 0 ? description : party,
     note: note < 0 && party >= 0 ? description : note, bankId: find('transactionid'), moneyId: find('moneyid') }
   const fallback = data.some(row => !row[currency]) ? input.currency?.toUpperCase() ?? saved.currency : undefined
-  function remember(dateOrder: Order, positive: Csv['positive']) {
-    const settings = JSON.stringify({ ...mapping, currency: fallback ?? saved.currency, dateOrder, positive })
+  function remember(dateOrder: Order, positive: Csv['positive'], signMix: SignMix) {
+    const settings = JSON.stringify({ ...mapping, currency: fallback ?? saved.currency, dateOrder, positive, signMix })
     if (settings !== JSON.stringify(saved)) save(file, settings)
   }
   return { col, mapping, fallback, saved, remember }
@@ -180,11 +181,14 @@ export function parseCsv(input: Csv & { command: 'preview' | 'import' }, home: s
   const signed = col.amount >= 0 && rows.every(({ row }) => !row[col.direction] && !row[col.kind])
   const positiveOnly = rows.every(({ raw }) => !raw.startsWith('-'))
   const negativeOnly = rows.every(({ raw }) => raw.startsWith('-'))
+  const signMix = positiveOnly ? 'positive' : negativeOnly ? 'negative' : 'mixed'
   let positive = input.positive
   let directionQuestion: Question | undefined
   let directionLabel: string | undefined
   if (signed) {
-    if (!positive && (defaults.positive === 'in' || defaults.positive === 'out')) positive = defaults.positive
+    // Bank deposits and card purchases can share headings and both be positive.
+    if (!positive && defaults.signMix === signMix && (defaults.positive === 'in' || defaults.positive === 'out'))
+      positive = defaults.positive
     const sign = negativeOnly ? 'negative' : 'positive'
     const question = new FormatQuestion('positive', `Are ${sign} amounts purchases (money out) or money in?`)
     question.details.negativeOnly = negativeOnly
@@ -220,7 +224,7 @@ export function parseCsv(input: Csv & { command: 'preview' | 'import' }, home: s
     dateOrder, canChangeDateOrder: dates.length > 1, decimal: integers ? 'whole numbers' : format,
     unusedColumns, directionWarning, positiveOnly, negativeOnly, signed, positive, directionQuestion, directionLabel,
     suggestCategories: input.suggestCategories, mapping, fallback, headers: first,
-    remember: () => remember(dateOrder, positive ?? provenDirection()),
+    remember: () => remember(dateOrder, positive ?? provenDirection(), signMix),
     keep: input.keep?.split(',').map(Number) ?? [], skip: input.skip?.split(',').map(Number) ?? [],
     rows: rows.map(({ row, record, raw, direction }) => {
       const cell = (index: number) => row[col.moneyId] ? unescapeCell(row[index] ?? '') : row[index] ?? ''

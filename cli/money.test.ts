@@ -200,12 +200,26 @@ test('refunds reverse the correct side, transfers and plans do not affect comple
   assert.equal(money(home, { command: 'totals' })[0]?.spending, '135.01')
 })
 
+test('a card with only positive purchases cannot reuse a mixed statement’s direction', t => {
+  const home = fixture(t)
+  const bank = 'Date,Amount,Currency,Payee\n2027-03-01,680.00,EUR,Fieldwork\n2027-03-02,-17.00,EUR,Printer'
+  const card = 'Date,Amount,Currency,Payee\n2027-03-04,35.00,EUR,Lens shop\n2027-03-05,9.99,EUR,Cloud storage'
+  money(home, { command: 'import', csv: bank, positive: 'in' })
+  const question = money(home, { command: 'preview', csv: card })
+  assert.ok('needs' in question && question.needs === 'positive')
+  assert.throws(() => money(home, { command: 'import', csv: card }), /purchases/)
+  money(home, { command: 'import', csv: card, positive: 'out' })
+  const [total] = money(home, { command: 'totals' })
+  assert.deepEqual([total?.income, total?.spending], ['680.00', '61.99'])
+})
+
 test('a confirmed statement replaces older date and direction choices with the conventions it proves', t => {
   const home = fixture(t)
   const bank = (rows: string) => 'Date;Payee;Amount;Currency;Direction\n' + rows
-  money(home, { command: 'import', dateOrder: 'mdy', positive: 'out', csv: bank('02.03.2027;Cafe;5,10;EUR;') })
+  money(home, { command: 'import', dateOrder: 'mdy', positive: 'out',
+    csv: bank('02.03.2027;Cafe;5,10;EUR;\n02.04.2027;Paper;-2,00;EUR;') })
   const march = bank('08.03.2027;Rossmann;-7,35;EUR;out\n25.03.2027;Meadow Books;120,00;EUR;in')
-  const april = bank('05.04.2027;Rossmann;-3,10;EUR;')
+  const april = bank('05.04.2027;Rossmann;-3,10;EUR;\n06.04.2027;Meadow Books;60,00;EUR;')
   money(home, { command: 'preview', csv: march })
   const before = money(home, { command: 'preview', csv: april })
   assert.ok('rows' in before)

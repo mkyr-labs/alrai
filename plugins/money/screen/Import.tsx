@@ -137,7 +137,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
             {preview.canChangeDateOrder && <button aria-label="Change date order" disabled={locked} onClick={() =>
               setResult({ needs: "dateOrder", question: "Does the day or the month come first in these dates?" })}>Change</button>}
           </span>
-          {preview.directionQuestion && <span>{preview.directionLabel}
+          {preview.directionQuestion && <span className="money-direction">{preview.directionLabel}
             <button aria-label="Change direction" disabled={locked} onClick={() => setResult(preview.directionQuestion)}>Change</button>
           </span>}
           {preview.fallback && <span>

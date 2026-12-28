@@ -68,7 +68,7 @@ alrai money export --year 2027
 
 ## Files and approvals
 
-`Documents/Alrai/money/money.sqlite` holds entries, versions, duplicate checks, trash and pending requests. `ALRAI_HOME` overrides `Documents/Alrai`. After a confirmed import, `columns-*.json` files in the same folder remember the selected columns, fallback currency, date order and what the signs mean. Files with the same headings share these choices. Check the preview and choose **Change** beside any setting that differs for another account.
+`Documents/Alrai/money/money.sqlite` holds entries, versions, duplicate checks, trash and pending requests. `ALRAI_HOME` overrides `Documents/Alrai`. After a confirmed import, `columns-*.json` files in the same folder remember the selected columns, fallback currency, date order and what the signs mean. Files with the same headings share these settings. A date like 25/03 establishes day first and replaces an older choice when you confirm. Money asks about direction again if the amounts change between all positive, all negative and a mix of both. Check the preview and choose **Change** beside any setting that differs for another account.
 
 Each export writes a new file such as `money-2027-02.csv` with active entries and their notes. A second export adds a number to the filename. Money protects spreadsheet text that starts like a formula. Keep the database for a full backup, including trash. Use a separate home and `ALRAI_NOW` or `alrai clock` for simulations.
 

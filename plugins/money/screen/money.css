@@ -116,7 +116,9 @@
 .money-overview { font-size: 13px; flex-wrap: wrap; }
 .money-format { gap: 6px 22px; }
 .money-format span { display: inline-flex; align-items: center; gap: 8px; }
+.money-direction { background: var(--bluesoft); border-left: 2px solid var(--blue); padding: 3px 10px; font-weight: 600; }
 .money-format button { padding: 3px 0; font-size: 12px; text-decoration: underline; text-underline-offset: 3px; color: var(--muted); }
+.money-direction button { color: var(--blue); }
 .money-format button:hover { color: var(--text); }
 .money-overview span, .money-confirm span { font-size: 12.5px; color: var(--muted); }
 .money-preview-grid { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) minmax(126px, 18%) 84px; }
