@@ -1,0 +1,88 @@
+{
+  "name": "Money",
+  "id": "money",
+  "version": "0.1.0",
+  "reads": [],
+  "commands": {
+    "list": {
+      "readOnly": true,
+      "description": "List entries in a period, including planned entries. Set trash for deleted entries only.",
+      "tool": true, "requiresApproval": false,
+      "arguments": {
+        "month": { "type": "string", "description": "YYYY-MM, the whole month" },
+        "year": { "type": "string", "description": "YYYY" },
+        "from": { "type": "string", "description": "First local day, inclusive", "format": "date" },
+        "to": { "type": "string", "description": "Last local day, inclusive", "format": "date" },
+        "soFar": { "type": "boolean", "description": "From the first day of this month through today. Use only one period. Omit all for all dates." },
+        "trash": { "type": "boolean" }
+      },
+      "required": []
+    },
+    "totals": {
+      "readOnly": true,
+      "description": "Read exact income, spending and net by currency. Only done entries count. Refunds reduce the original side. Transfers do not count.",
+      "tool": true, "requiresApproval": false,
+      "arguments": {
+        "month": { "type": "string", "description": "YYYY-MM, the whole month" },
+        "year": { "type": "string", "description": "YYYY" },
+        "from": { "type": "string", "description": "First local day, inclusive", "format": "date" },
+        "to": { "type": "string", "description": "Last local day, inclusive", "format": "date" },
+        "soFar": { "type": "boolean", "description": "From the first day of this month through today. Use only one period. Omit all for all dates." },
+        "by": { "type": "string", "enum": ["category", "party"] }
+      },
+      "required": []
+    },
+    "add": {
+      "description": "Propose an entry. Defaults to done and income for in or spending for out. For refunds specify the actual direction.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "direction": { "type": "string", "enum": ["in", "out"] },
+        "amount": { "type": "string", "description": "Positive decimal amount as text, such as 49.99. Use a dot and no grouping." },
+        "currency": { "type": "string", "description": "Currency code such as USD or EUR" },
+        "day": { "type": "string", "description": "Local YYYY-MM-DD. Defaults to today when adding.", "format": "date" },
+        "kind": { "type": "string", "enum": ["income", "spending", "refund", "transfer"] },
+        "status": { "type": "string", "enum": ["planned", "done"] },
+        "category": { "type": "string", "description": "Category" },
+        "party": { "type": "string", "description": "Who paid or received the money" },
+        "note": { "type": "string", "description": "Note" }
+      },
+      "required": ["direction", "amount", "currency"]
+    },
+    "edit": {
+      "description": "Propose changes to an entry. Supply the amount again if changing currency.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string", "description": "Entry ID from list" },
+        "version": { "type": "integer", "minimum": 1 },
+        "direction": { "type": "string", "enum": ["in", "out"] },
+        "amount": { "type": "string", "description": "Positive decimal amount as text, such as 49.99. Use a dot and no grouping." },
+        "currency": { "type": "string", "description": "Currency code such as USD or EUR" },
+        "day": { "type": "string", "description": "Local YYYY-MM-DD. Defaults to today when adding.", "format": "date" },
+        "kind": { "type": "string", "enum": ["income", "spending", "refund", "transfer"] },
+        "status": { "type": "string", "enum": ["planned", "done"] },
+        "category": { "type": "string", "description": "Category" },
+        "party": { "type": "string", "description": "Who paid or received the money" },
+        "note": { "type": "string", "description": "Note" }
+      },
+      "required": ["id", "version"]
+    },
+    "delete": {
+      "description": "Propose moving an entry to the trash.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string", "description": "Entry ID from list" },
+        "version": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["id", "version"]
+    },
+    "restore": {
+      "description": "Propose restoring an entry from the trash.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string", "description": "Entry ID from list" },
+        "version": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["id", "version"]
+    }
+  }
+}
