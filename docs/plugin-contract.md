@@ -85,6 +85,7 @@ type ScreenProps = {
   refresh(): Promise<void>
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>
   setNotice(text: string, undo?: () => void): void
+  setView(label: string): void
   Editor: React.ComponentType<{
     title: string, submit: string, children: React.ReactNode, save(): Promise<void>,
     close(): void, disabled?: boolean, dirty?: boolean, danger?: boolean
@@ -101,6 +102,10 @@ that command. Never run changes on mount or from model output. Use
 saving, refresh the hub and report success or failure. Use `busy` to disable
 buttons. `Editor` handles form errors and closing. After a successful
 `run` in its `save` callback, call `refresh()` and `setNotice(...)`.
+In the main screen, call `setView(label)` when the active tab changes to show a
+short name after the plugin name in the top bar. Pass an empty string to clear
+it. The hub clears it on exit. Review cards do not receive this prop.
+
 Reload your screen’s own data as needed. Never import hub code, use
 `window.alrai`, or reach into another plugin.
 
@@ -145,9 +150,12 @@ must use the plugin’s same persistent queue and four `tool: false` commands.
 1. `propose({ change: { command, ...args } })` validates the proposed
    change and returns `{ id }` without applying it. If the manifest declares
    optional `session` and `turn` strings on `propose`, chat supplies them.
-2. `pending({})` returns an array of `{ id, summary, session?, turn? }`.
+2. `pending({})` returns an array of `{ id, summary, session?, turn?, stale? }`.
    Use a stable string ID and a plain-language summary showing exactly
-   what will change, including old → new values. The hub checks for new
+   what will change, including old → new values. For an outdated request,
+   set `stale` to a short reason such as “This piece changed after the request.”
+   The hub shows the reason and only Cancel, even for plugins with a custom
+   review card. Check again in `approve` before writing. The hub checks for new
    connector requests while open. It skips plugins with no data folder.
 3. `approve({ id })` checks the saved version and applies that request
    once, atomically. Reject stale or already resolved requests.
