@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useLayoutEffect, useRef, useState } from "react"
 import { localDay } from "@alrai/kit/day"
 import type { Entry, Exported, Group, Imported, Period, Suggestions, Total } from "../index"
 import { Edit, editable } from "./Edit"
@@ -26,7 +26,7 @@ function initialPeriod(today: string): Period {
   return { month: today.slice(0, 7) }
 }
 
-export default function Money({ run, refresh, setNotice, busy, change, Editor, at, reveal, setView }: ScreenProps) {
+export default function Money({ run, refresh, refreshCount, setNotice, busy, change, Editor, at, reveal, setView }: ScreenProps) {
   const today = localDay(at)
   const [tab, select] = useState<Tab>("Entries")
   const [period, setPeriod] = useState(() => initialPeriod(today))
@@ -47,7 +47,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
   const reload = () => update(n => n + 1)
   const filename = file?.path.split(/[\\/]/).at(-1)
   const reversed = !trash && !!period.from && !!period.to && period.from > period.to
-  useEffect(() => { setView?.(trash ? "Trash" : tab) }, [setView, tab, trash])
+  useLayoutEffect(() => { setView(trash ? "Trash" : tab) }, [setView, tab, trash])
   useEffect(() => {
     if (!file) return
     const timer = setTimeout(() => setFile(undefined), 10000)
@@ -105,7 +105,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
       setTotals([])
     }).finally(() => { if (current) setLoading(false) })
     return () => { current = false }
-  }, [run, at, tab, period, trash, group, revision, busy, reversed])
+  }, [run, refreshCount, tab, period, trash, group, revision, busy, reversed])
 
   function navigate(next: Tab) {
     if (next !== tab) {
@@ -122,7 +122,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
   }
   function undo(command: string, args: Args) {
     return async () => {
-      if (await change(() => run(command, args), "Change undone.")) reload()
+      await change(() => run(command, args), "Change undone.")
     }
   }
   async function save(command: "add" | "edit" | "delete", args: Args) {
@@ -140,20 +140,16 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
     if (command === "add") {
       setTrash(false)
       showDates([saved.day])
-      reload()
       setNotice("Entry added.", undo("delete", target(saved)))
     } else if (command === "edit" && edit && edit !== "new") {
-      reload()
       setNotice("Changes saved.", undo("edit", { ...target(saved), ...editable(edit) }))
     } else {
-      reload()
       setNotice("Moved to trash.", undo("restore", target(saved)))
     }
   }
   async function restore(item: Entry) {
     let saved: Entry
     if (await change(async () => { saved = await run("restore", target(item)) as Entry })) {
-      reload()
       setNotice("Entry restored.", undo("delete", target(saved!)))
     }
   }
@@ -176,7 +172,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
     </header>
     {file && filename && <div className="money-info" role="status">
       <span title={file.path}>Saved {file.exported} {file.exported === 1 ? "entry" : "entries"} to {filename}</span>
-      {reveal && <button className="btn" onClick={() => reveal(filename).catch(e => setNotice(message(e)))}>Show in folder</button>}
+      <button className="btn" onClick={() => reveal(filename).catch(e => setNotice(message(e)))}>Show in folder</button>
       <button className="btn" onClick={() => setFile(undefined)}>Dismiss</button></div>}
     {error && !reversed && <div className="money-warning" role="alert">{error}
       <button className="btn" onClick={reload}>Try again</button></div>}
