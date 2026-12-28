@@ -19,6 +19,7 @@ export type Manifest = {
   icon?: string;
   calendar?: boolean;
   review?: string;
+  schedule?: { command: string; every: "1m" };
   commands: Record<string, Command>;
 };
 type Args = Record<string, unknown>;
@@ -110,10 +111,19 @@ export function discover(home: string, manifests: Record<string, Manifest>,
   }
   const catalog = installed.flatMap(({ id, commands }) =>
     Object.entries(commands).filter(([command, spec]) => spec.tool === true && !decisions.has(command))
-      .map(([command, spec]) => ({ ...spec, plugin: id, command })));
+      .map(([command, { description, arguments: fields, required, requiresApproval }]) => ({
+        plugin: id, command, description, arguments: fields, required, requiresApproval,
+      })));
   const list = installed.map(({ id, name, version, icon, screen, calendar, review }) => ({
     id, name, version, icon, screen, calendar, review, chat: catalog.some(tool => tool.plugin === id),
   }));
+  const schedules = installed.flatMap(({ id, commands, schedule }) => {
+    if (schedule?.every !== "1m") return [];
+    const { command } = schedule;
+    if (typeof command !== "string" || !/^[a-z][a-zA-Z0-9-]*$/.test(command) || decisions.has(command) ||
+        !Object.hasOwn(commands, command) || commands[command].requiresApproval !== false) return [];
+    return [{ id, command }];
+  });
 
   async function tool(plugin: string, command: string, args: Args, session: string, turn: string) {
     const spec = catalog.find(c => c.plugin === plugin && c.command === command);
@@ -151,5 +161,5 @@ export function discover(home: string, manifests: Record<string, Manifest>,
     }));
     return queues.flat();
   }
-  return { list, bind, pending, tools: { catalog, call: tool } };
+  return { list, bind, pending, schedules, tools: { catalog, call: tool } };
 }
