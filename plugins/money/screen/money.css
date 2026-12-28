@@ -82,6 +82,7 @@
 .money-total-grid.money-summary > b { font: 600 21px var(--display); font-variant-numeric: tabular-nums; }
 
 .money-fields { display: grid; gap: 14px; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.money .editor:has([role=alert]) .money-fields input:invalid:focus { border-color: var(--cord); outline: 1px solid var(--cord); }
 .money .editor form { grid-template-columns: minmax(0, 1fr); }
 .money .editor .money-toolbar { padding: 0; }
 .money-hint { color: var(--muted); font-size: 13px; }

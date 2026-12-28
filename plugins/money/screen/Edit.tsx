@@ -48,9 +48,11 @@ export function Edit({ item, day, defaults, rows, close, save, Editor, busy }: {
   return <Editor title={item ? "Edit entry" : "New entry"} submit={item ? "Save changes" : "Add entry"}
     save={() => save(item ? "edit" : "add", { ...target, ...draft })} close={close} disabled={busy} dirty={dirty}>
     <div className="money-fields">
-      <label>Amount<input required inputMode="decimal" placeholder="0.00" value={draft.amount}
-        data-error="Enter a positive amount." onChange={e => patch({ amount: e.target.value })} /></label>
+      <label>Amount<input required inputMode="decimal" placeholder="0.00" value={draft.amount} pattern="(?!\s*(?:-|−)).*"
+        data-error={draft.amount ? "Leave out the minus and choose Spending under Type." : "Enter a positive amount."}
+        onChange={e => patch({ amount: e.target.value })} /></label>
       <label>Currency<input required list="money-codes" autoComplete="off" placeholder="e.g. EUR" maxLength={3}
+        pattern="[A-Z]{3}" data-error="Choose a currency, like EUR."
         value={draft.currency} onChange={e => patch({ currency: e.target.value.toUpperCase() })} /></label>
       <Currencies />
       <label>Type<select value={kindName(draft)} onChange={e => {
