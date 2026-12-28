@@ -109,7 +109,8 @@ app.once("browser-window-created", (_, win) => {
     await wait("document.querySelector('.overview') !== null");
     assert.equal(await evaluate("typeof require + typeof process + typeof ipcRenderer"), "undefined".repeat(3));
     assert.deepEqual(await evaluate("Object.keys(window.alrai).sort()"),
-      "accept add chat configure copyLoginLink dismiss dismissReminder edit forget forgetKey login loginRedirect logout manageUsage openInstall overview plan planModels providerStatus remove rename search setup stop".split(" "));
+      "accept add chat configure copyLoginLink dismiss dismissReminder edit forget forgetKey login loginRedirect logout manageUsage openInstall overview planModels providerStatus remove rename search setup stop takePluginRunner".split(" "));
+    assert(await evaluate("(() => { try { alrai.takePluginRunner(); return false } catch { return true } })()"));
     assert(await evaluate("alrai.openInstall('https://example.org').then(() => false, () => true)"));
     assert(await evaluate("fetch(location.href).then(() => false, () => true)"));
     assert(await evaluate("alrai.add('../outside','test').then(() => false, () => true)"));

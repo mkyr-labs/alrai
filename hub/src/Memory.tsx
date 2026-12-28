@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { starters, type Page } from "../shared";
 import { tabs, type Hub } from "./model";
 import { AddAll, Editor, Review } from "./Review";
-import { PlanReview } from "./PlanReview";
+import { PluginReview } from "./Plugins";
 import { Facts } from "./Facts";
 import { Markdown } from "./Markdown";
 
@@ -169,20 +169,23 @@ function MapPage({ hub, page, edit }: { hub: Hub; page: Page; edit: (action: Edi
 }
 
 export function Approvals({ hub }: { hub: Hub }) {
-  const { plan, suggestions } = hub.data;
+  const { plugins, pending, suggestions } = hub.data;
   return <section className="card memory">
     <header className="memoryHead"><h1>Needs your OK</h1></header>
     <div className="scroll"><section className="reviews">
-      {plan.pending.length > 0 && <>
-        <h2>Planner</h2>
-        {plan.pending.map(item => <PlanReview key={item.id} item={item} hub={hub} />)}
-      </>}
+      {plugins.map(({ id, name }) => {
+        const requests = pending.filter(request => request.plugin === id);
+        return requests.length > 0 && <div key={id}>
+          <h2>{name}</h2>
+          {requests.map(request => <PluginReview key={request.item.id} request={request} hub={hub} />)}
+        </div>;
+      })}
       {suggestions.length > 0 && <>
         <div className="reviewHead"><h2>Your Map</h2><AddAll hub={hub} /></div>
         <p className="hint">Only approved changes go on your Map. Dismissing a suggestion keeps the fact in Alrai’s memory.</p>
         {suggestions.map(item => <Review key={item.id} item={item} hub={hub} detail />)}
       </>}
-      {!plan.pending.length && !suggestions.length && <div className="empty">No changes waiting for your OK.</div>}
+      {!pending.length && !suggestions.length && <div className="empty">No changes waiting for your OK.</div>}
     </section></div>
   </section>;
 }
@@ -200,7 +203,7 @@ export function Memory({ hub }: { hub: Hub }) {
           <button key={key} aria-pressed={tab === key} onClick={() => hub.memory(key)}>
             {tabs[key]}
           </button>)}
-        <button onClick={() => hub.navigate("approvals")}>Needs your OK {data.suggestions.length + data.plan.pending.length}</button>
+        <button onClick={() => hub.navigate("approvals")}>Needs your OK {data.suggestions.length + data.pending.length}</button>
       </div>
       {tab === "map" && page && <button className="btn primary" onClick={() => edit("add")}>+ Add to memory</button>}
     </header>

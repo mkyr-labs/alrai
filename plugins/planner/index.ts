@@ -32,7 +32,7 @@ export function planner(home: string, input: Read): Entry[]
 export function planner(home: string, input: PublicChange | { command: 'save', change: Change }): Entry
 export function planner(home: string, input: Decision): Entry | undefined
 export function planner(home: string, input: { command: 'view', day?: string }): View
-export function planner(home: string, input: { command: 'pending' }): Request[]
+export function planner(home: string, input: { command: 'pending' }): (Request & { summary: string })[]
 export function planner(home: string, input: Proposal): Request & { reused?: boolean }
 export function planner(home: string, input: Input) {
   if (!Object.hasOwn(manifest.commands, input.command)) throw new Error('Unknown Planner command.')

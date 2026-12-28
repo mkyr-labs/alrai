@@ -44,10 +44,12 @@ export function Palette({ close, navigate, hub }: Props) {
   }
   const matches = [
     ...results.map(({ address, title, item }) => ({
-      id: address, title: item ? title : heading(address), group: item ? "Planner" : "In your files",
-      icon: item ? "planner" as const : address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
+      id: address, title: item ? title : heading(address), group: item ? hub.data.calendar!.name : "In your files",
+      icon: item ? "manage" as const : address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
     })),
-    ...shortcuts.filter(({ title, group }) =>
+    ...[...shortcuts, ...hub.data.plugins.filter(p => p.screen).map(p => ({
+      id: "plugin/" + p.id, title: p.name, icon: "manage" as const, group: "Go to",
+    }))].filter(({ title, group }) =>
       (group + " " + title).toLowerCase().includes(term.toLowerCase())).slice(0, 6),
   ];
   const selected = matches[index];
@@ -132,7 +134,8 @@ export function Palette({ close, navigate, hub }: Props) {
           <div key={id} role="presentation">
             {group !== matches[i - 1]?.group && <h3>{group}</h3>}
             <button role="option" aria-selected={index === i} id={id} onClick={() => open(id)}>
-              <span><Icon name={icon} /></span><div>{results[i]?.item?.done ? <s>{title}</s> : title}
+              <span><Icon name={icon} path={results[i]?.item ? hub.data.calendar?.icon :
+                hub.data.plugins.find(p => id === "plugin/" + p.id)?.icon} /></span><div>{results[i]?.item?.done ? <s>{title}</s> : title}
                 {results[i] && <small>{results[i].item?.done && "Done · "}{preview(results[i])}</small>}</div>
             </button>
           </div>

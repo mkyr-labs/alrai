@@ -4,7 +4,7 @@ import { apiProviders, isApi, signIns } from "@alrai/ai/catalog";
 import { modes, type Mode, type useAppearance } from "./appearance";
 import { available, providers, unavailable, type Readiness } from "../shared";
 import { errorText, type Hub } from "./model";
-import { Icon } from "./Icon";
+import { Icon, type IconName } from "./Icon";
 import { sections, sectionIds, type Section } from "./navigation";
 
 type Appearance = ReturnType<typeof useAppearance>;
@@ -247,11 +247,17 @@ type SettingsProps = {
 
 export function Settings({ section, navigate, appearance, hub }: SettingsProps) {
   const [search, setSearch] = useState("");
-  const matches = sectionIds.filter(id => {
-    const { group, title, hint } = sections[id];
-    return (group + " " + title + " " + hint).toLowerCase().includes(search.trim().toLowerCase());
-  });
-  const current = sections[section];
+  const { plugins, pending } = hub.data;
+  const rows: { id: Section; title: string; icon: IconName; group: string; hint: string; path?: string }[] = [
+    ...sectionIds.map(id => ({ ...sections[id], id })),
+    ...plugins.map(p => ({ id: `settings/${p.id}` as const, title: p.name, icon: "manage" as const,
+      path: p.icon, group: "Plugins", hint: p.version })),
+  ];
+  const matches = rows.filter(({ group, title, hint }) =>
+    (group + " " + title + " " + hint).toLowerCase().includes(search.trim().toLowerCase()));
+  const current = rows.find(row => row.id === section);
+  const plugin = plugins.find(p => section === "settings/" + p.id);
+  const waiting = pending.filter(request => request.plugin === plugin?.id).length;
 
   return (
     <section className="card settings" aria-label="Settings">
@@ -259,13 +265,12 @@ export function Settings({ section, navigate, appearance, hub }: SettingsProps) 
         <h2>Settings</h2>
         <input type="search" aria-label="Search settings" placeholder="Search settings"
           value={search} onChange={event => setSearch(event.target.value)} />
-        {matches.map((id, i) => {
-          const { title, icon, group } = sections[id];
+        {matches.map(({ id, title, icon, group, path }, i) => {
           return (
             <div key={id}>
-              {group && (i === 0 || sections[matches[i - 1]].group !== group) && <h3>{group}</h3>}
+              {group && (i === 0 || matches[i - 1].group !== group) && <h3>{group}</h3>}
               <button aria-current={section === id ? "page" : undefined} onClick={() => navigate(id)}>
-                <Icon name={icon} />{title}
+                <Icon name={icon} path={path} />{title}
               </button>
             </div>
           );
@@ -275,10 +280,27 @@ export function Settings({ section, navigate, appearance, hub }: SettingsProps) 
       <div className="settings-content" key={section}>
         <select aria-label="Settings section" value={section}
           onChange={event => navigate(event.target.value as Section)}>
-          {sectionIds.map(id => <option key={id} value={id}>{sections[id].title}</option>)}
+          {rows.map(({ id, title }) => <option key={id} value={id}>{title}</option>)}
         </select>
-        <h1 className="page-title">{current.title}</h1>
-        {section === "appearance" ? <AppearancePage {...appearance} /> : <Providers hub={hub} />}
+        <h1 className="page-title">{current?.title ?? sections.manage.title}</h1>
+        {section === "appearance" ? <AppearancePage {...appearance} /> : section === "providers" ? <Providers hub={hub} />
+          : <div className="providers">
+            <p className="lead">{plugin ? "Changes requested in chat wait for your OK." : "Plugins installed on this computer."}</p>
+            {!plugins.length && <p className="hint">No plugins installed.</p>}
+            <section className="card">
+              {(plugin ? [plugin] : plugins).map(p => <div key={p.id} className="preference">
+                <span className="provider-icon"><Icon name="manage" path={p.icon} /></span>
+                <div><strong>{p.name}</strong><small>Version {p.version}{!p.screen && " · No screen"}</small></div>
+                {!plugin && <button className="btn" onClick={() => navigate(`settings/${p.id}`)}>Details</button>}
+                {p.screen && <button className={plugin ? "btn primary" : "btn"}
+                  onClick={() => hub.navigate(`plugin/${p.id}`)}>Open {p.name}</button>}
+              </div>)}
+              {plugin && <div className="preference">
+                <div><strong>Needs your OK</strong><small>{waiting ? waiting + (waiting === 1 ? " change" : " changes") + " waiting" : "Nothing waiting"}</small></div>
+                {waiting > 0 && <button className="btn" onClick={() => hub.navigate("approvals")}>Review changes</button>}
+              </div>}
+            </section>
+          </div>}
       </div>
     </section>
   );
