@@ -79,7 +79,7 @@ function hash(data: string[]) {
 }
 
 function fingerprint(item: Omit<Fields, 'amount'>) {
-  return hash([item.day, item.direction, item.amountMinor, item.currency, item.party, item.note])
+  return hash([item.day, item.direction, item.amountMinor, item.currency, item.status, item.party, item.note])
 }
 
 const unescapeCell = (value: string) => value.replace(/^'(?=['=+@-])/, '')
@@ -129,7 +129,7 @@ export function parseCsv(input: Csv) {
           currency: row[col.currency] || input.currency, kind: (row[col.kind]?.toLowerCase() || undefined) as Add['kind'],
           status: (row[col.status]?.toLowerCase() || undefined) as Add['status'],
           category: cell(col.category), party: cell(col.party), note: cell(col.note) }, day)
-        const source = row[col.bankId] ? 'bank:' + hash([row[col.bankId]!, item.currency, item.direction, item.amountMinor])
+        const source = row[col.bankId] ? 'bank:' + hash([row[col.bankId]!, item.currency, item.direction, item.amountMinor, item.status])
           : row[col.moneyId] ? 'money:' + row[col.moneyId] : fingerprint(item)
         return { record, item, source }
       } catch (error) {

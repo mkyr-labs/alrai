@@ -82,6 +82,12 @@ test('refunds reverse the correct side, transfers and plans do not affect comple
   money(home, { ...add, direction: 'in', status: 'planned', amount: '300' })
   const rows = money(home, { command: 'totals', by: 'category' })
   assert.deepEqual(rows.map(r => [r.category, r.incomeMinor, r.spendingMinor, r.netMinor]), [['work', '8500', '3501', '4999']])
+
+  money(home, { ...add, direction: 'out', amount: '100', party: 'Rent', status: 'planned' })
+  const payment = 'Date,Amount,Currency,Party,Category\n2027-02-28,-100.00,EUR,Rent,work'
+  assert.equal(money(home, { command: 'import', csv: payment }).imported, 1)
+  assert.equal(money(home, { command: 'import', csv: payment }).imported, 0)
+  assert.equal(money(home, { command: 'totals' })[0]?.spending, '135.01')
 })
 
 test('even confirm cannot bypass unclear dates or amounts, and choosing both still only previews', async t => {
