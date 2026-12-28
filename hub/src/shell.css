@@ -15,7 +15,16 @@
 }
 .brand { display: grid; place-items: center; width: 36px; min-height: 36px; margin-bottom: 14px; color: var(--cord); }
 .brand svg { width: 24px; height: 24px; }
-.rail .icon-button { width: 44px; height: 44px; }
+.rail .icon-button { width: 44px; height: 44px; flex: none; }
+.plugin-rail {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+  overflow-y: auto;
+  width: 100%;
+  scrollbar-width: thin;
+}
 .rail .icon-button svg { width: 21px; height: 21px; }
 .rail [aria-current] { background: var(--canvas); color: var(--text); }
 .rail [aria-current]::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 2px; background: var(--cord); }

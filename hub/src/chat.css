@@ -38,6 +38,7 @@
 }
 .approval p { line-height: 1.45; margin-bottom: 11px; }
 .plan-review { overflow-wrap: anywhere; }
+.plugin-summary { white-space: pre-wrap; }
 .plan-review h3.caption { color: var(--cord); margin-bottom: 6px; }
 .approval s { color: var(--muted); }
 .approval div { display: flex; flex-wrap: wrap; gap: 7px; }

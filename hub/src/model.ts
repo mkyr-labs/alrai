@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { isApi } from "@alrai/ai/catalog";
-import type { Entry } from "@alrai/planner";
+import type { CalendarItem } from "../shared";
 import { displayDate, localDay, setClockStyle } from "@alrai/kit/day";
 import { available, providers, type Reminder, type Snapshot, type ChatUpdate, type Readiness } from "../shared";
 import { initialChat, initialPage, isSection, type Destination } from "./navigation";
@@ -21,14 +21,14 @@ type Tab = keyof typeof tabs;
 export function useModel() {
   const [data, setData] = useState<Snapshot>();
   const [error, setError] = useState("");
-  const [notice, showNotice] = useState<{ text: string; undo?: Entry }>();
-  function setNotice(text: string, undo?: Entry) {
+  const [notice, showNotice] = useState<{ text: string; undo?: () => void }>();
+  function setNotice(text: string, undo?: () => void) {
     showNotice(text ? { text, undo } : undefined);
   }
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [planDay, setPlanDay] = useState("");
   const [planView, setPlanView] = useState<"Day" | "Week" | "Month" | "To-dos">("Day");
-  const [planFocus, setPlanFocus] = useState<Entry>();
+  const [planFocus, setPlanFocus] = useState<CalendarItem>();
   const [page, setPage] = useState(initialPage);
   const [display, setDisplay] = useState<"closed" | "panel" | "full">(initialChat);
   const [tab, setTab] = useState<Tab>("map");
@@ -105,10 +105,10 @@ export function useModel() {
   }, [refresh]);
 
   useEffect(() => {
-    if (page !== "planner" && page !== "home") return;
+    if (page !== "plugin/" + data?.calendar?.id && page !== "home") return;
     const timer = setInterval(refresh, 60_000);
     return () => clearInterval(timer);
-  }, [page, refresh]);
+  }, [page, refresh, data?.calendar?.id]);
 
   useEffect(() => {
     if (!notice) return;
@@ -143,8 +143,9 @@ export function useModel() {
     requestAnimationFrame(() => input.current?.focus());
   }
 
-  function openPlan(item?: Entry) {
-    navigate("planner");
+  function openPlan(item?: CalendarItem) {
+    if (!data?.calendar) return;
+    navigate(`plugin/${data.calendar.id}`);
     setPlanDay(item?.day ?? "");
     setPlanView(item && !item.day ? "To-dos" : "Day");
     setPlanFocus(item);
@@ -173,17 +174,6 @@ export function useModel() {
       lock.current = false;
       setBusy(false);
     }
-  }
-
-  async function toggleTask(item: Entry, reverting = false) {
-    let updated: Entry | undefined;
-    const saved = await change(async () => {
-      updated = await window.alrai.plan({
-        command: "done", id: item.id, version: item.version, occurrence: item.day, done: !item.done,
-      });
-    });
-    if (saved) setNotice(reverting ? "Change undone." : item.done ? "To-do reopened." : "To-do completed.",
-      reverting ? undefined : updated);
   }
 
   const draft = drafts[session] ?? "";
@@ -252,7 +242,7 @@ export function useModel() {
     return data?.facts.find(f => "memory:" + f.id === address)?.text ?? "Missing link";
   }
 
-  return { toggleTask, undo: notice?.undo,
+  return { undo: notice?.undo,
     reminders, dismissReminder: async () => {
       const token = reminders[0]?.token;
       if (!token) return;
