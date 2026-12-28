@@ -72,6 +72,7 @@ export function needsDirection(f: Transfer): f is Transfer & { kind: 'event', am
 }
 
 const duplicateQuestion = 'Is this the same '
+const paymentRemoved = 'That payment was removed. To save it again, send the correct amount, currency, date and who paid whom.'
 function notice(turn: Turn, line: string) {
   turn.notice = turn.notice ? turn.notice + '\n' + line : line
 }
@@ -391,10 +392,14 @@ export class Memory {
   // should still ask for approval when the conversation is displayed.
   visibleTurns(session: string, pending = this.suggestions()) {
     const history = turns(this.home, session, this.warn)
+    const removed = this.db.prepare(`SELECT s.turn FROM suggestions s JOIN facts f ON f.id=s.fact
+      WHERE s.source=? AND s.status='rejected' AND f.kind='payment' AND f.id IN (${rejected})`).all('chat:' + session)
+    const dismissed = new Set(removed.map(s => s.turn))
     for (const turn of history) {
       if (typeof turn.notice === 'string' && turn.notice.startsWith(waiting)) {
         turn.notice = approvalNotice(pending.filter(s => s.turn === turn.id))
       }
+      if (dismissed.has(turn.id)) notice(turn, paymentRemoved)
     }
     return history
   }
@@ -593,9 +598,16 @@ export class Memory {
         }
         continue
       }
-      const echo = notes.facts.findIndex(f => f.kind === 'payment' && f.action !== 'remove' &&
-        (f.replaces === s.fact || !f.replaces && f.person === prior.person) &&
-        (!f.when || f.validFrom === day) && sameReceipt(prior, f, day))
+      const echo = notes.facts.findIndex(f => {
+        if (f.kind !== 'payment' || f.action === 'remove' || f.when && f.validFrom !== day) return false
+        // The confirmation may also label the very same transfer as a
+        // settlement of its debt. Only the question can create that payment.
+        if (choice === 'new' && s.status === 'unclear' && choices.length === 1 && notes.facts.length === 1 &&
+            f.intent === 'new' && f.person && f.person === prior.person && f.validFrom === day &&
+            f.amount === prior.amount && f.flow === prior.flow && f.currency === prior.currency &&
+            f.replaces && this.db.prepare("SELECT 1 FROM facts WHERE id=? AND kind='unpaid' AND person=?").get(f.replaces, f.person)) return true
+        return (f.replaces === s.fact || !f.replaces && f.person === prior.person) && sameReceipt(prior, f, day)
+      })
       if (echo !== -1) notes.facts.splice(echo, 1)
       if (choice === 'new') {
         const next = this.separatePayment(s, turn)

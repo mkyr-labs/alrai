@@ -4384,3 +4384,60 @@ replay('Lucía prices across the new year', 6, async (t, check) => {
   both(check, '143 January across year boundary', await price(nov(8), '¿Cuánto cobro por una sesión de coaching a partir de enero?',
     'sesión de coaching', 'es'), s => includes('70', 'sesión')(s) && !s.includes('Coaching session'))
 })
+
+// The shorter live replay also returned quantity as a phrase and
+// attached a confirmation to the debt rather than to the payment.
+replay('Lucía live variations on payment evidence', 7, async (t, check) => {
+  const { page, send, accept, memory } = trial(t)
+  page('profile', 'Main currency: EUR')
+  const jon = '2 sessions at 60 for Jon, paid three days ago'
+  const carla = 'Carla Vidal bought 5 sessions at 60 with 10% off, 270 total, paid last Friday'
+  for (const [q, name, kind, when, quantity, total, day, amount] of [
+    [jon, 'Jon', 'income', 'three days ago', '2 sessions', '', oct(26), '12000'],
+    [carla, 'Carla Vidal', 'sale', 'last Friday', '', '270', oct(29), '27000']
+  ] as const) {
+    await send(q === jon ? oct(29) : nov(1), q, [fact(q, '', name, kind, when, {
+      action: q === jon ? 'keep' : 'new', quantity, unit_price: '60', total, about: 'map:finance/income' })])
+    const paid = memory.facts().find(f => f.person === name)
+    check(name, paid?.amount === amount && localDay(paid.validFrom) === day && memory.suggestions().length === 1, paid)
+    accept()
+  }
+  const expense = 'le pagué a Pablo Ruiz 350 por el rodaje'
+  await send(oct(28), 'ayer ' + expense, [fact(expense, '350', 'Pablo Ruiz', 'expense', 'yesterday', { action: 'new' })],
+    { language: 'es' })
+  check('30 omitted day prefix', memory.suggestions()[0]?.afterText.startsWith(oct(27)) === true)
+  accept()
+  const debt = 'Kinetic owes me 1,800 for the reel series, not paid yet'
+  await send(oct(26), debt, [fact(debt, '1800', 'Kinetic', 'unpaid', '', { about: 'map:finance/income' })])
+  accept()
+  const part = 'Kinetic paid 900 today, half the reels'
+  await send(oct(30), part, [fact(part, '900', 'Kinetic', 'income', 'today', { action: 'partial' })])
+  accept()
+  const receipt = (q: string, action: string) => (k: Known[]) => [fact(q, '900', 'Kinetic', 'income', nov(2), {
+    action, replaces: k.find(f => f.kind === 'unpaid')!.id })]
+  const last = 'Kinetic paid the other 900, so the reels are all paid'
+  await send(nov(2), last, receipt(last, 'sale-then-payment'))
+  const more = 'Kinetic paid 900 more'
+  await send(nov(2), 'a new payment, the other half. ' + more, receipt(more, 'new'), { confirmation: 'new' })
+  check('79 exactly two halves', memory.suggestions().length === 1 &&
+    memory.facts().filter(f => f.flow && f.person === 'Kinetic').length === 2, memory.suggestions())
+  accept()
+  const rejected = trial(t)
+  await rejected.send(oct(30), part, [fact(part, '900', 'Kinetic')])
+  rejected.memory.decide(rejected.memory.suggestions()[0]!.id, 'reject')
+  check('rejection explains removal and recovery', !rejected.memory.facts().length &&
+    includes('removed', 'amount', 'currency', 'date')(rejected.memory.visibleTurns('work').at(-1)?.notice ?? ''))
+  for (const [promise, name, price, payment, amount] of [
+    ['Sunday Club confirmed the reel, 900, they pay in a week', 'Sunday Club', '900', 'Sunday Club paid the reel 900 today', '900'],
+    ['I have an unpaid membership estimate of 520.', '', '520', 'membership payout came in, 497', '497']
+  ] as const) {
+    await send(nov(4), promise, [fact(promise, price, name, 'unpaid', '', { about: 'map:finance/income', key: promise })])
+    accept()
+    await send(nov(5), payment, k => [fact(payment, amount, name, 'income', '', { action: 'correction',
+      replaces: k.find(f => f.kind === 'unpaid' && f.text.includes(price))!.id })],
+      { type: 'correction', scope: 'topic', subject: name || 'membership', matches: ['1'] })
+    check('settled ' + promise, memory.suggestions()[0]?.action === 'change' &&
+      memory.facts().some(f => f.kind === 'payment' && f.amount === amount + '00' && f.currency === 'EUR' && f.text.includes(payment.split(' ')[0]!)), memory.suggestions())
+    accept()
+  }
+})

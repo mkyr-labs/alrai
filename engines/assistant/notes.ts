@@ -144,6 +144,13 @@ export function parseNotes(data: Partial<Query> & {
   // Use the amount roles, even when a completed sale was labelled income.
   // ground still requires the count, unit price and arithmetic in the quote.
   for (const f of data.facts) {
+    if ((f.kind === 'income' || f.kind === 'sale') && f.unit_price && !/^\d+$/.test(line(f.quantity))) {
+      // The count can arrive as a phrase ("2 sessions") or be omitted.
+      // Only recover it from an explicit count-at-price construction.
+      const count = line(f.quote).match(/(?:^|\s)(\d{1,9})\s+[\p{L} -]+?\s+at\s+[€£$]?(\d+(?:[.,]\d+)*)/iu)
+      if (count && minor(count[2]!) === minor(line(f.unit_price)) &&
+          (!f.quantity || quoted(line(f.quote), line(f.quantity)) || line(f.quantity).startsWith(count[1]! + ' '))) f.quantity = count[1]
+    }
     if (f.kind === 'income' && f.quantity && f.unit_price && !f.replaces && f.action !== 'correction') {
       f.kind = 'sale'
       if (!f.total && statedAmount(line(f.quote), line(f.amount)) === f.amount && f.amount !== f.unit_price) f.total = f.amount
@@ -510,18 +517,17 @@ export function parseNotes(data: Partial<Query> & {
         checked.action = 'change'
       }
     }
-    if (checked?.replaces && checked.flow === 'income' && !checked.person && data.scope === 'topic' &&
-        query.matches?.includes(checked.replaces) && quoted(quote, subject)) checked.settlementSubject = subject
-    if (checked?.kind === 'payment' && checked.flow === 'income' && !checked.person && !checked.replaces &&
+    if (checked?.kind === 'payment' && checked.flow === 'income' && !checked.person &&
         data.scope === 'topic' && quoted(quote, subject)) {
       // A payerless estimate and its payout can share a unique named
       // topic even when the provider did not select the estimate ID.
       const topic = itemWords(subject)[0]
       const open = topic && topic.length >= 5 && (input.unpaid ?? []).filter(old =>
         !old.person && old.about.endsWith('/income') && itemWords(old.text).includes(topic))
-      if (open && open.length === 1) {
+      if (checked.replaces && query.matches?.includes(checked.replaces)) checked.settlementSubject = subject
+      if (open && open.length === 1 && (!checked.replaces || checked.replaces === open[0]!.id)) {
         checked.replaces = open[0]!.id
-        checked.settlementSubject = topic
+        checked.settlementSubject ||= topic
       }
     }
     if (checked?.kind === 'payment' && checked.person && checked.amount && shared.length > 1) {

@@ -294,7 +294,8 @@ function duration(text: string) {
 // Legacy agreements and member edits may have only the approved text.
 // Don't infer an amount from a date, percentage or competing figures.
 export function debtTerms(f: Pick<Fact, 'text' | 'amount' | 'currency'>) {
-  if (duration(f.text)) return
+  // A delay before a one-off payment ("in a week") isn't a billing unit.
+  if (duration(f.text.replace(/\bin (?:a|an) \p{L}+\b/giu, ''))) return
   const body = f.text.replace(/\b\d{4}-\d\d-\d\d\b/g, '')
   const codes = currencies(body)
   if (codes.length > 1) return
@@ -533,7 +534,10 @@ function basis(line: string, query: Query) {
 
 function rateLabel(f: Fact, query: Query, currency: string) {
   const line = statements(measureText(f, currency)).find(p => sameAmount(f, p.source))?.source ?? f.text
-  const subject = f.person || (query.scope !== 'all' && query.subject) || label(f.about).split(' → ').at(-1)
+  const heading = query.scope === 'all' && line.match(/^([\p{L} -]+?)\s+[£€$]?\d/u)?.[1]
+  const subject = f.person || (query.scope !== 'all' && query.subject) ||
+    (heading && itemWords(heading).join(' ') === itemWords(f.key.replaceAll('_', ' ')).join(' ') && heading) ||
+    label(f.about).split(' → ').at(-1)
   const amount = display(f.amount!, f.currency || currency)
   return { text: line, answer: subject + ' — ' + amount + basis(line, query) }
 }

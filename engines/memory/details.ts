@@ -325,11 +325,14 @@ export function ground(item: Observation, input: Source) {
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
     // Some labels end the quote at the amount. Include the trailing
     // date clause if it is the only other information on this receipt.
-    const rest = source.slice(source.toLowerCase().indexOf(receipt.toLowerCase()) + receipt.length)
+    const offset = source.toLowerCase().indexOf(receipt.toLowerCase())
+    const prefix = !when && input.singlePayment && input.singleFact && offset > 0 &&
+      dayReply(source.slice(0, offset).trim().replace(/,$/, ''), at)
+    const rest = source.slice(offset + receipt.length)
     const suffix = !when && input.singlePayment && input.singleFact && source.includes(receipt) && rest.trim() &&
       dayReply(rest.replace(/^[\s,]+/, ''), at)
     const datedText = (input.shared ?? []).reduce((s, name) => withoutParty(s, name),
-      withoutParty(suffix ? receipt + rest : receipt, item.person || transfer?.person))
+      withoutParty(prefix ? source.slice(0, offset) + receipt : suffix ? receipt + rest : receipt, item.person || transfer?.person))
     const day = completing ? oldDay : outside ? '' : paymentDay(when, datedText, at, item.amount ? fallback : '', start, input.language)
     if (!item.amount) {
       // Keep the dated statement in memory while waiting for the amount.
@@ -532,7 +535,12 @@ export function ground(item: Observation, input: Source) {
     }
     // A proposed debt link is not a correction. The store checks the
     // finished amount against the open debt and the other receipts in this turn.
-    if (request && item.kind === 'payment' && !transfer) item.replaces = request.id
+    if (request && item.kind === 'payment' && !transfer) {
+      item.replaces = request.id
+      // Receiving an estimate is a new payment even if the provider
+      // calls the difference between expected and actual a correction.
+      if (item.intent === 'correction') item.intent = 'new'
+    }
     if (input.returned) item.amount = String(-BigInt(item.amount))
     if (item.kind === 'payment' && item.validFrom && item.flow === 'expense' && item.action === 'add' && item.person &&
         ambiguousPayer(input.singleFact ? message : item.quote, stated ?? item.person)) {
