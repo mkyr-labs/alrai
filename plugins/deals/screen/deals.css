@@ -144,6 +144,9 @@
 .dl-event button:last-child:hover:enabled, .dl-delete:enabled, .dl-delete:hover:enabled { color:var(--cord); }
 .dl-removed { padding:14px 0; border-bottom:1px solid var(--line); }
 .dl-removed div { min-width:0; display:grid; gap:4px; overflow-wrap:anywhere; }
+.dl-trash-actions { display:flex; gap:8px; }
+.dl-trash-actions button:focus-visible { outline-offset:-2px; }
+@container (max-width: 500px) { .dl-trash-actions { flex-direction:column; } }
 .dl-removed b { font-weight:600; font-size:13px; }
 .dl-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
 .dl-find { display:flex; align-items:end; gap:12px; }

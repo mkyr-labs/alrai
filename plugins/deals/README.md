@@ -42,6 +42,7 @@ alrai deals export
 - Run `edit DEAL --title "New title"`, `edit DEAL --value 1800.00 --currency USD` or `edit DEAL --deliver-by 2027-02-10 --payment-due clear`. Dates also accept `--follow-up`.
 - Use the `version` from a JSON result with `--version NUMBER` when editing from a previous read. A stale change is refused. Direct CLI commands without a version act on the current record in one transaction. The connector requires the version for edits, moves and deletions. A restore request needs only the ID and saves the current version for approval.
 - Use `delete ID --confirm` for a deal or timeline entry. Move active deals to the trash before using `client-delete CLIENT --confirm`. The timeline stays attached to the client and returns when you restore the client. Run `trash` to see removed records, then `restore ID` to bring one back. Restore the client before separately removed deals or interactions.
+- **Delete forever** in Trash or `alrai deals purge ID --yes` permanently removes one record. Removing a client also deletes their timeline, follow-ups and trashed deals. Removing a deal deletes its follow-up and keeps the client’s timeline.
 
 ## Storage and privacy
 

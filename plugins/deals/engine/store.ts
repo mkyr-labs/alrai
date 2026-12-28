@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
-import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
+import { database, DatabaseLogError, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import { displayDate } from '@alrai/kit/day'
 import {
   amount, clientFields, closed, date, DealsError, decimal, dueRows, duplicateGroups, matchName, pipeline, price, stage, text,
@@ -13,7 +13,7 @@ type Choice = ClientRow & { clue?: string }
 const choiceName = (c: Choice) => c.clue ? c.name + ' · ' + c.clue : c.name
 const startsWithName = (c: ClientRow, name: string) => (matchName(c.name) + ' ').startsWith(name + ' ')
 
-export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store) => T) {
+export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store) => T, purge = false) {
   let db: DatabaseSync | undefined
   try {
     const at = now(home)
@@ -49,9 +49,9 @@ export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store
         CREATE TABLE IF NOT EXISTS preferences(key TEXT PRIMARY KEY, value TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, proposal TEXT NOT NULL);`)
       return run(new Store(home, writer, at))
-    })
+    }, purge)
   } catch (error) {
-    if (error instanceof DealsError) throw error
+    if (error instanceof DealsError || error instanceof DatabaseLogError) throw error
     throw new DealsError('Deals & clients could not finish. Check your data folder and clock, then try again.')
   } finally { db?.close() }
 }
@@ -285,7 +285,8 @@ class Store {
   }
 
   trash() {
-    const clients = this.rows<Client & { latest: string }>(`SELECT *,${this.clientDate()},
+    const clients = this.rows<Client & { latest: string, dealCount: number }>(`SELECT *,${this.clientDate()},
+      (SELECT count(*) FROM deals WHERE client=clients.id) AS dealCount,
       (SELECT title FROM deals WHERE client=clients.id ORDER BY rowid DESC LIMIT 1) AS latest
       FROM clients WHERE deletedAt IS NOT NULL`)
     const deals = this.rows<DealRow>(`SELECT d.*,c.name AS clientName FROM deals d JOIN clients c ON c.id=d.client
@@ -293,6 +294,30 @@ class Store {
     const notes = this.rows<Interaction & { clientName: string }>(`SELECT i.*,c.name AS clientName FROM interactions i
       JOIN clients c ON c.id=i.client WHERE i.deletedAt IS NOT NULL`)
     return [...clients, ...deals, ...notes].sort((a, b) => b.deletedAt!.localeCompare(a.deletedAt!))
+  }
+
+  purge(key: string, version?: number, dealCount?: number) {
+    const source = table(key)
+    const row = this.rows<Entry>('SELECT * FROM ' + source + ' WHERE id=?', key)[0]
+    if (!row?.deletedAt) throw new DealsError('Move it to Trash first.')
+    checkVersion(row, version)
+    if (source === 'clients') {
+      // The write transaction protects this count and the entire cascade.
+      if (this.hasDeals(key)) throw new DealsError('Move the active deals to Trash first.')
+      const count = this.db.prepare('SELECT count(*) AS total FROM deals WHERE client=?').get(key)!.total
+      if (dealCount !== undefined && count !== dealCount)
+        throw new DealsError('The deals in Trash changed. Cancel and review this client again.')
+      this.db.prepare(`DELETE FROM requests WHERE json_extract(proposal,'$.change.client')=?
+        OR json_extract(proposal,'$.change.id') IN (SELECT id FROM deals WHERE client=?
+          UNION ALL SELECT id FROM interactions WHERE client=?)`).run(key, key, key)
+      this.db.prepare('DELETE FROM client_followups WHERE client=?').run(key)
+      // Interactions belong to the client, never to an individual deal.
+      this.db.prepare('DELETE FROM interactions WHERE client=?').run(key)
+      this.db.prepare('DELETE FROM deals WHERE client=? AND deletedAt IS NOT NULL').run(key)
+    }
+    this.db.prepare("DELETE FROM requests WHERE json_extract(proposal,'$.change.id')=?").run(key)
+    this.db.prepare('DELETE FROM ' + source + ' WHERE id=? AND deletedAt IS NOT NULL').run(key)
+    return { purged: key }
   }
 
   private record(key: string, deleted = false) {

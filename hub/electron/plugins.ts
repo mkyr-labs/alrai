@@ -126,6 +126,7 @@ export function discover(home: string, manifests: Record<string, Manifest>,
   });
 
   async function tool(plugin: string, command: string, args: Args, session: string, turn: string) {
+    if (command === "purge") throw new Error("I can’t delete items for good in chat. Only you can do that in Trash.");
     const spec = catalog.find(c => c.plugin === plugin && c.command === command);
     if (!spec) throw new Error("That command isn’t available in chat.");
     const run = bind(plugin);

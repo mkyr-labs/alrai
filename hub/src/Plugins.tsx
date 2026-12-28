@@ -1,6 +1,6 @@
 import { Component, useEffect, useLayoutEffect, useMemo, useState, type ComponentType, type ReactNode } from "react";
 import type { Snapshot } from "../shared";
-import type { Hub } from "./model";
+import { errorText, type Hub } from "./model";
 import { Editor } from "./Review";
 
 type Plugin = Snapshot["plugins"][number];
@@ -48,8 +48,10 @@ function onDemand<T extends object>(load: () => Promise<Module<T>>) {
 function components<T extends object>(files: Record<string, () => Promise<Module<T>>>) {
   return new Map(Object.entries(files).map(([file, load]) => [file.split("/").at(-3), onDemand(load)]));
 }
+type Purge = { id: string; title: string; related?: string; detail?: string; purge(): Promise<unknown>; removed?(): void };
 type View = { setView(label: string): void };
-const screens = components(import.meta.glob<Module<Props & View>>("../../plugins/*/screen/index.tsx"));
+type Trash = { confirmPurge(item: Purge): void; focusAfterTrash(id: string): () => void };
+const screens = components(import.meta.glob<Module<Props & View & Trash>>("../../plugins/*/screen/index.tsx"));
 const reviews = components(import.meta.glob<Module<Props & { item: Pending["item"] }>>("../../plugins/*/screen/Review.tsx"));
 
 // A failed lazy import or screen render must leave the rest of the hub usable.
@@ -67,6 +69,42 @@ class PluginBoundary extends Component<{ name: string; children: ReactNode }> {
 
 export function PluginScreen({ hub, plugin, setView }: { hub: Hub; plugin: Plugin } & View) {
   const props = usePlugin(hub, plugin.id);
+  const [removal, confirmPurge] = useState<Purge>();
+  const [focus, setFocus] = useState<{ id: string; index: number; next?: string }>();
+  function focusAfterTrash(id: string) {
+    const buttons = document.querySelectorAll<HTMLElement>(".workspace [data-purge]");
+    const index = Array.from(buttons).findIndex(button => button.dataset.purge === id);
+    // Removing the only row on the last page brings back the previous page.
+    const position = buttons.length === 1 ? -1 : Math.max(0, index);
+    const next = buttons[index + 1]?.dataset.purge;
+    return () => setFocus({ id, index: position, next });
+  }
+  useLayoutEffect(() => {
+    if (!focus || removal || hub.busy) return;
+    // A virtual list can reuse the same button for a different item on refresh.
+    const { id, index, next } = focus;
+    const root = document.querySelector(".workspace")!;
+    function move() {
+      const buttons = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-purge]"));
+      if (buttons.some(button => button.dataset.purge === id)) return;
+      const target = buttons.find(button => button.dataset.purge === next) ??
+        buttons.at(Math.min(index, buttons.length - 1)) ?? root.querySelector<HTMLElement>("[data-trash-empty]");
+      if (!target || target.matches(":disabled")) return;
+      target.focus();
+      setFocus(undefined);
+    }
+    const observer = new MutationObserver(move);
+    observer.observe(root, { subtree: true, childList: true, attributeFilter: ["data-purge", "disabled"] });
+    const cancel = () => setFocus(undefined);
+    window.addEventListener("pointerdown", cancel);
+    window.addEventListener("keydown", cancel);
+    move();
+    return () => {
+      observer.disconnect();
+      window.removeEventListener("pointerdown", cancel);
+      window.removeEventListener("keydown", cancel);
+    };
+  }, [focus, removal, hub.busy]);
   useLayoutEffect(() => () => setView(""), [setView]);
   const Screen = screens.get(plugin.id);
   if (!Screen) return <section className="card placeholder">Couldn’t open {plugin.name}.</section>;
@@ -74,7 +112,32 @@ export function PluginScreen({ hub, plugin, setView }: { hub: Hub; plugin: Plugi
     <p>{hub.data.planError}</p><button className="btn" onClick={hub.refresh}>Try again</button>
   </section>;
   return <PluginBoundary name={plugin.name}>
-    <Screen key={hub.pluginTarget?.key} name={plugin.name} props={{ ...props, setView, target: hub.pluginTarget?.id }} />
+    <Screen key={hub.pluginTarget?.key} name={plugin.name} props={{ ...props, setView, confirmPurge, focusAfterTrash, target: hub.pluginTarget?.id }} />
+    {removal && <Editor title="Delete forever?" submit="Delete forever" danger disabled={hub.busy}
+      close={() => confirmPurge(undefined)} save={async () => {
+        const focusNext = focusAfterTrash(removal.id);
+        let error = "Wait for the current change to finish.";
+        let info: string | undefined;
+        const changed = await hub.change(async () => {
+          try { await removal.purge(); }
+          catch (e) {
+            // The row may already have left Trash in another window. Finish
+            // the same refresh before closing, without offering a second try.
+            const message = errorText(e);
+            if (message === "Move it to Trash first.") info = "This item is no longer in Trash.";
+            else if (message.startsWith("Item deleted.")) info = message;
+            else throw e;
+          }
+        }, "", message => { error = message; });
+        if (!changed) throw new Error(error);
+        removal.removed?.();
+        if (info) hub.setInfo(info);
+        else hub.setNotice("Deleted for good.");
+        focusNext();
+      }}>
+      <p>“{removal.title}”{removal.related} will be removed for good. This can't be undone.</p>
+      {removal.detail && <p>{removal.detail}</p>}
+    </Editor>}
   </PluginBoundary>;
 }
 

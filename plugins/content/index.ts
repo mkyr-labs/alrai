@@ -5,10 +5,12 @@ import { list, readContent, withContent } from './engine/store.ts'
 
 export type * from './content.ts'
 export { manifest }
-type Input = Change | List | CalendarQuery | { command: 'script' | 'approve' | 'cancel', id: string }
+type Purge = { command: 'purge', id: string, version?: number }
+type Input = Change | Purge | List | CalendarQuery | { command: 'script' | 'approve' | 'cancel', id: string }
   | { command: 'script-history', id: string, version?: number }
   | { command: 'pending' | 'platforms' } | { command: 'propose', change: Change }
 
+export function content(home: string, input: Purge): { purged: string }
 export function content(home: string, input: List): Piece[]
 export function content(home: string, input: { command: 'platforms' }): string[]
 export function content(home: string, input: CalendarQuery): Calendar
@@ -34,7 +36,12 @@ export function content(home: string, input: Input) {
       return input.command === 'script-history' ? store.history(piece, input.version) : store.script(piece)
     })
     case 'pending': return readContent(home, store => store?.pending() ?? [])
-    case 'propose': return withContent(home, store => store.propose(input.change))
+    case 'purge': return withContent(home, store => store.purge(input.id, input.version), true)
+    case 'propose': {
+      const spec = manifest.commands[input.change.command]
+      if (!spec?.tool || !spec.requiresApproval) throw new Error('Choose a Content Studio change for approval.')
+      return withContent(home, store => store.propose(input.change))
+    }
     case 'cancel': return withContent(home, store => {
       store.take(input.id)
       return { cancelled: input.id }

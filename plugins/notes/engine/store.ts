@@ -1,8 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, pathIn, save, transaction } from '@alrai/kit'
-import { folder, label, NoteChanged, open, plainLines, readMarkdown, summary, unreadable, type Change, type Summary, type prepare } from './markdown.ts'
+import { filename, folder, label, NoteChanged, open, plainLines, readMarkdown, summary, unreadable, type Change, type Summary, type prepare } from './markdown.ts'
 
 export type Filters = { tag?: string, pinned?: boolean, archived?: boolean, trash?: boolean }
 type DB = ReturnType<typeof database>
@@ -11,7 +11,7 @@ const file = 'notes/notes.sqlite'
 
 // Serialize the version check and file change across local clients. Nothing
 // in the index supplies a file path for a read or write.
-export function withNotes<T>(home: string, run: (db: DB) => T) {
+export function withNotes<T>(home: string, run: (db: DB) => T, purge = false) {
   const db = database(home, file)
   try {
     // On first use, build and fill the index in one commit.
@@ -22,7 +22,7 @@ export function withNotes<T>(home: string, run: (db: DB) => T) {
         CREATE INDEX IF NOT EXISTS newest ON notes(trash, sortKey DESC);
         CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, summary TEXT, proposal TEXT);`)
       return run(db)
-    })
+    }, purge)
   } finally { db.close() }
 }
 
@@ -177,6 +177,23 @@ export function list(home: string, db: DB | undefined, filters: Filters, query?:
     .filter(note => (archived === undefined || note.archived === archived)
       && (filters.pinned === undefined || note.pinned === filters.pinned)
       && (tag === undefined || note.tags.some(t => t.toLowerCase() === tag)))
+}
+
+export function purge(home: string, db: DB, key: string, version?: string) {
+  const file = filename(key, true)
+  const path = pathIn(home, file)
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error('Move it to Trash first.')
+  // The index and requests use exact filenames, even on case-insensitive disks.
+  if (!readdirSync(pathIn(home, folder(true))).includes(key + '.md')) throw new Error('Use the exact note ID from Trash.')
+  if (version !== undefined && open(home, key, true).note.version !== version) throw new NoteChanged()
+  // A manual move can leave a stale active index entry. Preserve a same-name live note.
+  const active = filename(key, false)
+  const live = existsSync(pathIn(home, active))
+  db.prepare('DELETE FROM notes WHERE file=? OR file=?').run(file, live ? null : active)
+  db.prepare(`DELETE FROM requests WHERE json_extract(proposal,'$.id')=?
+    AND (?=0 OR json_extract(proposal,'$.command')='restore')`).run(key, Number(live))
+  unlinkSync(path)
+  return { purged: key }
 }
 
 export function apply(home: string, db: DB, { before, note, raw }: ReturnType<typeof prepare>) {

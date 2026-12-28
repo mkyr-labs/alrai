@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -20,6 +21,45 @@ function fixture(t: TestContext) {
   })
   return home
 }
+
+test('only confirmed Trash purges remove the note, search index and queued restore', async t => {
+  const home = fixture(t)
+  const { id } = notes(home, { command: 'add', title: 'Sponsor call' })
+  const purge = (...flags: string[]) => run(['notes', 'purge', id, ...flags])
+  await assert.rejects(purge('--yes'), /Move it to Trash first/)
+  const trashed = notes(home, { command: 'delete', id })
+  notes(home, { command: 'list', trash: true })
+  const restore = { command: 'restore', id, version: trashed.version } as const
+  const request = notes(home, { command: 'propose', change: restore })
+  await assert.rejects(purge(), /--yes/)
+  assert.equal(await purge('--yes'), 'Deleted for good.')
+  assert.equal(existsSync(join(home, trashed.file)), false)
+  const db = new DatabaseSync(join(home, 'notes/notes.sqlite'), { readOnly: true })
+  try { assert.equal(db.prepare('SELECT 1 FROM notes WHERE file=?').get(trashed.file), undefined) }
+  finally { db.close() }
+  assert.deepEqual(notes(home, { command: 'search', query: 'Sponsor', trash: true }), [])
+  assert.throws(() => notes(home, restore))
+  assert.throws(() => notes(home, { command: 'approve', id: request.id }))
+})
+
+test('purge clears deleted text from SQLite and its log even with a second connection open', t => {
+  const home = fixture(t)
+  const title = 'private-4fe186c9-8aac-4213-a92a-32aab1b520ad'
+  const { id } = notes(home, { command: 'add', title })
+  const file = join(home, 'notes/notes.sqlite')
+  const containsTitle = (suffix = '') => existsSync(file + suffix) && readFileSync(file + suffix).includes(title)
+  const db = new DatabaseSync(file)
+  try {
+    notes(home, { command: 'list' })
+    assert(containsTitle())
+    db.exec('PRAGMA journal_mode=WAL; SELECT count(*) FROM notes')
+    notes(home, { command: 'delete', id })
+    notes(home, { command: 'list', trash: true })
+    assert(containsTitle('-wal'))
+    notes(home, { command: 'purge', id })
+    for (const suffix of ['', '-wal', '-journal']) assert.equal(containsTitle(suffix), false, file + suffix)
+  } finally { db.close() }
+})
 
 test('list and search pick up a hand edit and rebuild the same notes from Markdown', async t => {
   const home = fixture(t)

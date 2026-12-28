@@ -173,7 +173,7 @@
       }, "required": ["client", "note"]
     },
     "client-delete": {
-      "description": "Move a client and their timeline to the trash. Move active deals to the trash first.",
+      "description": "Move a client and their timeline to the trash. Move active deals to the trash first. For permanent deletion, explain that only the member can delete for good in Trash. Do not propose a change for that request.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": {"type": "string"},
@@ -181,12 +181,21 @@
       }, "required": ["id", "version"]
     },
     "delete": {
-      "description": "Move a deal or timeline entry to the trash.",
+      "description": "Move a deal or timeline entry to Trash. For permanent deletion, explain that only the member can delete for good in Trash. Do not propose a change for that request.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": {"type": "string"},
         "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."}
       }, "required": ["id", "version"]
+    },
+    "purge": {
+      "description": "Permanently remove a confirmed Trash record. A client includes all their deals, follow-ups and timeline.",
+      "tool": false, "requiresApproval": false,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "dealCount": { "type": "integer", "minimum": 0 }
+      }, "required": ["id"]
     },
     "restore": {
       "description": "Restore one item from the trash by ID. Restore the client first. If omitted, the current version is captured for approval.",

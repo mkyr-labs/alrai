@@ -9,6 +9,7 @@ alrai notes edit ID --version VERSION [--title "title"] [--text "full text"]
 alrai notes append ID "text" --version VERSION
 alrai notes tag ID "tag" [--remove] | pin ID [--undo] | archive ID [--undo]
 alrai notes delete ID --confirm | restore ID
+alrai notes purge ID --yes
 alrai notes pending | approve ID | cancel ID`
 
 function line(note: Note | Summary) {
@@ -86,6 +87,12 @@ export function runNotes(home: string, args: string[], json: boolean) {
       const { id, values } = parse({ confirm: flag, version: string }, 1)
       if (!values.confirm) throw new Error('Check the note and add --confirm to move it to the trash.')
       return output(notes(home, { command, id, version: values.version }))
+    }
+    case 'purge': {
+      const { id, values } = parse({ yes: flag }, 1)
+      if (!values.yes) throw new Error("Add --yes to delete forever. This can't be undone.")
+      const result = notes(home, { command, id })
+      return json ? JSON.stringify(result) : 'Deleted for good.'
     }
     case 'restore': {
       const { id, values } = parse({ version: string }, 1)

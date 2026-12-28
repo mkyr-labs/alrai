@@ -74,13 +74,19 @@
       "required": ["id", "version"]
     },
     "delete": {
-      "description": "Propose moving an entry to the trash.",
+      "description": "Move an entry to Trash. For permanent deletion, explain that only the member can delete for good in Trash. Do not propose a change for that request.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": { "type": "string", "description": "Entry ID from list" },
         "version": { "type": "integer", "minimum": 1 }
       },
       "required": ["id", "version"]
+    },
+    "purge": {
+      "description": "Permanently remove one confirmed item from Trash.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "id": { "type": "string" }, "version": { "type": "integer", "minimum": 1 } },
+      "required": ["id"]
     },
     "restore": {
       "description": "Propose restoring an entry from the trash.",

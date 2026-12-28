@@ -6,7 +6,7 @@ export type Fields = {
   kind: 'income' | 'spending' | 'refund' | 'transfer', status: 'planned' | 'done',
   category: string, party: string, note: string
 }
-export type Entry = Fields & { id: string, version: number, trashed: boolean }
+export type Entry = Fields & { id: string, version: number, trashed: boolean, fromImport?: boolean }
 export type Add = Pick<Fields, 'currency' | 'direction' | 'amount'> &
   Partial<Omit<Fields, 'currency' | 'direction' | 'amount' | 'amountMinor'>>
 export type Period = { month?: string, year?: string, from?: string, to?: string, soFar?: boolean }

@@ -17,6 +17,7 @@ alrai content schedule ID YYYY-MM-DD [--platform name]
 alrai content posted ID --link https://... [--day YYYY-MM-DD]
 alrai content calendar [--week|--month] [--day YYYY-MM-DD] [--platform name]
 alrai content delete ID --confirm | trash | restore ID
+alrai content purge ID --yes
 alrai content pending | approve ID | cancel ID
 Use --version NUMBER to check an idea or piece. For a script replacement, use the version from script ID --json.`
 
@@ -49,7 +50,7 @@ export function runContent(home: string, args: string[], json: boolean) {
   const flag = { type: 'boolean' } as const
   const { values, positionals } = parseArgs({ args: rest, allowPositionals: true, options: {
     title: string, tag: string, platform: string, format: string, stage: string, version: string, file: string, link: string,
-    day: string, week: flag, month: flag, confirm: flag,
+    day: string, week: flag, month: flag, confirm: flag, yes: flag,
   } })
   function check(count: number, ...flags: string[]) {
     if (positionals.length !== count || Object.keys(values).some(key => !flags.includes(key))) throw new Error(help)
@@ -124,6 +125,12 @@ export function runContent(home: string, args: string[], json: boolean) {
       if (json) return JSON.stringify(view)
       const lines = view.pieces.map(p => [p.day, p.platform, p.stage, p.title, p.link, p.id].filter(Boolean).join('  '))
       return view.from + ' to ' + view.to + '\n' + (lines.join('\n') || 'No planned or posted pieces.')
+    }
+    case 'purge': {
+      check(1, 'yes')
+      if (!values.yes) throw new Error("Add --yes to delete forever. This can't be undone.")
+      const removed = content(home, { command, id })
+      return json ? JSON.stringify(removed) : 'Deleted for good.'
     }
     case 'delete':
     case 'restore':

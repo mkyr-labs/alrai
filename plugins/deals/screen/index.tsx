@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "r
 import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import {
   amount, dueRows, openTotals, totalsByCurrency, type Change, type ClientDetail, type ClientRow,
-  type Entry, type Group, type Stage,
+  type Client, type DealRow, type Entry, type Group, type Interaction, type Stage,
 } from "../engine/fields";
 import { clientLabels, DealList, Icon, matches, Page, Search, Stages, title, type Actions } from "./Lists";
 import { Edit, target, type EditorComponent, type Form, type Save } from "./Edit";
@@ -17,8 +17,11 @@ export type ScreenProps = {
   refresh(): Promise<void>;
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
   setNotice(text: string, undo?: () => void): void;
+  focusAfterTrash(id: string): () => void;
+  confirmPurge(item: { id: string; title: string; related?: string; detail?: string; purge(): Promise<unknown> }): void;
   Editor: EditorComponent;
 };
+type Trashed = (Client & { latest: string; dealCount: number }) | DealRow | (Interaction & { clientName: string });
 type Data = { clients: ClientRow[]; groups: Group[]; currency: string };
 type Tab = "Pipeline" | "Clients" | "Follow-ups" | "Trash";
 
@@ -68,7 +71,7 @@ function Details({ client, actions, open }: { client: ClientDetail; actions: Act
   </>;
 }
 
-export default function Deals({ run, reveal, at, refreshCount, busy, refresh, change, setNotice, Editor, setView }:
+export default function Deals({ run, reveal, at, refreshCount, busy, refresh, change, setNotice, Editor, setView, confirmPurge, focusAfterTrash }:
   ScreenProps & { setView(label: string): void }) {
   const [tab, setTab] = useState<Tab>("Pipeline");
   useLayoutEffect(() => setView(tab), [tab, setView]);
@@ -78,7 +81,7 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
   const [query, search] = useState("");
   const [data, setData] = useState<Data>();
   const [detail, setDetail] = useState<ClientDetail>();
-  const [trash, setTrash] = useState<(Entry & { latest?: string; clientName?: string })[]>();
+  const [trash, setTrash] = useState<Trashed[]>();
   const [error, setError] = useState("");
   const [exportFolder, setExportFolder] = useState("");
   const [revision, reload] = useState(0);
@@ -93,7 +96,7 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
       .then(([directory, groups, removed]) => {
         if (!live) return;
         setData({ ...directory as Pick<Data, "clients" | "currency">, groups: groups as Group[] });
-        setTrash(removed as Entry[] | undefined);
+        setTrash(removed as Trashed[] | undefined);
         setError("");
       }).catch(() => { if (live) setError("Couldn’t load Deals & clients."); });
     return () => { live = false; };
@@ -107,6 +110,24 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
   }, [data, today]);
   const { clients, labels, deals, due } = lists;
   const trashLabels = useMemo(() => clientLabels(trash?.filter(row => "name" in row) ?? []), [trash]);
+  function removeForever(row: Trashed) {
+    if ("name" in row) {
+      const count = row.dealCount;
+      const deals = count + (count === 1 ? " deal" : " deals");
+      confirmPurge({
+        id: row.id, title: trashLabels.get(row.id) ?? row.name,
+        related: count ? ", its timeline, follow-ups and its " + deals : ", its timeline and follow-ups",
+        purge: () => run("purge", { ...target(row), dealCount: count }),
+      });
+    } else {
+      const note = "note" in row ? Array.from(row.note) : [];
+      confirmPurge({
+        id: row.id, title: "title" in row ? row.title : row.clientName + " · " + note.slice(0, 80).join("") + (note.length > 80 ? "…" : ""),
+        detail: "title" in row ? "Notes on " + row.clientName + "’s timeline stay." : undefined,
+        purge: () => run("purge", target(row)),
+      });
+    }
+  }
   const filtered = useMemo(() => query && tab === "Clients"
     ? clients.filter(c => matches(c.name, query)) : clients, [clients, query, tab]);
   const current = tab === "Clients" ? filtered.find(c => c.id === selected) ?? filtered[0] : undefined;
@@ -154,9 +175,11 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
     } else notice(message, undo?.(row));
   };
   async function apply(input: Change, message: string, undo?: (saved: Entry) => Change) {
+    const focusNext = input.command === "restore" ? focusAfterTrash(input.id) : undefined;
     let saved: Entry;
     if (await change(async () => { saved = await execute(input) as Entry; })) {
       retry();
+      focusNext?.();
       notice(message, undo?.(saved!));
     }
   }
@@ -213,9 +236,14 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
             <small>{["name" in row ? "Client" : "title" in row ? "Deal" : "Interaction",
               "name" in row ? row.email || row.latest || row.phone || (row.kind && title(row.kind)) : row.clientName,
               "Removed " + displayDate(localDay(row.deletedAt!), today)].filter(Boolean).join(" · ")}</small>
-          </div><button className="btn" disabled={busy} onClick={() => apply({ command: "restore", ...target(row) }, "Restored.",
-            restored => ({ command: "name" in restored ? "client-delete" : "delete", ...target(restored) }))}>Restore</button></div>)}</Page>
-          : <Empty heading="Trash is empty" hint="Removed clients, deals and interactions appear here." />}
+          </div>
+            <span className="dl-trash-actions">
+              <button className="btn" disabled={busy} onClick={() => apply({ command: "restore", ...target(row) }, "Restored.",
+                restored => ({ command: "name" in restored ? "client-delete" : "delete", ...target(restored) }))}>Restore</button>
+              <button className="btn" data-purge={row.id} disabled={busy} onClick={() => removeForever(row)}>Delete forever</button>
+            </span>
+          </div>)}</Page>
+          : <div className="empty"><strong tabIndex={-1} data-trash-empty>Trash is empty</strong>Removed clients, deals and interactions appear here.</div>}
       </div>
       : !clients.length ? <div className="dl-state">
         <Empty heading="Start with a client" hint="Add a person or company, then create a deal or set a follow-up.">

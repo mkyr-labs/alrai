@@ -50,6 +50,8 @@ alrai money list --trash
 alrai money restore ID --version 4
 ```
 
+**Delete forever** in Trash or `alrai money purge ID --yes` permanently removes the entry. Future imports no longer match that bank row against it.
+
 ## Bring in a bank CSV
 
 ```sh

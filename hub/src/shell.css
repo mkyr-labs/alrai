@@ -154,7 +154,8 @@
 .workspace ~ .toast.reminder { inset: auto 22px 24px auto; max-width: min(440px, 85vw); white-space: pre-line; }
 .workspace:is(.panel,.full) ~ .toast.reminder { bottom: 130px; }
 .toast.reminder b { color: var(--amber); }
-.toast svg { color: var(--green); }
+.toast .icon-check { color: var(--green); }
+.toast .icon-info { color: var(--muted); }
 .toast .btn { flex: none; }
 .toast[role=alert] { border-left: 3px solid var(--cord); }
 [role=alert] { color: var(--cord); }

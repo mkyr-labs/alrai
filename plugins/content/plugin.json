@@ -137,7 +137,7 @@
       "required": []
     },
     "delete": {
-      "description": "Move an idea or piece to the trash. Keep its script on disk.",
+      "description": "Move an idea or piece to Trash. Keep its script on disk. For permanent deletion, explain that only the member can delete for good in Trash. Do not propose a change for that request.",
       "tool": true, "requiresApproval": true,
       "arguments": { "id": { "type": "string" }, "version": { "type": "integer", "minimum": 1 } },
       "required": ["id", "version"]
@@ -146,6 +146,12 @@
       "description": "List ideas and pieces that can be restored.",
       "tool": true, "requiresApproval": false, "readOnly": true,
       "arguments": {}, "required": []
+    },
+    "purge": {
+      "description": "Permanently remove one confirmed item from Trash with its script and previous drafts.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "id": { "type": "string" }, "version": { "type": "integer", "minimum": 1 } },
+      "required": ["id"]
     },
     "restore": {
       "description": "Return an idea or piece from the trash to its previous stage.",

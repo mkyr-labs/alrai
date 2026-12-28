@@ -24,6 +24,7 @@ const paths = {
   updates: "M20 12a8 8 0 1 1-2.3-5.7M20 4v5h-5",
   code: "M8 9l-4 3 4 3M16 9l4 3-4 3",
   check: "M4 12l5 5L20 6",
+  info: "M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0 M12 11v5 M12 8h.01",
 };
 
 export type IconName = keyof typeof paths;

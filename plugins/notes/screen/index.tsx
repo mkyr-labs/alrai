@@ -13,6 +13,7 @@ export type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>;
   at: string; refreshCount: number; busy: boolean; Editor: EditorComponent;
   refresh(): Promise<void>;
+  confirmPurge(item: { id: string; title: string; purge(): Promise<unknown>; removed(): void }): void;
   setNotice(text: string): void;
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
 };
@@ -26,7 +27,7 @@ const empty = {
 };
 
 export default function Notes({ run, target, openLink, reveal: revealFile, at, refreshCount, refresh, change, busy,
-  setNotice, setView: setCrumb, Editor }: ScreenProps & { setView(label: string): void }) {
+  setNotice, setView: setCrumb, Editor, confirmPurge }: ScreenProps & { setView(label: string): void }) {
   const [view, setView] = useState<View>("Active");
   useLayoutEffect(() => setCrumb(view), [view, setCrumb]);
   const [query, setQuery] = useState("");
@@ -188,7 +189,7 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
   }
 
   type Action = "pin" | "archive" | "delete" | "restore";
-  async function act(command: Action, item: Note, undo = false) {
+  async function act(command: Action, item: Note | Summary, undo = false) {
     const args = { id: item.id, version: item.version,
       ...(command === "archive" && { archived: !item.archived }),
       ...(command === "pin" && { pinned: !item.pinned }) };
@@ -213,6 +214,22 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
       "Returned to active notes." : "Note archived.", delete: "Moved to trash.", restore: "Note restored." };
     const reverse = command === "delete" ? "restore" : command === "restore" ? "delete" : command;
     confirm(undo ? "Change undone." : messages[command], undo ? undefined : () => act(reverse, result, true));
+  }
+
+  function trashActions(item: Summary | Note, reader = false) {
+    return <>
+      <button className="btn" disabled={busy || !item.version} onClick={() => act("restore", item)}>Restore</button>
+      <button className="btn" data-purge={reader ? undefined : item.id} disabled={busy || !item.version} onClick={() => confirmPurge({
+        id: item.id, title: item.title,
+        purge: () => run("purge", { id: item.id, version: item.version }),
+        removed() {
+          showNotice(undefined);
+          const position = items.findIndex(row => row.id === item.id);
+          select((items[position + 1] ?? items[position - 1])?.id ?? "");
+          showDetail(false);
+        },
+      })}>Delete forever</button>
+    </>;
   }
 
   const filtered = !!(words || tag);
@@ -262,9 +279,9 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
           </div>
         </div>
         {listError ? retry : !items.length ? !loading && <div className="empty">
-          <strong>{heading}</strong>{hint}
+          <strong tabIndex={-1} data-trash-empty={trash || undefined}>{heading}</strong>{hint}
           {filtered && <button className="btn" onClick={() => browse(view)}>Clear filters</button>}
-        </div> : <List items={items} selected={index} today={today} choose={(i, open) => {
+        </div> : <List items={items} actions={trash ? trashActions : undefined} selected={index} today={today} choose={(i, open) => {
           select(items[i].id); showDetail(open);
         }} />}
       </aside>
@@ -278,8 +295,7 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
           <article>
             <div className="notes-actions">
               <span>{note.trash ? "In trash" : note.archived ? "Archived" : note.created && displayDate(localDay(note.created), today)}</span>
-              {note.trash ? <button className="btn" disabled={busy || !note.version} onClick={() => act("restore", note)}>
-                <Icon name="restore" /> Restore</button> : <>
+              {note.trash ? <div className="notes-trash-detail">{trashActions(note, true)}</div> : <>
                 <button className="icon-button" disabled={busy || !!note.problem} aria-pressed={note.pinned}
                   aria-label={note.pinned ? "Unpin" : "Pin"} title={note.pinned ? "Unpin" : "Pin"} onClick={() => act("pin", note)}><Icon name="pin" /></button>
                 <button className="icon-button" disabled={busy || !!note.problem} aria-label={note.archived ? "Unarchive" : "Archive"}
