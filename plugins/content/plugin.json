@@ -1,0 +1,154 @@
+{
+  "name": "Content Studio",
+  "id": "content",
+  "version": "0.1.0",
+  "reads": [],
+  "commands": {
+    "idea": {
+      "description": "Save a new content idea with an optional tag.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tag": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["title"]
+    },
+    "ideas": {
+      "description": "List undeveloped ideas, optionally for one tag.",
+      "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": { "tag": { "type": "string" } },
+      "required": []
+    },
+    "pieces": {
+      "description": "List developed pieces and their current versions. Filter by platform or stage.",
+      "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": {
+        "platform": { "type": "string" },
+        "stage": { "type": "string", "enum": ["scripting", "ready", "scheduled", "posted"] }
+      },
+      "required": []
+    },
+    "edit": {
+      "description": "Correct the title or tag of an idea or piece. For a developed piece you can also change the format or platform. Only include details to change.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+        "tag": { "type": "string", "maxLength": 50, "description": "Use an empty string to remove the tag" },
+        "format": { "type": "string", "enum": ["post", "short-video", "long-video", "thread"] },
+        "platform": { "type": "string", "minLength": 1, "maxLength": 50 }
+      },
+      "required": ["id", "version"]
+    },
+    "develop": {
+      "description": "Turn an idea into a piece. Start a Markdown script for it.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "format": { "type": "string", "enum": ["post", "short-video", "long-video", "thread"] },
+        "platform": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "version", "format", "platform"]
+    },
+    "script": {
+      "description": "Read the entire Markdown script and its current version for script-write.",
+      "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": { "id": { "type": "string" } },
+      "required": ["id"]
+    },
+    "script-write": {
+      "description": "Replace the entire script. Use the version returned by script and provide the complete Markdown text.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "string", "description": "Script version from the latest script read" },
+        "text": { "type": "string", "minLength": 1 }
+      },
+      "required": ["id", "version", "text"]
+    },
+    "stage": {
+      "description": "Move a piece to scripting or ready. This clears its planned day, posting day and published link. It never changes a live post.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "stage": { "type": "string", "enum": ["scripting", "ready"] }
+      },
+      "required": ["id", "version", "stage"]
+    },
+    "schedule": {
+      "description": "Plan a local day for a piece and optionally change its platform. Nothing will be published.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "day": { "type": "string", "format": "date", "description": "Local YYYY-MM-DD" },
+        "platform": { "type": "string", "maxLength": 50 }
+      },
+      "required": ["id", "version", "day"]
+    },
+    "posted": {
+      "description": "Record a published piece with its link and an optional posting day. Correct the day or link of a previous entry. Does not publish anything.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 },
+        "link": { "type": "string", "description": "Full http or https link. Required when first marking a piece as posted." },
+        "day": { "type": "string", "format": "date", "description": "Local YYYY-MM-DD, today or earlier. Defaults to the existing posting day or today." }
+      },
+      "required": ["id", "version"]
+    },
+    "calendar": {
+      "description": "Show planned and posted pieces by local day, optionally for one platform. Defaults to this Monday through Sunday.",
+      "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": {
+        "period": { "type": "string", "enum": ["week", "month"] },
+        "day": { "type": "string", "format": "date", "description": "Any local date in the week or month. Defaults to today." },
+        "platform": { "type": "string" }
+      },
+      "required": []
+    },
+    "delete": {
+      "description": "Move an idea or piece to the trash. Keep its script on disk.",
+      "tool": true, "requiresApproval": true,
+      "arguments": { "id": { "type": "string" }, "version": { "type": "integer", "minimum": 1 } },
+      "required": ["id", "version"]
+    },
+    "trash": {
+      "description": "List ideas and pieces that can be restored.",
+      "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
+    "restore": {
+      "description": "Return an idea or piece from the trash to its previous stage.",
+      "tool": true, "requiresApproval": true,
+      "arguments": { "id": { "type": "string" }, "version": { "type": "integer", "minimum": 1 } },
+      "required": ["id", "version"]
+    },
+    "propose": {
+      "description": "Queue a change for review without applying it.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "change": { "type": "object" } },
+      "required": ["change"]
+    },
+    "pending": {
+      "description": "Read changes waiting for approval.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
+    "approve": {
+      "description": "Apply the member's chosen request once.",
+      "tool": false, "requiresApproval": true,
+      "arguments": { "id": { "type": "string" } },
+      "required": ["id"]
+    },
+    "cancel": {
+      "description": "Discard the member's chosen request.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "id": { "type": "string" } },
+      "required": ["id"]
+    }
+  }
+}

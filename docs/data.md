@@ -38,6 +38,25 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 
 `alrai brief today` saves one local-day snapshot in `brief/YYYY-MM-DD.md`. The plugin keeps settings, pending requests, saved dates and linked memory fact IDs in `brief/brief.sqlite`. It reads other plugins through declared read-only commands. Memory supplies yesterday's facts and its pending count without refreshing the Map or index. Opening a brief removes forgotten facts from its Markdown. Later corrections or expiry leave the historical record intact. `alrai brief history` checks all saved pages. See [Daily brief](../plugins/brief/README.md).
 
+## Notes
+
+Notes keeps working documents separate from memory and the Map. Each UTF-8 file in `notes/*.md` holds its title, tags, creation time, pin and archive settings, and Markdown text. The filename without the extension is its ID. A hand edit changes the version. Run `alrai notes read ID` for the latest version before editing or appending. Delete moves the original file to `notes/.trash/`. Use `alrai notes list --trash` and `alrai notes restore ID` to recover it.
+
+`notes/notes.sqlite` holds a local search index and unapproved requests. List and search pick up file changes and rebuild a missing index. Removing this database discards pending requests only. See [Notes](../plugins/notes/README.md) for commands and connector setup.
+## Content Studio
+
+`content/content.sqlite` holds ideas, pieces, tags, formats, platforms, stages, planned and posted local dates, published links, versions, trash and pending approvals. Each script lives in `content/scripts/<title>-<id>.md`. Editing the Markdown file changes its script version. Before replacing a non-empty script, Content Studio keeps a copy in `content/scripts/previous/`. Moving a piece to the trash leaves the file in place for recovery. Back up the whole `content/` folder together.
+## Deals & clients
+
+`deals/deals.sqlite` owns clients, contact details, deals, timeline entries, the trash and proposals waiting for approval. IDs distinguish clients with the same name. Deal values are integer strings in the currency’s minor units. Totals stay separate by stage and currency. Follow-ups use local calendar days. Paid is a stage only.
+
+Lists and searches exclude contact details. If you ask chat for one client's email address or phone number, the `contact` tool can send that field to your selected AI provider. Choose the client by ID if several names match.
+
+`alrai deals export` creates a new `deals/export-YYYY-MM-DD-<id>/` folder with `deals.csv`, `clients.csv` and `interactions.csv`. These local files include contact details and notes. The client ID links the files. Records in the trash are excluded. See [Deals & clients](../plugins/deals/README.md).
+## Money
+
+[Money](../plugins/money/README.md) keeps entries, versions, duplicate checks, trash and pending requests in `money/money.sqlite`. Amounts are positive whole minor units with a currency code and a direction. Totals use inclusive local days and keep currencies separate. Only completed entries count. Refunds reduce the corresponding income or spending. Transfers between your accounts have no effect. `alrai money import bank.csv` previews without saving. Add `--confirm` to import. Each export writes a separate `money/entries-*.csv`. Money reads no chat, Map or memory records.
+
 ## Addresses and links
 
 Addresses start with their owner, for example `map:business/clients/pit`, `memory:f123` or `chat:s45`. Use lower-case Map filenames with hyphens between words. A short Markdown header has a plain title and a JSON array of addresses. The filename determines the address. A page may also use inline links.

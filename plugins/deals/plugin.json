@@ -1,0 +1,189 @@
+{
+  "name": "Deals & clients",
+  "id": "deals",
+  "version": "0.1.0",
+  "reads": [],
+  "commands": {
+    "clients": {
+      "description": "List clients and their IDs. Optionally filter by name.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {
+        "query": {"type": "string"}
+      }, "required": []
+    },
+    "client": {
+      "description": "Read one client, their deals and their timeline by ID or unambiguous name.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {
+        "id": {"type": "string"}
+      }, "required": ["id"]
+    },
+    "contact": {
+      "description": "Only when the member explicitly asks for one client's email or phone, read that field by client ID or unambiguous name. Never use for lists, searches or bulk requests.",
+      "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": {
+        "id": {"type": "string", "description": "One client ID or unambiguous name"},
+        "field": {"type": "string", "enum": ["email", "phone"]}
+      }, "required": ["id", "field"]
+    },
+    "pipeline": {
+      "description": "List all deals by stage with separate totals for each currency.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
+    "due": {
+      "description": "List follow-ups due today or overdue, oldest first.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
+    "trash": {
+      "description": "List clients, deals and interactions that can be restored.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
+    "overview": {
+      "description": "Read client names, deal titles, IDs, versions, stages, amounts by currency, dates and IDs of due deals. Filter by client ID or unambiguous name. Excludes contact fields, notes and timeline entries.",
+      "tool": true, "requiresApproval": false, "readOnly": true,
+      "arguments": {
+        "client": {"type": "string"}
+      }, "required": []
+    },
+    "client-add": {
+      "description": "Propose adding a new client, even if another client has the same name. Include email, phone and notes only when the member supplied them for this client in the current request. Never infer them.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "name": {"type": "string", "maxLength": 200},
+        "kind": {"type": "string", "enum": ["person", "company", ""]},
+        "email": {"type": "string"},
+        "phone": {"type": "string"},
+        "notes": {"type": "string"}
+      }, "required": ["name"]
+    },
+    "client-edit": {
+      "description": "Update contact details. Empty strings clear optional fields.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
+        "name": {"type": "string", "maxLength": 200},
+        "kind": {"type": "string", "enum": ["person", "company", ""]},
+        "email": {"type": "string"},
+        "phone": {"type": "string"},
+        "notes": {"type": "string"}
+      }, "required": ["id", "version"]
+    },
+    "add": {
+      "description": "Create a deal for a client. Defaults to lead. Use the client version if available.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "client": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
+        "title": {"type": "string", "maxLength": 200},
+        "value": {"type": "string", "description": "Exact decimal amount, such as 1500.00."},
+        "currency": {"type": "string", "description": "Currency code, such as USD."},
+        "deliverBy": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
+        "paymentDue": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
+        "followUp": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
+        "stage": {"type": "string", "enum": ["lead", "talking", "agreed", "delivering", "delivered", "paid", "lost"]}
+      }, "required": ["client", "title", "value", "currency"]
+    },
+    "edit": {
+      "description": "Update a deal. To change the amount, give both value and currency.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
+        "title": {"type": "string", "maxLength": 200},
+        "value": {"type": "string", "description": "Exact decimal amount, such as 1500.00."},
+        "currency": {"type": "string", "description": "Currency code, such as USD."},
+        "deliverBy": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
+        "paymentDue": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
+        "followUp": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."}
+      }, "required": ["id", "version"]
+    },
+    "move": {
+      "description": "Move a deal to a stage. Paid only changes the stage.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
+        "stage": {"type": "string", "enum": ["lead", "talking", "agreed", "delivering", "delivered", "paid", "lost"]}
+      }, "required": ["id", "version", "stage"]
+    },
+    "follow-up": {
+      "description": "Set or clear a follow-up date for a deal.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
+        "day": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."}
+      }, "required": ["id", "version", "day"]
+    },
+    "log": {
+      "description": "Add one interaction to a client timeline. Use the client version if available.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "client": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
+        "note": {"type": "string", "maxLength": 5000}
+      }, "required": ["client", "note"]
+    },
+    "client-delete": {
+      "description": "Move a client and their timeline to the trash. Move active deals to the trash first.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."}
+      }, "required": ["id", "version"]
+    },
+    "delete": {
+      "description": "Move a deal or timeline entry to the trash.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."}
+      }, "required": ["id", "version"]
+    },
+    "restore": {
+      "description": "Restore one item from the trash by ID. Restore the client first. If omitted, the current version is captured for approval.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."}
+      }, "required": ["id"]
+    },
+    "export": {
+      "description": "Save deals, clients and interactions as CSV files on this PC. These files contain contact details and notes.",
+      "tool": true, "requiresApproval": true,
+      "arguments": {}, "required": []
+    },
+    "propose": {
+      "description": "Queue a validated change for review.",
+      "tool": false, "requiresApproval": false,
+      "arguments": {
+        "change": {"type": "object"},
+        "session": {"type": "string"},
+        "turn": {"type": "string"}
+      }, "required": ["change"]
+    },
+    "pending": {
+      "description": "Review changes waiting for approval.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
+    "approve": {
+      "description": "Apply a selected request once.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"}
+      }, "required": ["id"]
+    },
+    "cancel": {
+      "description": "Discard a selected request.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"}
+      }, "required": ["id"]
+    }
+  }
+}
