@@ -376,7 +376,10 @@ export function parseNotes(data: Partial<Query> & {
         quoted(message, subject) && !quoted(quote, subject) && quoted(message, checked.text) && !/\d/.test(subject)) {
       checked.text = subject + ' — ' + display(checked.amount, checked.currency ?? '')
     }
-    if (!checked && flow && (intent === 'correction' || item.action === 'remove')) notes.paymentIssue = 'target'
+    // Older "repeat" labels also covered a separate item on the same
+    // order. Only an explicit "same" requires an existing receipt.
+    if (checked?.intent === 'same' && f.action === 'repeat') checked.intent = 'repeat'
+    if (!checked && flow && (intent === 'correction' || intent === 'same' || item.action === 'remove')) notes.paymentIssue = 'target'
     if (!checked && kind === 'sale') notes.paymentIssue ??= 'total'
     if (checked?.kind === 'event' && flow && !f.quantity && f.action !== 'keep') notes.paymentIssue ??= 'amount'
     if (checked && (disputed && !checked.person && checked.kind !== 'payment' && checked.kind !== 'rate' ||

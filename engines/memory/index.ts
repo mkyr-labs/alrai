@@ -84,31 +84,37 @@ function paymentKey(item: Receipt, day: string) {
 // Compare the item, not the entire sentence. A date, a greeting or a
 // different verb is not evidence that a second transaction took place.
 function sameReceipt(f: StoredReceipt, item: Receipt, day: string, together = false) {
-  if (f.kind !== 'payment' || f.validUntil || f.flow !== item.flow || f.amount !== item.amount || f.currency !== item.currency) return false
-  if (f.person && item.person && normalize(f.person) !== normalize(item.person)) return false
+  if (f.kind !== 'payment' || f.validUntil || f.flow !== item.flow || f.amount !== item.amount) return false
+  if (f.currency && item.currency && f.currency !== item.currency) return false
+  const old = normalize(f.person || ''), next = normalize(item.person || '')
+  const name = old.length > next.length ? old : next
+  const short = old.length > next.length ? next : old
+  if (short && short !== name && (short.includes(' ') || !name.startsWith(short + ' '))) return false
   const previous = localDay(f.validFrom)
   if (item.intent === 'new' && previous.slice(0, 7) !== day.slice(0, 7)) return false
-  const person = item.person || f.person
-  if (person && (!quoted(f.person || f.text, person) || !quoted(item.person || item.text, person))) return false
+  if (name && !short && !quoted(old ? item.text : f.text, name)) return false
   function parts(line: Receipt) {
     const body = withoutParty(line.text.replace(/\b\d{4}-\d\d-\d\d\b/g, ''), line.when)
     const amount = numbers(body).find(n => n.amount === line.amount?.replace(/^-/, ''))
     const after = amount ? body.slice(amount.index + amount.raw.length) : ''
-    const omit = [person, line.currency].join(' ')
+    const omit = [name, line.currency].join(' ')
     return { words: itemWords(after, omit), digits: numbers(after).map(n => n.raw), full: itemWords(body, omit) }
   }
   const a = parts(f), b = parts(item)
   const differs = (x: string[], y: string[]) => x.some(w => !y.includes(w))
   if (a.digits.length && b.digits.length && a.digits.join() !== b.digits.join()) return false
   if (a.words.length && b.words.length && differs(a.words, b.words) && differs(b.words, a.words) &&
-      !(item.intent === 'same' && a.words.filter(w => b.words.includes(w)).length >= 2)) return false
+      !((item.intent === 'same' || item.intent === 'repeat') && a.words.filter(w => b.words.includes(w)).length >= 2)) return false
   if (together && a.full.join() !== b.full.join()) return false
-  if (!person && differs(a.full, b.full) && differs(b.full, a.full)) {
+  if (!name && differs(a.full, b.full) && differs(b.full, a.full)) {
     const left = orderTerms(f), right = orderTerms(item)
     if (!left?.item.length || !right?.item.length || left.unit !== right.unit || left.count !== right.count ||
         differs(left.item, right.item) && differs(right.item, left.item)) return false
   }
-  if (previous !== day) return person ? 'other-day' : false
+  if (previous !== day) return name ? 'other-day' : false
+  if (f.currency !== item.currency || short && old !== next) return 'ask'
+  // Name resolution can expand a short form before comparison.
+  if (item.quote && name.includes(' ') && !quoted(item.quote, name) && quoted(item.quote, name.split(' ')[0]!)) return 'ask'
   if (item.quote && differs(parts({ ...item, text: item.quote }).full, a.full)) return 'ask'
   return a.full.join() === b.full.join() && a.digits.join() === b.digits.join() ? true : 'ask'
 }
@@ -385,6 +391,34 @@ export class Memory {
       ORDER BY rowid`).all('chat:' + session) as unknown as Suggestion[]
   }
 
+  // The missing fields can come from the repeat itself or the member's
+  // answer to a same/new question. Keep the original day, item and ID.
+  private confirmRepeat(turn: Turn, prior: Fact, receipt: Receipt) {
+    const unit = !prior.currency && receipt.currency
+    const name = prior.person && receipt.person && normalize(receipt.person).startsWith(normalize(prior.person) + ' ')
+      ? receipt.person : undefined
+    if (unit || name) {
+      const day = localDay(prior.validFrom)
+      let text = prior.text
+      if (unit) {
+        const body = text.replace(/^\d{4}-\d\d-\d\d:\s*/, '')
+        text = day + ': ' + measureText({ ...prior, text: body, amount: prior.amount?.replace(/^-/, '') }, unit)
+        prior.currency = unit
+      }
+      if (name) {
+        const token = [...text.matchAll(/[\p{L}\p{N}]+/gu)].find(m => normalize(m[0]) === normalize(prior.person!))
+        if (token && !quoted(text, name)) text = text.slice(0, token.index) + name + text.slice(token.index + token[0].length)
+        prior.person = name
+      }
+      const key = this.availableKey([], prior.about, paymentKey(prior, day), prior.id)
+      this.db.prepare('UPDATE facts SET currency=?, person=?, text=?, key=? WHERE id=?')
+        .run(prior.currency ?? null, prior.person ?? null, text, key, prior.id)
+      // Only a pending card is writable. Never edit an approved Map line on a repeat.
+      this.db.prepare("UPDATE suggestions SET afterText=? WHERE fact=? AND status='pending'").run(text, prior.id)
+    }
+    counted(turn, prior)
+  }
+
   private checkReceipt(turn: Turn, item: Observation, prior: Fact, ask: boolean) {
     const { person, amount, currency, flow, role, validFrom } = item
     const who = person ? (flow === 'expense' ? ' to ' : ' from ') + person : ''
@@ -398,7 +432,7 @@ export class Memory {
     if (ask) notice(turn, question)
     else {
       this.reinforce(prior, item, turn.at)
-      counted(turn, prior)
+      this.confirmRepeat(turn, prior, item)
     }
     return prior.id
   }
@@ -436,8 +470,15 @@ export class Memory {
     if (!choices?.length) return
     let reminder = false
     for (const s of this.confirmations(turn.session)) {
-      const choice = choices.find(c => c.id === s.id)?.decision
+      let choice = choices.find(c => c.id === s.id)?.decision
       if (!choice) continue
+      // A provider can label the repeated receipt itself instead of
+      // setting confirmation on the open question.
+      const prior = this.candidate(s)
+      const day = localDay(prior.validFrom)
+      if (choice === 'unclear' && s.status === 'unclear' && notes.facts.some(f =>
+        f.intent === 'same' && (!f.replaces || f.replaces === s.fact) && f.person === prior.person &&
+        f.currency === prior.currency && f.validFrom === day && sameReceipt(prior, f, day))) choice = 'same'
       if (choice === 'unclear') {
         if (s.status === 'repeat') this.db.prepare('DELETE FROM suggestions WHERE id=?').run(s.id)
         else if (!s.mentioned && notes.query?.operation !== 'income' && notes.query?.operation !== 'expense') {
@@ -446,8 +487,6 @@ export class Memory {
         }
         continue
       }
-      const prior = this.candidate(s)
-      const day = localDay(prior.validFrom)
       const echo = notes.facts.findIndex(f => f.kind === 'payment' && f.action !== 'remove' &&
         (f.replaces === s.fact || !f.replaces && f.person === prior.person) &&
         (!f.when || f.validFrom === day) && sameReceipt(prior, f, day))
@@ -460,7 +499,10 @@ export class Memory {
       } else {
         this.db.prepare("UPDATE suggestions SET status='repeat' WHERE id=?").run(s.id)
         const active = this.facts().find(f => f.id === s.fact)
-        if (active) counted(turn, active)
+        if (active) {
+          if (sameReceipt(active, prior, day)) this.confirmRepeat(turn, active, prior)
+          else counted(turn, active)
+        }
       }
     }
     if (reminder) notice(turn, "I haven't added it yet.")
@@ -502,7 +544,7 @@ export class Memory {
         if (mention.run(turn.id, ref).changes) this.db.prepare('UPDATE facts SET lastUsed=? WHERE id=?').run(turn.at, ref)
       }
       const cards = this.suggestions()
-      if (cards.some(s => s.turn === turn.id && s.status === 'unclear')) {
+      if (notes.paymentIssue === 'target' || cards.some(s => s.turn === turn.id && s.status === 'unclear')) {
         // Leave the uncertain clause out of summaries, not its siblings.
         this.db.prepare(`UPDATE summaries SET summary=coalesce((
           SELECT group_concat(text,' ') FROM facts WHERE turn=? AND validUntil IS NULL), '') WHERE turn=?`).run(turn.id, turn.id)
@@ -553,7 +595,7 @@ export class Memory {
     const change = !schedule && (item.action === 'change' || item.action === 'remove')
     const additional = item.action === 'add' && !target
     let key = target?.key ?? normalize(item.key)
-    if (payment && change && !target) return
+    if (payment && change && !target || item.kind === 'undated' && item.intent === 'same') return
     if (payment) {
       if (item.kind === 'payment' && item.action !== 'remove') {
         item.text = day + ': ' + receiptDescription(item.text, day, at)
@@ -565,6 +607,7 @@ export class Memory {
       !(f.person && item.person && normalize(f.person) !== normalize(item.person)))
     if (item.kind === 'payment' && item.action !== 'remove') {
       let possible: Fact | undefined
+      let repeat: Fact | undefined
       for (const f of target ? [target] : all) {
         const match = sameReceipt(f, item, day, f.turn === turn.id)
         if (change && f === target) {
@@ -573,11 +616,15 @@ export class Memory {
           break
         }
         if (!match) continue
-        if (match !== 'other-day' && (item.intent === 'same' || match === true && !item.intent))
-          return this.checkReceipt(turn, item, f, false)
+        if (match !== 'other-day' && (item.intent === 'same' || item.intent === 'repeat')) {
+          if (repeat) return // Two possible receipts and no unique pick.
+          repeat = f
+        } else if (match === true && !item.intent) return this.checkReceipt(turn, item, f, false)
         possible ??= f
       }
+      if (repeat) return this.checkReceipt(turn, item, repeat, false)
       if (possible) return this.checkReceipt(turn, item, possible, true)
+      if (item.intent === 'same' && target?.kind !== 'unpaid') return
       if (target?.kind === 'payment' && !change) { target = undefined; item.action = 'add' }
     }
     const prior = target ??

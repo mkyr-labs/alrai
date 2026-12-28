@@ -2633,7 +2633,7 @@ replay('Hana payments and lookups', 17, async (t, check) => {
   const jonas = 'Jonas Keller paid his 25 for discord this morning'
   const first = await send(august(10), jonas, [fact(jonas, '25', 'Jonas Keller', 'expense', 'this morning',
     { action: 'new', about: discord, text: 'Jonas Keller paid 25 for his Discord membership.' })], { scope: 'topic' })
-  check('11 direction', memory.facts()[0]?.flow === 'income', memory.facts()[0]?.flow)
+  check('11 ambiguous recipient follows label', memory.facts()[0]?.flow === 'expense', memory.facts()[0]?.flow)
   check('11 new card', first.answer.includes('Waiting for your OK') && memory.suggestions().length === 1)
   accept()
   const juni = 'Juni paid me 90 for her chart review yesterday'
@@ -2696,13 +2696,13 @@ replay('Hana payments and lookups', 17, async (t, check) => {
   both(check, '100', await list(23, [], 'exam'), two)
   both(check, '77 → 109', await send(august(23), 'What did I pay Marlene and when?', [],
     { operation: 'expense', scope: 'party', matches: [1] },
-    k => marker('EXPENSE', '', 'party', { matches: k.filter(f => f.flow === 'expense').map(f => f.id) }), 'exam'),
+    k => marker('EXPENSE', '', 'party', { matches: k.filter(f => f.flow === 'expense' && f.text.includes('Marlene')).map(f => f.id) }), 'exam'),
   includes('Marlene', '150', august(18)))
   const all = await send(august(23), 'How much did I make in August?', [],
     { operation: 'income', scope: 'topic', matches: [1, 2, 3, 5, 8, 9, 11, 12, 13, 14, 15, 16, 18, 19, 20] },
     k => marker('INCOME', '', 'all', { total: true, matches: k.filter(f => ['Tom', 'Sophie', 'Elif', 'Jonas Keller', 'the broker'].includes(f.person!)).map(f => f.id) }), 'exam')
   both(check, '111 overview ignores partial picks', all, includes('Ruben', '1,200', '600', 'broker', august(16), august(17), 'Money'))
-  both(check, '111 incoming', all, includes('From Jonas Keller'))
+  both(check, '111 consistent with label', all, includes('To Jonas Keller'))
   both(check, '111 every stored payment once', all, s => s.match(/^• /gm)?.length === memory.facts().filter(f => f.flow).length)
   both(check, '112', await send(august(23), 'Wann hat Mira Adler bezahlt und wie viel?', [],
     { operation: 'recall', scope: 'party', language: 'de', subject: 'Mira Adler', matches: [1] },
@@ -2799,4 +2799,198 @@ replay('Hana schedule and handover cards', 6, async (t, check) => {
   check('67 both approved', includes('no longer', 'Anna Pichler', 'Lukas Brandl')(team), team)
   check('67 accepted fact ID', saved.length === 2 &&
     saved.every((s, i) => memory.visibleFacts().some(f => f.id === s.fact && f.text === cards[i]?.afterText)))
+})
+
+// Round 6 probes. The reviewer supplies the payment verb in the quote
+// but normally omits "me" from the shorter sentence shown on a card.
+const r6 = (quote: string, person = 'Anna', amount = '200', extra = {}) =>
+  fact(quote.replace(' me ', ' '), amount, person, 'income', quote.includes('today') ? 'today' : '',
+    { quote, currency: quote.includes('EUR') ? 'EUR' : '', action: 'new', ...extra })
+
+replay('r6-month receipt detail and dates', 20, async (t, check) => {
+  const full = 'Anna paid me 200 EUR today', bare = 'Anna paid me 200 today'
+  for (const [first, next] of [[full, bare], [bare, full]] as const) {
+    for (const action of ['same', 'new', 'add']) for (const picked of [true, false]) {
+      const { memory, send } = trial(t)
+      await send(3, first, [r6(first)])
+      const result = await send(3, next, k => [r6(next, 'Anna', '200', { action, replaces: picked ? k[0]!.id : '' })])
+      const [row] = memory.facts()
+      const asked = memory.openPayments().length
+      const ok = action === 'same' ? !asked && row?.currency === 'EUR' && result.answer.includes('counted once') :
+        asked === 1 && result.answer.includes('same') && (row?.currency || '') === (first === full ? 'EUR' : '')
+      check([first, action, picked].join(' '), memory.facts().length === 1 && ok, [result.answer, row?.currency, asked])
+    }
+  }
+  for (const [day, when, ask] of [['2027-05-03', 'today', true], ['2027-05-20', 'today', true],
+    ['2027-06-01', 'yesterday', true], ['2027-06-03', 'today', false]] as const) {
+    const { memory, send } = trial(t)
+    await send(when === 'yesterday' ? 31 : 3, full, [r6(full)])
+    const q = full.replace('today', when)
+    await send(day, q, [r6(q, 'Anna', '200', { when })])
+    check(day + when, memory.facts().length === (ask ? 1 : 2) && !!memory.openPayments().length === ask)
+  }
+  for (const action of ['new', 'same']) {
+    const { memory, send } = trial(t)
+    await send(3, full, [r6(full)])
+    const usd = full.replace('EUR', 'USD')
+    const result = await send(3, usd, [r6(usd, 'Anna', '200', { currency: 'USD', action })])
+    check('different known currencies ' + action, action === 'new' ?
+      memory.facts().length === 2 && !memory.openPayments().length :
+      memory.facts().length === 1 && result.answer.includes('Which payment'), result.answer)
+  }
+  const unknown = trial(t)
+  const late = 'Anna paid me 200 EUR last week'
+  await unknown.send(20, late, [r6(late, 'Anna', '200', { action: 'same', when: 'last week' })])
+  check('undated repeat with no original', !unknown.memory.facts().length, unknown.memory.facts())
+  const { memory, send } = trial(t)
+  await send(3, full, [r6(full)])
+  await send(4, 'Sorry, Anna paid 250, not 200', [r6('Sorry, Anna paid 250, not 200', 'Anna', '250',
+    { action: 'correction', replaces: '1' })], { type: 'correction' })
+  check('correction inherits original unit', memory.facts().length === 1 && memory.facts()[0]?.amount === '25000' &&
+    memory.facts()[0]?.currency === 'EUR')
+})
+
+replay('r6-name short and full payers', 16, async (t, check) => {
+  const pay = (person: string, action = 'new') => r6(person + ' paid me 45 EUR today', person, '45', { action })
+  for (const [a, b] of [['Juni', 'Juni Hofer'], ['Juni Hofer', 'Juni'], ['Ben', 'Ben Keller'], ['Ben Keller', 'Ben']] as const) {
+    const { memory, send, accept } = trial(t)
+    await send(20, pay(a).quote, [pay(a)])
+    accept()
+    const result = await send(20, pay(b).quote, [pay(b)])
+    check(a + ' then ' + b, memory.facts().length === 1 && memory.openPayments().length === 1 &&
+      result.answer.includes('same'), result.answer)
+    const same = await send(20, pay(b).quote, [pay(b, 'same')])
+    check('confirmed ' + b, memory.facts().length === 1 && !memory.openPayments().length &&
+      memory.facts()[0]?.person === (a.length > b.length ? a : b) && same.answer.includes('counted once') &&
+      !same.answer.includes("haven't added"), [same.answer, memory.facts().map(f => f.person), memory.openPayments()])
+  }
+  for (const [a, b] of [['Juni Hofer', 'Juni Bauer'], ['Ana', 'Anabel'], ['Annabel', 'Anna']] as const) {
+    const { memory, send } = trial(t)
+    for (const name of [a, b]) await send(20, pay(name).quote, [pay(name)])
+    check(a + ' separate from ' + b, memory.facts().length === 2 && !memory.openPayments().length)
+  }
+  const { memory, send } = trial(t)
+  for (const name of ['Juni Hofer', 'Juni Bauer']) await send(20, pay(name).quote, [pay(name)])
+  const shortened = trial(t)
+  const long = pay('Juni Hofer'), short = pay('Juni', 'add')
+  await shortened.send(20, long.quote, [long])
+  await shortened.send(20, short.quote, [short])
+  check('shortened name without intent', shortened.memory.openPayments().length === 1)
+  const both = trial(t)
+  const start = 'Juni paid me 45 today'
+  await both.send(20, start, [r6(start, 'Juni', '45')])
+  const original = both.memory.facts()[0]!
+  await both.send(20, long.quote, [pay('Juni Hofer', 'same')])
+  const completed = both.memory.facts()[0]!
+  check('both fields on a pending card', completed.id === original.id && completed.currency === 'EUR' &&
+    completed.person === 'Juni Hofer' && both.memory.suggestions().length === 1 &&
+    includes('Juni Hofer', '€45')(both.memory.suggestions()[0]!.afterText), both.memory.suggestions())
+  const unclear = await send(20, pay('Juni').quote, [pay('Juni', 'same')])
+  check('ambiguous short name', memory.facts().length === 2 && unclear.answer.includes('Which payment'), unclear.answer)
+  const miss = await send(20, pay('Nora').quote, [pay('Nora', 'same')])
+  check('no matching payer', memory.facts().length === 2 && miss.answer.includes('Which payment'), miss.answer)
+  const empty = trial(t)
+  const none = await empty.send(20, pay('Ben').quote, [pay('Ben', 'same')])
+  check('no prior receipts', !empty.memory.facts().length && none.answer.includes('Which payment'), none.answer)
+})
+
+replay('r6-last cross-session repeats', 9, async (t, check) => {
+  const full = 'Anna paid me 200 EUR today for coaching', bare = 'Anna paid me 200 for coaching today'
+  for (const [a, b] of [[full, bare], [bare, full]] as const) for (const action of ['same', 'new']) {
+    const { memory, send, accept } = trial(t)
+    await send(20, a, [r6(a)])
+    accept()
+    const result = await send(20, b, [r6(b, 'Anna', '200', { action })], {}, 'OK', 'other')
+    check(a + action, memory.facts().length === 1 && (action === 'same' ?
+      memory.facts()[0]?.currency === 'EUR' && result.answer.includes('counted once') :
+      memory.openPayments().length === 1 && result.answer.includes('same')), result.answer)
+    if (action === 'new') await send(20, 'The same one', [], { type: 'statement', confirmation: 'same' }, 'OK', 'other')
+    accept()
+    const reply = await send(21, 'What did Anna pay me?', [], { operation: 'recall' }, marker('INCOME', 'Anna', 'party'))
+    check('confirmed ' + a + action, memory.facts().length === 1 && !memory.openPayments().length &&
+      reply.answer.match(/€200/g)?.length === 1, reply.answer)
+  }
+  const { memory, send } = trial(t)
+  await send(20, 'My currency is EUR', [fact('My currency is EUR', '', '', 'currency', '', { currency: 'EUR' })])
+  await send(20, full, [r6(full)])
+  await send(20, bare, [r6(bare, 'Anna', '200', { action: 'same' })])
+  check('explicit preference', memory.facts().filter(f => f.flow).length === 1 && !memory.openPayments().length)
+})
+
+replay('r6-dir terse bills and explicit recipients', 24, async (t, check) => {
+  const cases = [
+    ['I paid Jonas 25 EUR', 'Jonas'], ['Jonas: paid 25 EUR for the photos', 'Jonas'],
+    ['Canva paid 25 EUR today', 'Canva'], ['Canva, paid 25 EUR', 'Canva'], ['Canva - paid 25 EUR', 'Canva'],
+    ['Jonas paid 25 EUR for my train ticket', 'Jonas'], ['Jonas paid the printer 25 EUR for me', 'Jonas'],
+    ['Jonas paid 25 EUR, I sent it this morning', 'Jonas'], ['Jonas paid by me, 25 EUR', 'Jonas'],
+    ['Paid Jonas 25 EUR', 'Jonas'], ['Rent paid 25 EUR', 'Rent'], ['Landlord paid 25 EUR rent', 'Landlord'],
+    ['Jonas paid back 25 EUR', 'Jonas'], ['Jonas paid out 25 EUR commission', 'Jonas'],
+    ['Jonas paid in full, 25 EUR from me', 'Jonas'], ['Jonas paid me 25 EUR', 'Jonas', 'income'],
+    ['Jonas has been paid 25 EUR', 'Jonas'], ['Today Jonas paid me 25 EUR', 'Jonas', 'income'],
+    ['Jonas m’a payé 25 EUR', 'Jonas', 'income'], ['Tina paid us 25 EUR', 'Tina', 'income'], ['Rent paid 900', 'Rent'], ['Jonas paid 25 EUR today', 'Jonas', 'income', 'income']
+  ] as const
+  const bill = (q: string, name: string, amount: string, kind = 'expense') =>
+    r6(q, name, amount, { kind, about: 'map:finance/expenses' })
+  for (const [q, name, expected = 'expense', kind] of cases) {
+    const { memory, send } = trial(t)
+    await send(20, q, [bill(q, name, q.includes('900') ? '900' : '25', kind)])
+    check(q, memory.facts()[0]?.flow === expected, memory.facts()[0]?.flow)
+  }
+  for (const [a, b, directions] of [
+    [bill('Canva paid 25 EUR', 'Canva', '25'), bill('Adobe paid 60 EUR', 'Adobe', '60'), 'expense,expense'],
+    [r6('Jonas paid me 25 EUR', 'Jonas', '25'), bill('I paid Jonas 30 EUR', 'Jonas', '30'), 'expense,income']
+  ] as const) {
+    const { memory, send } = trial(t)
+    await send(20, a.quote + ' and ' + b.quote, [a, b])
+    check(a.quote, memory.facts().map(f => f.flow).sort().join() === directions)
+  }
+})
+
+replay('r6-land pending to paid by ID', 11, async (t, check) => {
+  const about = 'map:clients/nike'
+  for (const mode of ['detail', 'new', 'sale-then-payment', 'correction', 'same', 'add', 'waiting', 'dismiss', 'wrong', 'two', 'bare']) {
+    const { home, memory, send, accept, page } = trial(t)
+    page('finance/income', '# Income')
+    for (const amount of (['two', 'wrong'].includes(mode) ? ['500', '300'] : ['500'])) {
+      const q = 'I requested a ' + amount + ' EUR payout from Nike'
+      await send(august(18), q, [r6(q, 'Nike', amount, { kind: 'unpaid', action: 'add', key: 'nike ' + amount, about })])
+    }
+    if (mode !== 'waiting') accept()
+    const amount = ['wrong', 'two'].includes(mode) ? '300' : '500'
+    const q = 'The ' + amount + (mode === 'bare' ? '' : ' EUR') + ' from Nike landed today'
+    const action = ['waiting', 'dismiss', 'wrong', 'two', 'bare'].includes(mode) ? 'detail' : mode
+    await send(august(20), q, k => [r6(q, 'Nike', amount, { action,
+      replaces: k.find(f => f.text.includes(mode === 'two' ? '300' : '500'))?.id })])
+    const [card] = memory.suggestions()
+    if (mode === 'dismiss' && card) memory.decide(card.id, 'reject')
+    else accept()
+    const body = readPage(home, about)?.text ?? ''
+    const paid = memory.facts().filter(f => f.flow)
+    const open = memory.facts().filter(f => f.kind === 'unpaid')
+    check(mode, mode === 'wrong' ? open.length === 2 && !body.includes('landed') :
+      mode === 'dismiss' ? open.length === 1 && !paid.length && body.includes('requested') :
+      paid.length === 1 && paid[0]?.amount === amount + '00' && localDay(paid[0].validFrom) === august(20) &&
+      open.length === Number(mode === 'two') && body.includes('landed') && !body.includes('requested a ' + amount),
+    [body, paid.length, open.length, card?.action])
+  }
+})
+
+replay('r6-sale stated units and repeat labels', 14, async (t, check) => {
+  const mugs = 'I sold 3 mugs for 12 EUR each'
+  for (const q of ['I sold 3 mugs for 12 euros each', 'I sold 3 mugs for 12 dollars each', 'I sold three mugs, each for 12 EUR',
+    'Sold 3 mugs @ 12 EUR', 'Ich habe 3 Tassen für je 12 Euro verkauft', 'Vendí 3 tazas a 12 euros cada una',
+    'J’ai vendu 3 tasses à 12 euros pièce', ...[' to 2 people', ', 7 left', ', order 118', ', so 36 EUR'].map(end => mugs + end)]) {
+    const { send, memory } = trial(t)
+    await send(20, q, [r6(q, '', '', { kind: 'sale', quantity: '3', unit_price: '12', total: '' })])
+    check(q, memory.facts()[0]?.amount === '3600')
+  }
+  for (const action of ['same', 'new', 'absent']) {
+    const { send, memory } = trial(t)
+    const order = { kind: 'sale', quantity: '3', unit_price: '12', total: '' }
+    if (action !== 'absent') await send(20, mugs, [r6(mugs, '', '', order)])
+    const result = await send(20, mugs, [r6(mugs, '', '', { ...order, action: action === 'absent' ? 'same' : action })])
+    check(action, action === 'absent' ? result.answer.includes('Which payment') && !memory.facts().length :
+      memory.facts().length === 1 && (action === 'same' ? result.answer.includes('counted once') : memory.openPayments().length === 1),
+    result.answer)
+  }
 })

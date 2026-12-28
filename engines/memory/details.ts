@@ -165,18 +165,20 @@ export function ground(item: Observation, input: Source) {
   if (!quoted(message, item.quote)) return
   let transfer = item.action === 'add' ? undefined : context.facts.find(f => f.flow &&
     (item.replaces ? f.id === item.replaces : input.correction && f.text === item.oldLine))
-  if (item.kind === 'payment' && input.correction && item.replaces && !transfer) return
-  if (item.kind === 'payment' && item.amount && (!transfer || transfer.kind === 'event')) transfer = openReceipt(item, input)
+  const request = item.kind === 'payment' && item.flow === 'income' && !input.returned && item.replaces && item.person &&
+    context.facts.find(f => f.kind === 'unpaid' && f.id === item.replaces && f.person && words(f.person) === words(item.person!))
+  if (item.kind === 'payment' && input.correction && item.replaces && !transfer && !request) return
+  if (item.kind === 'payment' && item.amount && !request && (!transfer || transfer.kind === 'event')) transfer = openReceipt(item, input)
   if (transfer && item.kind === 'detail' && (item.amount || item.action === 'remove')) {
     item.kind = 'payment'
     item.flow ||= transfer.flow
   }
   if (item.kind === 'payment') {
-    // A named payer at the start of the actual payment clause is
-    // incompatible with an outgoing label. Never reverse a correction.
+    // A bill can start with the payee. Only an explicit recipient
+    // contradicts the expense label, even if a date precedes the payer.
     if (item.flow === 'expense' && item.action === 'add' && !input.correction && item.person &&
-        words(item.quote).startsWith(words(item.person) + ' paid ') &&
-        !quoted(item.quote, 'paid by')) item.flow = 'income'
+        (quoted(item.quote, item.person + ' paid me') || quoted(item.quote, item.person + ' paid us') ||
+          quoted(item.quote, item.person + ' m’a payé') || quoted(item.quote, item.person + ' nous a payé'))) item.flow = 'income'
     const otherParty = item.person && transfer?.person &&
       !quoted(item.person, transfer.person) && !quoted(transfer.person, item.person)
     if (item.action === 'remove') {
@@ -186,7 +188,7 @@ export function ground(item: Observation, input: Source) {
     }
     if (transfer && (item.flow !== transfer.flow || !input.correction && otherParty)) transfer = undefined
     if (input.correction && otherParty && !quoted(message, item.person ?? '')) return
-    if (input.correction && !transfer) return
+    if (input.correction && !transfer && !request) return
   }
   // Resolve the short name on a labelled repeat before reading it as
   // a calendar word. Require one known payer for this flow and amount.
@@ -305,12 +307,10 @@ export function ground(item: Observation, input: Source) {
     if (!correcting && !(refers && day === oldDay)) transfer = undefined
     // An unpaid item has no receipt date. Bind its ID only after
     // resolving the new transfer's day, never the day it was requested.
-    if (!transfer && item.intent === 'detail' && item.person && item.flow === 'income' && day && !input.returned) {
-      const party = words(item.person)
-      const charge = { amount: item.amount, currency: item.currency ?? null }
-      transfer = context.facts.find(f => f.kind === 'unpaid' && f.id === item.replaces &&
-        f.person && words(f.person) === party && sameAmount(charge, f.text))
-    }
+    if (request && day && sameAmount({ amount: item.amount, currency: item.currency ?? null }, request.text)) {
+      transfer = request
+      item.action = 'change'
+    } else if (request && input.correction) return
     if (!transfer) Object.assign(item, { action: 'add', replaces: '', oldLine: '' })
     if (!day) item.kind = 'undated'
     item.validFrom = day
