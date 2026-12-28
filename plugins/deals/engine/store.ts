@@ -154,9 +154,9 @@ class Store {
 
   directory() {
     const clients = this.clients()
-    // Only the local picker needs to tell otherwise identical names apart.
+    // Keep contact hints local to the picker and trash.
     const hint = this.source?.prepare(`SELECT COALESCE(NULLIF(email,''), (SELECT title FROM deals
-      WHERE client=clients.id AND deletedAt IS NULL ORDER BY rowid DESC LIMIT 1),'') AS hint FROM clients WHERE id=?`)
+      WHERE client=clients.id AND deletedAt IS NULL ORDER BY rowid DESC LIMIT 1),phone) AS hint FROM clients WHERE id=?`)
     for (const group of duplicateGroups(clients, c => matchName(c.name))) {
       for (const c of group) c.hint = String(hint!.get(c.id)!.hint)
     }
@@ -168,7 +168,7 @@ class Store {
   }
 
   // Use one stable order and the same public clues in the question, ID lookup
-  // and approval. The local picker's email hint must never enter chat.
+  // and approval. The local picker's contact hint must never enter chat.
   private chatClients() {
     const clients: Choice[] = this.clients()
     const latest = this.source?.prepare(`SELECT title FROM deals
@@ -453,7 +453,8 @@ class Store {
       if (!stageSince) throw new DealsError('The original stage date is missing.')
       const followUp = followDate(next, input.followUp ?? (closed(next) || closed(before.stage) ? '' : before.followUp))
       const reminder = changed('Follow-up', when(before.followUp), when(followUp))
-      return { change, summary: [name, before.stage + ' → ' + next, reminder].filter(Boolean).join(' · '),
+      const move = [before.stage, next].map(s => s.charAt(0).toUpperCase() + s.slice(1)).join(' → ')
+      return { change, summary: [name, move, reminder].filter(Boolean).join(' · '),
         apply: () => this.update(before, { stage: next, followUp, stageSince }) }
     }
     if (input.command !== 'edit') throw new DealsError('Unknown deal change.')

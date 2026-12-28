@@ -47,7 +47,12 @@ export function text(value: unknown, label: string, limit = 200, optional = fals
   return value.trim()
 }
 
-export const matchName = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/gu, ' ')
+// These letters do not decompose into a base letter and an accent.
+const searchLetters: Record<string, string> = {
+  ø: 'o', æ: 'ae', œ: 'oe', ß: 'ss', ł: 'l', đ: 'd', ð: 'd', þ: 'th', ı: 'i', ħ: 'h',
+}
+export const matchName = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  .replace(/[^\x00-\x7f]/gu, letter => searchLetters[letter] ?? letter).replace(/\s+/gu, ' ')
 
 export function duplicateGroups<T>(rows: T[], label: (row: T) => string) {
   const groups = new Map<string, T[]>()

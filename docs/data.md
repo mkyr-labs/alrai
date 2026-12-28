@@ -50,7 +50,7 @@ Notes keeps working documents separate from memory and the Map. Each UTF-8 file 
 
 `deals/deals.sqlite` owns clients, contact details, deals, timeline entries, the trash, client follow-ups, the last currency used and proposals waiting for approval. IDs distinguish clients with the same name. Priced deals use integer strings in the currency’s minor units. Unpriced leads leave both amount and currency empty. Totals stay separate by stage and currency. Follow-ups, deliveries and payments use local calendar days. Paid and lost clear deal follow-ups. There is no payment ledger.
 
-Chat lists and searches exclude contact details. If you ask chat for one client's email address or phone number, the `contact` tool can send that field to your selected AI provider. If several names match, chat can ask which one using deal titles. The local client picker and trash can show email addresses to distinguish matching names.
+Chat lists and searches exclude contact details. If you ask chat for one client's email address or phone number, the `contact` tool can send that field to your selected AI provider. If several names match, chat can ask which one using deal titles. The local client picker and trash can show email addresses or phone numbers to distinguish matching names.
 
 `alrai deals export` creates a new `deals/export-YYYY-MM-DD/` folder with `deals.csv`, `clients.csv` and `interactions.csv`. Further copies that day add a number. These local files include contact details and notes. The client ID links the files. Records in the trash are excluded. See [Deals & clients](../plugins/deals/README.md).
 

@@ -103,6 +103,7 @@ export default function Deals({ run, reveal, at, busy, refresh, change, setNotic
     return { clients, deals, labels: clientLabels(clients), due };
   }, [data, today]);
   const { clients, labels, deals, due } = lists;
+  const trashLabels = useMemo(() => clientLabels(trash?.filter(row => "name" in row) ?? []), [trash]);
   const filtered = useMemo(() => query && tab === "Clients"
     ? clients.filter(c => matches(c.name, query)) : clients, [clients, query, tab]);
   const current = tab === "Clients" ? filtered.find(c => c.id === selected) ?? filtered[0] : undefined;
@@ -202,9 +203,9 @@ export default function Deals({ run, reveal, at, busy, refresh, change, setNotic
         <div className="dl-bar"><h2>Trash</h2><button className="btn" onClick={() => navigate("Pipeline")}>Back to pipeline</button></div>
         {!trash ? <p>Loading trash…</p> : trash.length ? <Page rows={trash}>{rows => rows.map(row =>
           <div className="dl-removed" key={row.id}><div>
-            <b>{"name" in row ? row.name : "title" in row ? row.title + " · " + amount(row) : row.note}</b>
+            <b>{"name" in row ? trashLabels.get(row.id) ?? row.name : "title" in row ? row.title + " · " + amount(row) : row.note}</b>
             <small>{["name" in row ? "Client" : "title" in row ? "Deal" : "Interaction",
-              "name" in row ? row.email || row.latest : row.clientName,
+              "name" in row ? row.email || row.latest || row.phone || (row.kind && title(row.kind)) : row.clientName,
               "Removed " + displayDate(localDay(row.deletedAt!), today)].filter(Boolean).join(" · ")}</small>
           </div><button className="btn" disabled={busy} onClick={() => apply({ command: "restore", ...target(row) }, "Restored.",
             restored => ({ command: "name" in restored ? "client-delete" : "delete", ...target(restored) }))}>Restore</button></div>)}</Page>
