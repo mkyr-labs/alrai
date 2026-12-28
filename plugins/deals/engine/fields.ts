@@ -4,9 +4,9 @@ export type RecordInfo = {
   id: string, version: number, createdAt: string, updatedAt: string, deletedAt: string | null
 }
 
-type ClientFields = { name: string, kind: 'person' | 'company' | '', email: string, phone: string, notes: string }
+type ClientFields = { name: string, kind: 'person' | 'company' | '', email: string, phone: string, notes: string, followUp: string }
 export type Client = RecordInfo & ClientFields
-export type ClientRow = Pick<Client, 'id' | 'version' | 'name' | 'kind'>
+export type ClientRow = Pick<Client, 'id' | 'version' | 'name' | 'kind' | 'followUp'> & { hint?: string }
 export const stages = ['lead', 'talking', 'agreed', 'delivering', 'delivered', 'paid', 'lost'] as const
 export type Stage = typeof stages[number]
 export type Money = { valueMinor: string, currency: string }
@@ -25,7 +25,7 @@ type Dates = { deliverBy?: string, paymentDue?: string, followUp?: string }
 export type Change =
   | { command: 'client-add', name: string } & Partial<ClientFields>
   | { command: 'client-edit' } & Target & Partial<ClientFields>
-  | { command: 'add', title: string, client: string, stage?: Stage, version?: number } & Price & Dates
+  | { command: 'add', title: string, client: string, stage?: Stage, version?: number } & Partial<Price> & Dates
   | { command: 'edit', title?: string } & Target & Partial<Price> & Dates
   | { command: 'move', stage: Stage, followUp?: string } & Target
   | { command: 'follow-up', day: string, note?: string } & Target
@@ -54,7 +54,8 @@ export function clientFields(input: Partial<ClientFields>): ClientFields {
   const address = text(email, 'the email address', 320, true)
   if (address && !/^[^\s@]+@[^\s@]+$/.test(address)) throw new DealsError('Check the email address.')
   return { name: text(input.name, 'the client name'), kind, email: address,
-    phone: text(phone, 'the phone number', 80, true), notes: text(notes, 'the notes', 5000, true) }
+    phone: text(phone, 'the phone number', 80, true), notes: text(notes, 'the notes', 5000, true),
+    followUp: date(input.followUp ?? '') }
 }
 
 export function date(day: string) {
@@ -85,26 +86,37 @@ const currencies = [
   'CLF UYW',
 ].map(list => new Set(list.split(' ')))
 
-export function price(value: string, code: string): Money {
+export function price(value = '', code = ''): Money {
+  if (!value && !code) return { valueMinor: '', currency: '' }
+  const invalid = 'Enter an amount like 1500.00'
+  if (!value) throw new DealsError(invalid)
   if (typeof code !== 'string' || !/^[a-zA-Z]{3}$/.test(code)) throw new DealsError('Use a currency code such as USD.')
   const currency = code.toUpperCase()
   const scale = currencies.findIndex(list => list.has(currency))
   if (scale === -1) throw new DealsError('Choose a currency with defined minor units, such as USD.')
-  if (typeof value !== 'string' || !/^\d{1,30}(?:\.\d+)?$/.test(value))
-    throw new DealsError('Use a non-negative amount with up to 30 whole digits, such as 1500.00.')
+  value = value.trim()
+  // Distinguish decimal commas from thousands groups without floating point.
+  if (/^[1-9]\d{0,2}(?:,\d{3})+(?:\.\d+)?$/.test(value) && !(scale >= 3 && /^\d+,\d{3}$/.test(value)))
+    value = value.replaceAll(',', '')
+  else if (/^\d+,\d+$/.test(value)) value = value.replace(',', '.')
+  if (!/^\d{1,30}(?:\.\d+)?$/.test(value)) throw new DealsError(invalid)
   const [whole, fraction = ''] = value.split('.')
-  if (fraction.length > scale) throw new DealsError('Use at most ' + scale + ' decimal places for this currency.')
+  if (fraction.length > scale) throw new DealsError(scale ? 'Use at most ' + scale + ' decimal places for ' + currency + '.'
+    : 'Use a whole amount for ' + currency + ', with no decimals.')
   return { valueMinor: BigInt(whole + fraction.padEnd(scale, '0')).toString(), currency }
 }
 
 export function decimal({ valueMinor, currency }: Money) {
+  if (!valueMinor) return ''
   const scale = currencies.findIndex(list => list.has(currency))
   const digits = valueMinor.padStart(scale + 1, '0')
   return scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits
 }
 
 export function amount(money: Money) {
-  return decimal(money) + ' ' + money.currency
+  if (!money.valueMinor) return 'No price yet'
+  const [whole, fraction] = decimal(money).split('.')
+  return whole!.replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (fraction ? '.' + fraction : '') + ' ' + money.currency
 }
 
 export const closed = (stage: Stage) => stage === 'paid' || stage === 'lost'
@@ -130,7 +142,7 @@ export function pipeline(rows: DealRow[]): Group[] {
     const deals = rows.filter(deal => deal.stage === stage)
     const totals = new Map<string, bigint>()
     for (const { currency, valueMinor } of deals)
-      totals.set(currency, (totals.get(currency) ?? 0n) + BigInt(valueMinor))
+      if (valueMinor) totals.set(currency, (totals.get(currency) ?? 0n) + BigInt(valueMinor))
     return { stage, deals, totals: Array.from(totals, ([currency, sum]) => ({ currency, valueMinor: sum.toString() })) }
   })
 }

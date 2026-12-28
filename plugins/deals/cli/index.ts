@@ -5,10 +5,10 @@ import {
   type Entry, type Group, type Input, type Interaction, type Request,
 } from '../index.ts'
 
-export const help = `alrai deals client-add "name" [--kind person|company] [--email address] [--phone number] [--notes "text"]
+export const help = `alrai deals client-add "name" [--kind person|company] [--email address] [--phone number] [--notes "text"] [--follow-up DATE]
 alrai deals clients ["name"] | client ID | client-edit ID [--name "name"] [contact options]
 alrai deals contact CLIENT email|phone
-alrai deals add "title" --client ID --value 1500.00 --currency USD [--stage lead] [--deliver-by DATE] [--payment-due DATE] [--follow-up DATE]
+alrai deals add "title" --client ID [--value 1500.00 --currency USD] [--stage lead] [--deliver-by DATE] [--payment-due DATE] [--follow-up DATE]
 alrai deals pipeline | move ID lead|talking|agreed|delivering|delivered|paid|lost
 alrai deals edit ID [--title "title"] [--value amount --currency code] [date options]
 alrai deals log CLIENT "note" | log-edit ID "note" | follow-up ID DATE|clear [--note "text"] | due
@@ -16,7 +16,7 @@ alrai deals delete DEAL-OR-LOG --confirm | client-delete ID --confirm | trash | 
 alrai deals export | overview [CLIENT] | pending | approve ID | cancel ID
 Use YYYY-MM-DD or clear for dates. Add --version NUMBER to check an edit against a previous read.`
 
-type Command = Exclude<Input['command'], 'propose' | 'undo-follow-up'>
+type Command = Exclude<Input['command'], 'propose' | 'undo-follow-up' | 'directory'>
 const positions: Record<Command, string[]> = {
   'client-add': ['name'], 'client-edit': ['id'], 'client-delete': ['id'], clients: ['query'], client: ['id'],
   contact: ['id', 'field'],
@@ -55,7 +55,7 @@ function parse(command: string, args: string[]): Input {
 }
 
 function clientLine(c: ClientRow) {
-  return [c.name, c.kind, c.id].filter(Boolean).join('  ')
+  return [c.name, c.kind, c.followUp && 'Follow up ' + c.followUp, c.id].filter(Boolean).join('  ')
 }
 
 function dealLine(d: Deal | DealRow) {
@@ -105,8 +105,11 @@ export function runDeals(home: string, args: string[], json: boolean) {
           .filter(Boolean).join('  '))]),
       !groups.length && 'No deals yet.'].filter(Boolean).join('\n')
   }
-  if ('deals' in result && result.deals) return result.deals.map(d =>
-    (deadlines(d)[0]!.day < result.today ? 'Overdue  ' : 'Today  ') + dealLine(d)).join('\n') || 'No deals due.'
+  if ('deals' in result && result.deals) return [
+    ...result.deals.map(d => ({ day: deadlines(d)[0]!.day, line: dealLine(d) })),
+    ...result.clients.map(c => ({ day: c.followUp, line: clientLine(c) })),
+  ].sort((a,b) => a.day.localeCompare(b.day)).map(d =>
+    (d.day < result.today ? 'Overdue  ' : 'Today  ') + d.line).join('\n') || 'Nothing due.'
   if ('file' in result) return result.message
   if ('cancelled' in result) return 'Cancelled.'
   if ('version' in result) return (result.deletedAt ? 'Moved to trash  ' : '') + line(result)

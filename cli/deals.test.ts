@@ -55,7 +55,7 @@ test('deal values and stage totals stay exact in minor units, separately for eac
   const moved = await add('10.00', 'USD')
   await go('move', moved.id, 'agreed')
   await assert.rejects(add('1.001', 'USD'), /decimal places/)
-  await assert.rejects(add('1.5', 'JPY'), /decimal places/)
+  await assert.rejects(add('1.5', 'JPY'), /no decimals/)
   const groups = await go<Group[]>('pipeline')
   assert.deepEqual(groups.find(g => g.stage === 'lead')?.totals, [
     { currency: 'USD', valueMinor: '9007199254741000' }, { currency: 'EUR', valueMinor: '29' },

@@ -84,9 +84,9 @@ export type Actions = {
   busy: boolean;
   edit: (deal: DealRow) => void;
   openClient: (id: string) => void;
-  follow: (deal: DealRow) => void;
+  follow: (row: DealRow | ClientRow) => void;
   move: (deal: DealRow, stage: Stage) => void;
-  done: (deal: DealRow) => void;
+  done: (row: DealRow | ClientRow) => void;
 };
 
 function StagePicker({ deal, actions }: { deal: DealRow; actions: Actions }) {
@@ -118,14 +118,29 @@ function StagePicker({ deal, actions }: { deal: DealRow; actions: Actions }) {
   </label>;
 }
 
+function When({ label, day, today, onClick }: { label: string; day: string; today: string; onClick: () => void }) {
+  return <button className={"dl-when" + (day < today ? " late" : day === today ? " today" : "")} onClick={onClick}>
+    <b>{label}{day < today && " late"}</b>
+    <time dateTime={day}>{day === today ? "Today" : displayDate(day, today)}</time>
+  </button>;
+}
+
 export function DealList({ rows, actions, mode = "pipeline" }: {
-  rows: DealRow[]; actions: Actions; mode?: "pipeline" | "due" | "client";
+  rows: (DealRow | ClientRow)[]; actions: Actions; mode?: "pipeline" | "due" | "client";
 }) {
   const { today, busy, edit, openClient, follow, done } = actions;
   return <div className={"dl-list dl-" + mode}>
     <div className="dl-row dl-labels"><span>Deal{mode !== "client" && " / Client"}</span>
       <span>Value</span><span>Stage</span><span>{mode === "due" ? "Due" : "Next date"}</span></div>
     {rows.map(d => {
+      if ("name" in d) return <div key={d.id} className="dl-row dl-client-due">
+        <div className="dl-subject">
+          <button onClick={() => openClient(d.id)}>{actions.labels.get(d.id) ?? d.name}</button>
+          <small>{d.hint || "Client follow-up"}</small>
+        </div>
+        <div className="dl-dates"><When label="Follow up" day={d.followUp} today={today} onClick={() => follow(d)} /></div>
+        <button className="btn dl-done" disabled={busy} onClick={() => done(d)}>Done</button>
+      </div>;
       const dates = deadlines(d);
       const visible = mode === "due" ? dates.filter(item => item.day <= today) : dates.slice(0, 1);
       const client = actions.labels.get(d.client) ?? d.clientName;
@@ -138,11 +153,7 @@ export function DealList({ rows, actions, mode = "pipeline" }: {
         <StagePicker key={d.stage} deal={d} actions={actions} />
         <div className="dl-dates">
           {visible.map(({ label, day }) =>
-            <button key={label} className={"dl-when" + (day < today ? " late" : day === today ? " today" : "")}
-              title={label + " · " + d.title} onClick={() => label === "Follow up" ? follow(d) : edit(d)}>
-              <b>{label}{day < today && " late"}</b>
-              <time dateTime={day}>{day === today ? "Today" : displayDate(day, today)}</time>
-            </button>)}
+            <When key={label} {...{ label, day, today }} onClick={() => label === "Follow up" ? follow(d) : edit(d)} />)}
           {!dates.length && !closed(d.stage) && <button className="dl-when" title={"Set follow-up for " + d.title}
             onClick={() => follow(d)}><Icon name="calendar" />Set date</button>}
         </div>

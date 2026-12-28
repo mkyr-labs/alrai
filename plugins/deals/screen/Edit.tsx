@@ -13,25 +13,25 @@ export type Form =
   | { kind: "client"; client?: ClientDetail }
   | { kind: "deal"; deal?: DealRow; client?: ClientRow; stage?: Stage }
   | { kind: "log"; client: Client; entry?: Interaction }
-  | { kind: "done"; deal: DealRow }
-  | { kind: "follow"; deal: DealRow }
+  | { kind: "done" | "follow"; row: DealRow | ClientRow }
   | { kind: "delete"; row: Entry }
   | { kind: "export" };
 
-export type Save = (change: Change, message: string, undo?: (saved: Entry) => Change) => Promise<void>;
-export const target = ({ id, version }: Entry) => ({ id, version });
+export type Save = (change: Change, message: string, undo?: (saved: Entry) => Change, pick?: (c: ClientRow) => void) => Promise<void>;
+export const target = ({ id, version }: Pick<Entry, "id" | "version">) => ({ id, version });
 
 function Day({ label, value, set }: { label: string; value: string; set: (day: string) => void }) {
   return <label>{label}<input type="date" min="1000-01-01" max="2999-12-31" value={value}
     onChange={e => set(e.target.value)} /></label>;
 }
 
-export function Edit({ Editor, form, clients, labels, save, close, busy }: {
+export function Edit({ Editor, form, clients, labels, save, close, busy, lastCurrency = "" }: {
   Editor: EditorComponent; form: Form; clients: ClientRow[]; labels: Map<string, string>;
-  save: Save; close: () => void; busy: boolean;
+  save: Save; close: () => void; busy: boolean; lastCurrency?: string;
 }) {
   const client = form.kind === "client" ? form.client : undefined;
-  const deal = form.kind === "deal" || form.kind === "follow" ? form.deal : undefined;
+  const deal = form.kind === "deal" ? form.deal : undefined;
+  const [addingClient, setAddingClient] = useState(false);
   const [remove, setRemove] = useState(form.kind === "delete" ? form.row : undefined);
   const removed = useRef(false);
   const [note, setNote] = useState(form.kind === "log" ? form.entry?.note ?? "" : "");
@@ -45,15 +45,19 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
   const [notes, setNotes] = useState(client?.notes ?? "");
   const [subject, setSubject] = useState(deal?.title ?? "");
   const [value, setValue] = useState(deal ? decimal(deal) : "");
-  const [currency, setCurrency] = useState(deal?.currency ?? "");
+  const [currency, setCurrency] = useState(deal?.currency || lastCurrency);
   const [stage, setStage] = useState(form.kind === "deal" ? form.stage || "lead" : "lead");
   const [deliverBy, setDelivery] = useState(deal?.deliverBy ?? "");
   const [paymentDue, setPayment] = useState(deal?.paymentDue ?? "");
-  const [followUp, setFollowUp] = useState(deal?.followUp ?? "");
+  const [followUp, setFollowUp] = useState(form.kind === "follow" ? form.row.followUp : client?.followUp ?? deal?.followUp ?? "");
   const base = { close, disabled: busy };
   const followDate = <Day label="Follow-up" value={followUp} set={setFollowUp} />;
   const trash = (row: Entry) => <button type="button" className="dl-delete" onClick={() => setRemove(row)}>
     <Icon name="trash" />Move to trash</button>;
+
+  if (addingClient) return <Edit Editor={Editor} form={{ kind: "client" }} clients={clients} labels={labels}
+    busy={busy} close={() => setAddingClient(false)}
+    save={(input, message, undo) => save(input, message, undo, c => { select(c); setQuery(""); })} />;
 
   if (remove) {
     const isClient = "name" in remove;
@@ -77,13 +81,14 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
 
   if (form.kind === "client") {
     const dirty = name !== (client?.name ?? "") || kind !== (client?.kind ?? "") ||
-      phone !== (client?.phone ?? "") || email !== (client?.email ?? "") || notes !== (client?.notes ?? "");
-    const fields = { name, kind, email, phone, notes };
+      phone !== (client?.phone ?? "") || email !== (client?.email ?? "") || notes !== (client?.notes ?? "") ||
+      followUp !== (client?.followUp ?? "");
+    const fields = { name, kind, email, phone, notes, followUp };
     return <Editor {...base} disabled={busy || !!client && !dirty} title={client ? "Edit client" : "New client"} submit={client ? "Save changes" : "Add client"}
       dirty={dirty} save={() => client
         ? save({ command: "client-edit", ...target(client), ...fields }, "Client updated.", row => ({
           command: "client-edit", ...target(row), name: client.name, kind: client.kind,
-          email: client.email, phone: client.phone, notes: client.notes,
+          email: client.email, phone: client.phone, notes: client.notes, followUp: client.followUp,
         }))
         : save({ command: "client-add", ...fields }, "Client added.", row => ({ command: "client-delete", ...target(row) }))}>
       <div className="dl-fields client-fields">
@@ -98,6 +103,7 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
         <label>Phone<input value={phone} onChange={e => setPhone(e.target.value)} type="tel" maxLength={80} /></label>
       </div>
       <label>Notes<textarea value={notes} onChange={e => setNotes(e.target.value)} rows={4} maxLength={5000} /></label>
+      <Day label="Client follow-up (optional)" value={followUp} set={setFollowUp} />
       {client && (client.deals.length ? <div className="dl-blocked">
         <button type="button" className="dl-delete" disabled><Icon name="trash" />Move to trash</button>
         <span>Has {client.deals.length} {client.deals.length === 1 ? "deal" : "deals"}. Move {client.deals.length === 1 ? "it" : "them"} to trash first.</span>
@@ -121,14 +127,14 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
   }
 
   if (form.kind === "done") {
-    const d = form.deal;
+    const d = form.row;
     return <Editor {...base} title="Complete follow-up" submit="Done" dirty={!!note || !!followUp}
       save={() => save({ command: "follow-up", ...target(d), day: followUp, note },
         followUp ? "Next follow-up saved." : "Follow-up completed.", row =>
           "interaction" in row && typeof row.interaction === "string"
             ? { command: "undo-follow-up", ...target(row), day: d.followUp, interaction: row.interaction }
             : { command: "follow-up", ...target(row), day: d.followUp })}>
-      <p>{d.title} · {labels.get(d.client) ?? d.clientName}</p>
+      <p>{subjectLine(d, labels)}</p>
       <label>What happened? (optional)<textarea rows={3} maxLength={5000} value={note}
         placeholder="Add a note to the client’s timeline" onChange={e => setNote(e.target.value)} /></label>
       <Day label="Next follow-up (optional)" value={followUp} set={setFollowUp} />
@@ -136,12 +142,12 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
   }
 
   if (form.kind === "follow") {
-    const d = form.deal;
+    const d = form.row;
     return <Editor {...base} title="Follow-up" submit={followUp || !d.followUp ? "Save date" : "Clear follow-up"}
       dirty={followUp !== d.followUp} disabled={busy || followUp === d.followUp}
       save={() => save({ command: "follow-up", ...target(d), day: followUp },
         followUp ? "Follow-up saved." : "Follow-up cleared.", row => ({ command: "follow-up", ...target(row), day: d.followUp }))}>
-      <p>{d.title} · {labels.get(d.client) ?? d.clientName}</p>{followDate}
+      <p>{subjectLine(d, labels)}</p>{followDate}
       {followUp && <button className="btn dl-clear" type="button" onClick={() => setFollowUp("")}>Clear date</button>}
     </Editor>;
   }
@@ -150,11 +156,12 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
   const options = query ? clients.filter(c => matches(c.name, query)) : clients;
   const shown = options.slice(0, showAll ? options.length : 60);
   if (selected && !shown.some(c => c.id === selected.id)) shown.unshift(selected);
-  const dirty = deal ? subject !== deal.title || value !== decimal(deal) || currency !== deal.currency ||
+  const priceOptional = deal ? deal.stage === "lead" || !deal.valueMinor : stage === "lead";
+  const dirty = deal ? subject !== deal.title || value !== decimal(deal) || !!value && currency !== deal.currency ||
     deliverBy !== deal.deliverBy || paymentDue !== deal.paymentDue || followUp !== deal.followUp
-    : !!(subject || value || currency || deliverBy || paymentDue || followUp || query || selected && selected !== form.client || stage !== (form.stage || "lead"));
+    : !!(subject || value || currency !== lastCurrency || deliverBy || paymentDue || followUp || query || selected && selected !== form.client || stage !== (form.stage || "lead"));
   function saveDeal() {
-    const fields = { title: subject, value, currency, deliverBy, paymentDue, followUp: closed(deal?.stage ?? stage) ? "" : followUp };
+    const fields = { title: subject, value, currency: value ? currency : "", deliverBy, paymentDue, followUp: closed(deal?.stage ?? stage) ? "" : followUp };
     if (deal) return save({ command: "edit", ...target(deal), ...fields }, "Deal updated.", row => ({
       command: "edit", ...target(row), title: deal.title, value: decimal(deal), currency: deal.currency,
       deliverBy: deal.deliverBy, paymentDue: deal.paymentDue, followUp: deal.followUp,
@@ -180,17 +187,21 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
           onChange={e => select(clients.find(c => c.id === e.target.value))}>
           <option value="">{options.length ? "Choose a client" : "No matching clients"}</option>
           {shown.map(c => <option value={c.id} key={c.id}>{labels.get(c.id) ?? c.name}
-            {c.kind && " · " + title(c.kind)}</option>)}
+            {c.hint ? " · " + c.hint : c.kind && " · " + title(c.kind)}</option>)}
         </select></label>
         <label>Stage<select value={stage} onChange={e => setStage(e.target.value as Stage)}>
           {stages.map(s => <option key={s} value={s}>{title(s)}</option>)}
         </select></label>
       </div>
+      <div className="dl-pick">
+        <button type="button" className="btn" onClick={() => setAddingClient(true)}>+ New client</button>
+        {selected && clients.find(c => c.id === selected.id)?.hint}
+      </div>
     </>}
     <div className="dl-fields client-fields">
-      <label>Value<input required value={value} inputMode="decimal" placeholder="1500.00"
-        data-error="Enter a value, for example 1500.00." onChange={e => setValue(e.target.value)} /></label>
-      <label>Currency<input required value={currency} maxLength={3} placeholder="USD" autoComplete="off"
+      <label>Value{priceOptional && " (optional)"}<input required={!priceOptional} value={value} inputMode="decimal" placeholder={priceOptional ? "No price yet" : "1500.00"}
+        data-error="Enter an amount like 1500.00" onChange={e => setValue(e.target.value)} /></label>
+      <label>Currency<input required={!!value} value={currency} maxLength={3} placeholder="USD" autoComplete="off"
         data-error="Enter a currency code." onChange={e => setCurrency(e.target.value.toUpperCase())} /></label>
     </div>
     <div className="dl-fields dates">
@@ -200,4 +211,8 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
     </div>
     {deal && trash(deal)}
   </Editor>;
+}
+
+function subjectLine(row: DealRow | ClientRow, labels: Map<string, string>) {
+  return "name" in row ? labels.get(row.id) ?? row.name : row.title + " · " + (labels.get(row.client) ?? row.clientName);
 }

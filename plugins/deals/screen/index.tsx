@@ -1,7 +1,7 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import {
-  amount, dueDeals, type Change, type ClientDetail, type ClientRow,
+  amount, deadlines, type Change, type ClientDetail, type ClientRow, type DealRow,
   type Entry, type Group, type Stage,
 } from "../engine/fields";
 import { clientLabels, DealList, Icon, matches, Page, Search, Stages, title, type Actions } from "./Lists";
@@ -17,12 +17,14 @@ type ScreenProps = {
   setNotice(text: string, undo?: () => void): void;
   Editor: EditorComponent;
 };
-type Data = { clients: ClientRow[]; groups: Group[] };
+type Data = { clients: ClientRow[]; groups: Group[]; currency: string };
 type Tab = "Pipeline" | "Clients" | "Follow-ups" | "Trash";
 
-function Empty({ heading, hint }: { heading: string; hint?: string }) {
-  return <div className="empty"><strong>{heading}</strong>{hint}</div>;
+function Empty({ heading, hint, children }: { heading: string; hint?: string; children?: ReactNode }) {
+  return <div className="empty"><strong>{heading}</strong>{hint}{children}</div>;
 }
+
+const nextDay = (row: DealRow | ClientRow) => "name" in row ? row.followUp : deadlines(row)[0]?.day ?? "";
 
 function Details({ client, actions, open }: { client: ClientDetail; actions: Actions; open: (form: Form) => void }) {
   return <>
@@ -38,12 +40,16 @@ function Details({ client, actions, open }: { client: ClientDetail; actions: Act
       </div>}
       {client.notes && <p className="dl-copy">{client.notes}</p>}
       {!client.email && !client.phone && !client.notes && <p>No contact details or notes yet.</p>}
+      <button className="btn dl-client-date" onClick={() => actions.follow(client)}><Icon name="calendar" />
+        {client.followUp ? "Follow up " + displayDate(client.followUp, actions.today) : "Set client follow-up"}</button>
     </div>
     <div className="dl-section"><h3>Deals <span>{client.deals.length}</span></h3>
       <button className="btn" onClick={() => open({ kind: "deal", client })}>+ New deal</button>
     </div>
     {client.deals.length ? <Page rows={client.deals} size={8}>{rows => <DealList rows={rows} actions={actions} mode="client" />}</Page>
-      : <Empty heading="No deals yet" hint="Add the first deal for this client." />}
+      : <Empty heading="No deals yet">
+          <button className="btn" onClick={() => open({ kind: "deal", client })}>+ New deal</button>
+        </Empty>}
     <div className="dl-section"><h3>Timeline</h3>
       <button className="btn" onClick={() => open({ kind: "log", client })}>+ Log interaction</button>
     </div>
@@ -56,7 +62,9 @@ function Details({ client, actions, open }: { client: ClientDetail; actions: Act
           onClick={() => open({ kind: "log", client, entry: item })}><Icon name="edit" /></button>
         <button className="icon-button" title="Move interaction to trash" aria-label="Move interaction to trash"
           onClick={() => open({ kind: "delete", row: item })}><Icon name="trash" /></button>
-      </div>)}</Page> : <Empty heading="No interactions yet" hint="Log a call, message or meeting here." />}
+      </div>)}</Page> : <Empty heading="No interactions yet">
+        <button className="btn" onClick={() => open({ kind: "log", client })}>+ Log interaction</button>
+      </Empty>}
   </>;
 }
 
@@ -78,10 +86,10 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
   useEffect(() => {
     if (busy) return;
     let live = true;
-    Promise.all([run("clients"), run("pipeline"), inTrash ? run("trash") : undefined])
-      .then(([clients, groups, removed]) => {
+    Promise.all([run("directory"), run("pipeline"), inTrash ? run("trash") : undefined])
+      .then(([directory, groups, removed]) => {
         if (!live) return;
-        setData({ clients: clients as ClientRow[], groups: groups as Group[] });
+        setData({ ...directory as Pick<Data, "clients" | "currency">, groups: groups as Group[] });
         setTrash(removed as Entry[] | undefined);
         setError("");
       }).catch(() => { if (live) setError("Couldn’t load Deals & clients."); });
@@ -91,7 +99,10 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
   const lists = useMemo(() => {
     const clients = data?.clients ?? [];
     const deals = data?.groups.flatMap(g => g.deals) ?? [];
-    return { clients, deals, labels: clientLabels(clients), due: dueDeals(deals, today) };
+    const due = [...clients, ...deals].map(row => ({ row, day: nextDay(row) }))
+      .filter(item => item.day && item.day <= today)
+      .sort((a, b) => a.day.localeCompare(b.day)).map(item => item.row);
+    return { clients, deals, labels: clientLabels(clients), due };
   }, [data, today]);
   const { clients, labels, deals, due } = lists;
   const filtered = useMemo(() => query && tab === "Clients"
@@ -119,12 +130,15 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
       if (await change(() => execute(undo), "Change undone.")) retry();
     }));
   }
-  const save: Save = async (input, message, undo) => {
+  const save: Save = async (input, message, undo, pick) => {
     // On a stale save, keep the draft open but reload the record behind it.
     // Reopening the editor must show the latest version even with a fixed clock.
     const result = await execute(input).finally(retry);
     const row = result as Entry;
-    if (input.command === "client-add") navigate("Clients", row.id);
+    if (input.command === "client-add" && "name" in row) {
+      if (pick) pick(row);
+      else navigate("Clients", row.id);
+    }
     if (input.command === "client-delete") select("");
     if (input.command === "add") {
       if (tab === "Clients") navigate("Clients", input.client);
@@ -146,14 +160,14 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
     today, busy, labels,
     edit: deal => open({ kind: "deal", deal }),
     openClient: id => navigate("Clients", id),
-    follow: deal => open({ kind: "follow", deal }),
+    follow: row => open({ kind: "follow", row }),
     move: (deal, stage) => apply({ command: "move", ...target(deal), stage }, "Moved to " + title(stage) + ".",
       row => ({ command: "move", ...target(row), stage: deal.stage, followUp: deal.followUp })),
-    done: deal => open({ kind: "done", deal }),
+    done: row => open({ kind: "done", row }),
   };
   const newClient = tab === "Clients" || !clients.length;
   const isDue = tab === "Follow-ups";
-  const shown = useMemo(() => (isDue ? due : deals).filter(d =>
+  const shown = useMemo(() => (isDue ? due : deals).filter(d => "name" in d ? matches(d.name, query) :
     (!stage || d.stage === stage) && (!query || matches(d.title + " " + d.clientName, query))),
     [isDue, due, deals, query, stage]);
   return <section className="card dl-screen">
@@ -187,7 +201,9 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
           : <Empty heading="Trash is empty" hint="Removed clients, deals and interactions appear here." />}
       </div>
       : !clients.length ? <div className="dl-state">
-        <Empty heading="Start with a client" hint="Add a person or company, then create a deal and set a follow-up." />
+        <Empty heading="Start with a client" hint="Add a person or company, then create a deal or set a follow-up.">
+          <button className="btn primary" onClick={() => open({ kind: "client" })}>+ New client</button>
+        </Empty>
       </div>
       : tab === "Clients" ? <div className={"dl-body dl-clients" + (selected ? " selected" : "")}>
         <aside>
@@ -195,7 +211,7 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
           {filtered.length ? <Page rows={filtered} key={query} focus={filtered.indexOf(current!)}>{rows => rows.map(c =>
             <button key={c.id} aria-current={current?.id === c.id} onClick={() => select(c.id)}>
               <Icon name={c.kind === "company" ? "company" : "person"} />
-              <span><strong>{labels.get(c.id) ?? c.name}</strong><small>{c.kind ? title(c.kind) : "Client"}</small></span>
+              <span><strong>{labels.get(c.id) ?? c.name}</strong><small>{c.hint || (c.kind ? title(c.kind) : "Client")}</small></span>
             </button>)}</Page> : <p>No clients found.</p>}
         </aside>
         <div className="dl-main dl-detail" key={current?.id}>
@@ -207,7 +223,7 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
         {!isDue && <Stages groups={data.groups} stage={stage} select={setStage} />}
         <div className="dl-main">
           <div className="dl-bar">
-            <h2>{isDue ? "Deals due" : stage ? title(stage) : "All deals"} <span>{shown.length}</span></h2>
+            <h2>{isDue ? "Due now" : stage ? title(stage) : "All deals"} <span>{shown.length}</span></h2>
             <Search label="Find a deal or client" value={query} set={search} />
           </div>
           {isDue && <p className="dl-hint">Follow-ups, deliveries and payments through {displayDate(today)}. Change the stage when delivered or paid.</p>}
@@ -215,9 +231,11 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
             <DealList rows={rows} actions={actions} mode={isDue ? "due" : "pipeline"} />}</Page>
             : query ? <Empty heading="No matching deals" hint="Try another name or deal title." />
             : isDue ? <Empty heading="All caught up" hint="Follow-ups, deliveries and payments appear here when due." />
-            : <Empty heading={stage ? "No deals in this stage" : "No deals yet"} hint="Use New deal to add one." />}
+            : <Empty heading={stage ? "No deals in this stage" : "No deals yet"}>
+                <button className="btn primary" onClick={() => open({ kind: "deal", stage: stage || undefined })}>+ New deal</button>
+              </Empty>}
         </div>
       </div>}
-    {form && <Edit {...{ Editor, form, clients, labels, save, busy }} close={() => open(undefined)} />}
+    {form && <Edit {...{ Editor, form, clients, labels, save, busy }} lastCurrency={data?.currency} close={() => open(undefined)} />}
   </section>;
 }

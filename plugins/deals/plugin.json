@@ -6,6 +6,11 @@
   "icon": "M3 7h18v13H3z M8 7V4h8v3 M3 11l9 3 9-3 M12 12v4",
   "reads": [],
   "commands": {
+    "directory": {
+      "description": "Local client picker with clues for matching names and the last currency used.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
     "clients": {
       "description": "List clients and their IDs. Optionally filter by name.",
       "tool": false, "requiresApproval": false, "readOnly": true,
@@ -58,7 +63,8 @@
         "kind": {"type": "string", "enum": ["person", "company", ""]},
         "email": {"type": "string"},
         "phone": {"type": "string"},
-        "notes": {"type": "string"}
+        "notes": {"type": "string"},
+        "followUp": {"type": "string", "description": "Optional local follow-up date for this client, YYYY-MM-DD."}
       }, "required": ["name"]
     },
     "client-edit": {
@@ -71,11 +77,12 @@
         "kind": {"type": "string", "enum": ["person", "company", ""]},
         "email": {"type": "string"},
         "phone": {"type": "string"},
-        "notes": {"type": "string"}
+        "notes": {"type": "string"},
+        "followUp": {"type": "string"}
       }, "required": ["id", "version"]
     },
     "add": {
-      "description": "Create a deal for a client. Defaults to lead. Use the client version if available.",
+      "description": "Create a deal for a client. Defaults to lead. Omit both value and currency for an unpriced lead. Use the client version if available.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "client": {"type": "string"},
@@ -87,7 +94,7 @@
         "paymentDue": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
         "followUp": {"type": "string", "description": "Local YYYY-MM-DD or an empty string to clear."},
         "stage": {"type": "string", "enum": ["lead", "talking", "agreed", "delivering", "delivered", "paid", "lost"]}
-      }, "required": ["client", "title", "value", "currency"]
+      }, "required": ["client", "title"]
     },
     "edit": {
       "description": "Update a deal. To change the amount, give both value and currency.",
@@ -114,7 +121,7 @@
       }, "required": ["id", "version", "stage"]
     },
     "follow-up": {
-      "description": "Set or clear a follow-up date for an open deal. Optionally log what happened for the client.",
+      "description": "Set or clear a follow-up date for a client or open deal. Optionally log what happened for the client.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": {"type": "string"},
