@@ -4259,3 +4259,128 @@ replay('Priya editor after the handover', 2, async (t, check) => {
     check((day === 22 ? '97' : '133') + ' current editor reaches reply provider', found)
   }
 })
+
+// Block 14. The numbers are rows in the two-call trace, including decisions.
+const nov = (day: number) => '2027-11-0' + day
+
+replay('Lucía receipt labels and corrections', 9, async (t, check) => {
+  const { send, memory, accept, page } = trial(t)
+  page('finance', 'Money.')
+  const main = 'my money is mostly in euros, some usd and gbp from brands abroad'
+  await send(oct(25), 'fyi ' + main, [fact(main, '', '', 'preference', '', { about: 'map:finance', key: 'currency_mix' })])
+  accept()
+  const sale = '2 sessions at 60 for Jon, paid three days ago'
+  const units = { action: 'new', quantity: '2', unit_price: '60' }
+  await send(oct(29), sale, [fact(sale, '120', 'Jon', 'income', 'three days ago', units)])
+  const jon = () => memory.facts().filter(f => f.person === 'Jon' && f.flow === 'income')
+  const card = memory.suggestions()[0]
+  check('3/34 verified total and main unit', card?.afterText.includes('120 EUR (your usual currency)') === true &&
+    jon()[0]?.amount === '12000' && localDay(jon()[0]!.validFrom) === oct(26), card?.afterText)
+  for (const q of ["Jon paid three days ago so the 26th, and it's 2 x 60 = 120 total", 'the Jon one, same payment, only the date was wrong']) {
+    const reply = await send(oct(29), q, k => [fact(q, '120', 'Jon', 'income', oct(26), { ...units, total: '120',
+      action: 'correction', replaces: k.find(f => f.text.includes('Jon'))?.id })], { type: 'correction', operation: 'income' })
+    check('38/39 ' + q, !reply.answer.includes('?') && jon().length === 1 && jon()[0]?.currency === 'EUR' &&
+      localDay(jon()[0]!.validFrom) === oct(26) && memory.suggestions().length === 1, reply.answer)
+  }
+  accept()
+  const talk = 'anteayer me pagaron 75 por una charla en el gimnasio'
+  await send(oct(31), talk, [fact(talk, '75', '', 'income', 'anteayer')], { language: 'es' })
+  accept()
+  both(check, '125 Jon', await send(nov(8), 'when did jon pay for his two sessions, and how much was it', [],
+    { operation: 'recall' }, marker('INCOME', '', 'party')), includes(oct(26), '€120'))
+  both(check, '140 income list', await send(nov(8), 'how much did I make in october', [], { operation: 'income', scope: 'all' },
+    marker('INCOME', '', 'all', { total: true })), s => includes(oct(26), '€120', '€75', 'Money plugin')(s) && !/me pagaron/i.test(s))
+  const first = 'Kinetic paid 900 today, half the reels'
+  const last = 'Hollis Media sent 300 for the podcast today'
+  await send(oct(30), first, [fact(first, '900', 'Kinetic', 'income', 'today', { action: 'partial' })])
+  await send(oct(30), last, [fact(last, '300', 'Hollis Media', 'income', 'today')])
+  const correction = 'that was dollars, not euros'
+  await send(oct(30), correction, k => [fact(correction, '900', 'Kinetic', 'income', '', { currency: 'USD',
+    action: 'correction', replaces: k.find(f => f.person === 'Kinetic')!.id })], { type: 'correction', operation: 'income' })
+  check('42 unnamed currency clarification refers to the last receipt', memory.facts().some(f => f.person === 'Kinetic' &&
+    f.currency === 'EUR') && memory.facts().some(f => f.person === 'Hollis Media' && f.currency === 'USD'), memory.suggestions().map(s => s.afterText))
+  accept()
+  const back = 'Pablo Ruiz gave me back 40'
+  await send(nov(3), back + ', I paid him too much', [fact(back, '40', 'Pablo Ruiz', 'refund', '', { about: 'map:finance/spending' }),
+    fact('I paid him too much', '', 'Pablo Ruiz', 'detail', '', { action: 'keep', about: 'map:finance/spending' })])
+  check('86 one reviewable refund', memory.facts().filter(f => f.person === 'Pablo Ruiz').length === 1 &&
+    memory.suggestions()[0]?.about === 'map:finance/refunds', memory.suggestions())
+  accept()
+  const follow = 'and the first part? when was that and how much'
+  await send(nov(8), 'when did Kinetic pay the second half of the reels?', [], { operation: 'recall' }, 'OK', 'exam')
+  both(check, '122 follow-up with a verified pick', await send(nov(8), follow, [], { operation: 'recall' },
+    k => marker('INCOME', '', 'party', { matches: k.filter(f => f.person === 'Kinetic').map(f => f.id) }), 'exam'), includes('900', 'Kinetic'))
+  check('no overwritten approved payments', jon().length === 1 && jon()[0]?.amount === '12000')
+})
+
+replay('Lucía estimates, refunds and repeat labels', 7, async (t, check) => {
+  const { send, memory, accept, page } = trial(t)
+  page('finance/income', 'Income.')
+  page('finance/spending', 'Spending.')
+  const rent = 'gym rent paid 600 this morning'
+  await send(oct(25), rent, [fact(rent, '600', '', 'expense', 'this morning', { action: 'new' })])
+  accept()
+  const again = 'gym rent paid 600 again, november'
+  const reply = await send(nov(1), again, k => [fact(again, '600', '', 'expense', 'November 2027', { action: 'repeat',
+    replaces: k.find(f => f.flow === 'expense')!.id })], { scope: 'topic', subject: 'gym rent' })
+  check('64 November receipt not lost', memory.suggestions().length === 1 && !reply.answer.includes('Which payment'), reply.answer)
+  const other = "this is november's rent, the october one was separate"
+  const confirmed = await send(nov(1), "no, it's another one. " + other, [fact(other, '600', '', 'expense', nov(1), { action: 'new' })],
+    { type: 'correction', operation: 'expense', confirmation: 'new' })
+  check('67 lands once', !confirmed.answer.includes('?') && memory.suggestions().length === 1 &&
+    memory.facts().some(f => f.amount === '60000' && localDay(f.validFrom) === nov(1)), confirmed.answer)
+  accept()
+  const estimate = 'membership estimate 520, not paid yet'
+  const balance = { about: 'map:finance/spending', key: 'unpaid', action: 'keep' }
+  await send(oct(31), estimate, [fact(estimate, '520', '', 'unpaid', '', balance)], { scope: 'topic', subject: 'membership' })
+  const income = 'please put the membership under Income, not Spending'
+  await send(oct(31), income, k => [fact(income, '520', '', 'unpaid', '', { ...balance, action: 'change',
+    about: 'map:finance/income', replaces: k.find(f => f.kind === 'unpaid')!.id })], { type: 'correction', scope: 'topic', subject: 'membership' })
+  check('55/61 correction moves the amount to Income', memory.suggestions().some(s => s.about.endsWith('/income') && s.afterText.includes('520')) &&
+    memory.facts().filter(f => f.kind === 'unpaid').length === 1, memory.suggestions())
+  accept()
+  const payout = 'membership payout came in, 497'
+  await send(nov(5), payout, [fact(payout, '497', '', 'income', '', { action: 'new' })], { scope: 'topic', subject: 'membership payout' })
+  check('102 closes estimate', memory.suggestions()[0]?.action === 'change', memory.suggestions())
+  accept()
+  check('no open estimate', !memory.facts().some(f => f.kind === 'unpaid') && memory.facts().some(f => f.amount === '49700'))
+  const deal = 'Sunday Club confirmed the reel, 900, they pay in a week'
+  const agreement = await send(nov(4), deal, [fact('Sunday Club confirmed the reel', '', 'Sunday Club', 'sale', '', { total: '900' }),
+    fact('they pay in a week', '900', 'Sunday Club', 'unpaid', 'in a week', { action: 'new', about: 'map:finance/income' })],
+    { type: 'mixed', operation: 'remember', request: deal })
+  check('96 one agreement without a sale', !agreement.answer.includes('?') && memory.suggestions()[0]?.afterText.includes('900') === true &&
+    memory.facts().some(f => f.kind === 'unpaid' && f.amount === '90000'), agreement.answer)
+  const restate = 'sunday club reel is 900, confirmed, not paid yet, due 11 november'
+  const next = await send(nov(4), restate, [fact(restate, '900', '', 'unpaid', '11 november', { action: 'new', about: 'map:finance/income' })],
+    { type: 'mixed', operation: 'remember' })
+  check('100 actual statement', !next.answer.includes('?') && !memory.facts().some(f => f.flow && f.amount === '90000'), next.answer)
+})
+
+replay('Lucía prices across the new year', 6, async (t, check) => {
+  const { page, send, accept, memory } = trial(t)
+  const brands = 'map:business/brands/rates', coaching = 'map:business/coaching/prices'
+  page('business/brands/rates', 'Brand rates. reel 900. story 450, max 3 per month.')
+  const old = 'Coaching session: 60 EUR, 45 min.'
+  page('business/coaching/prices', 'Coaching prices. ' + old + ' 10-pack 540, valid 3 months.')
+  const reel = 'from 1 November a reel is 1,000'
+  await send(oct(26), reel, [fact(reel, '1000', '', 'rate', '', { key: 'reel_rate', about: brands, valid_from: nov(1) })])
+  accept()
+  const price = (date: string, q: string, subject = '', language = 'en') => send(date, q, [], { operation: 'recall' },
+    marker('PRICE', subject, subject ? 'topic' : 'all', { language }))
+  both(check, '31 still 900', await price(oct(28), 'what do I charge for a reel this week?', 'reel'), s => s.includes('900') && !s.includes('1,000'))
+  for (const [i, q] of ['from January a coaching session is 70, not 60', 'keep coaching at 60 for now, the 70 only starts in january'].entries()) {
+    await send(oct(30), q, [fact(q, '70', '', 'rate', '', { key: 'coaching_session', action: 'change', about: coaching,
+      oldLine: old, valid_from: '2028-01-01', currency: 'EUR', text: old.replace('60', '70') })])
+    const card = memory.suggestions()[0]!
+    check('44/49 ' + q, includes('60', '70', 'January 2028')(card?.afterText ?? ''), card?.afterText)
+    memory.decide(card.id, i ? 'accept' : 'reject')
+  }
+  const minimum = 'brand minimum is 800 now'
+  await send(nov(1), minimum, [fact(minimum, '800', '', 'rate', '', { about: brands, key: 'brand_minimum', text: 'My minimum brand deal rate is 800.' })])
+  accept()
+  both(check, '144 bare marker', await send(nov(8), "what's my brand minimum now", [], { operation: 'recall' }, '[PRICE]'), includes('800'))
+  both(check, '148 current menu', await price(nov(8), 'what are all my prices?'), s =>
+    includes('1,000', '450', '540', '3 months', '60', '70')(s) && !s.includes('900'))
+  both(check, '143 January across year boundary', await price(nov(8), '¿Cuánto cobro por una sesión de coaching a partir de enero?',
+    'sesión de coaching', 'es'), s => includes('70', 'sesión')(s) && !s.includes('Coaching session'))
+})

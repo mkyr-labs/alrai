@@ -110,8 +110,9 @@ function linkDebt(debt: Fact, items: Observation[], all: Fact[]) {
       // A selected topic can itself be the brand. Require the exact
       // named subject at the head of both receipts and a unique debt.
       const subject = p.settlementSubject
-      const named = subject && /^\p{Lu}\p{L}{2,}$/u.test(subject) && p.quote.startsWith(subject + ' ') &&
-        debt.text.startsWith(subject + ' ')
+      const named = subject && (/^\p{Lu}\p{L}{2,}$/u.test(subject) && p.quote.startsWith(subject + ' ') &&
+        debt.text.startsWith(subject + ' ') || debt.about.endsWith('/income') && subject.length >= 5 &&
+        itemWords(p.quote)[0] === subject && itemWords(debt.text).includes(subject))
       const matches = all.filter(f => {
         if (f.kind !== 'unpaid' || f.validUntil) return false
         if (named && quoted(f.text, subject)) return true
@@ -725,7 +726,11 @@ export class Memory {
     const selected = schedule && item.action === 'change' ? context.facts.find(f =>
       f.id === item.replaces && f.about === about && !f.flow)?.text || item.oldLine : ''
     const current = all.filter(f => f.about === about && (!f.validUntil || !payment && f.validUntil > start))
-    let target = confirmed || (!schedule ? current.find(f => f.id === item.replaces &&
+    const moved = item.kind === 'unpaid' && item.action === 'change' && about.endsWith('/income') &&
+      all.find(f => f.kind === 'unpaid' && f.id === item.replaces && !f.validUntil && f.amount === item.amount &&
+        f.about !== about && context.facts.some(c => c.id === f.id) &&
+        !this.db.prepare("SELECT 1 FROM suggestions WHERE fact=? AND status='accepted'").get(f.id))
+    let target = confirmed || moved || (!schedule ? current.find(f => f.id === item.replaces &&
       (context.facts.some(c => c.id === f.id) || payment && f.kind === 'unpaid' && f.person === item.person) &&
       ((!!f.flow || f.kind === 'payment' || f.kind === 'undated') === payment || payment && (f.kind === 'event' || f.kind === 'unpaid'))) : undefined)
     const change = !schedule && (item.action === 'change' || item.action === 'remove')
@@ -772,7 +777,7 @@ export class Memory {
     const prior = target ??
       current.find(f => !payment && f.kind === item.kind && normalize(f.text) === normalize(item.text)) ??
       (item.kind !== 'payment' && (change || payment || priced && same?.kind === item.kind && same.amount) ? same : undefined)
-    if (prior && !(payment && change) && (normalize(prior.text) === normalize(item.text) || payment && additional ||
+    if (prior && !moved && !(payment && change) && (normalize(prior.text) === normalize(item.text) || payment && additional ||
         item.action === 'none' || priced && prior.amount === priced && (!prior.currency || prior.currency === item.currency))) {
       this.reinforce(prior, item, at)
       return prior.id
@@ -844,7 +849,7 @@ export class Memory {
     const mapOnly = !prior && !current.some(f => f.key === normalize(item.key))
     const protectedLine = !payment && all.some(f => f.flow && f.about === about &&
       matchStatement(f.text, [item.oldLine]))
-    const offer = !prior && change && item.kind === 'rate' && !protectedLine && priceChange(body, item, effective > at)
+    const offer = !prior && (change || effective > at) && item.kind === 'rate' && !protectedLine && priceChange(body, item, effective > at)
     if (offer) {
       item.text = offer.text
       item.currency = offer.currency

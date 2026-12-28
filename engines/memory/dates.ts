@@ -250,7 +250,10 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
     const month = long ?? (day ? shortMonths.get(name.toLowerCase()) : undefined)
     if (month === undefined) continue
     if (name.toLowerCase() === 'may' && !day && !year && !/^May[.?!\s]*$|\b(?:in|from|for|during|until|since|of)\s+May\b/.test(text)) continue
-    const target = year ? Number(year) : y - Number(payment && month > m)
+    // A yearless price change can cross New Year. Payment lookups
+    // still use the most recent occurrence of the named month.
+    const forward = !payment && month < m && /\b(?:from|a partir de)\s*$/i.test(text.slice(0, match.index))
+    const target = year ? Number(year) : forward ? y + 1 : y - Number(payment && month > m)
     if (day) return exact(target, month, day)
     wholeMonth ??= { from: calendar(target, month, 1), until: calendar(target, month + 1, 0) }
   }
@@ -314,6 +317,7 @@ export function paymentDay(when: string, quote: string, at: string, fallback: st
   // A transfer reported as happening now can mention a different
   // billing month. A specific transfer day, if given, takes priority.
   const month = range && range.from.endsWith('-01') && range.from.slice(0, 7) === range.until.slice(0, 7)
+  if (month && range.from === localDay(at)) return range.from
   if ((!range || month) && /\b(?:just|now|gerade|soeben)\b/i.test(quote)) return localDay(at)
   if (!range) return when ? '' : fallback
   if (!range.from || range.from !== range.until || range.from > localDay(at)) return ''

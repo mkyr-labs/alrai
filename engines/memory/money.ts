@@ -115,9 +115,11 @@ export function possibleCurrency(text: string) {
 // multiple codes without a selected ISO field.
 export function majorityCurrency(text: string) {
   const clauses = text.split(/[,;]/)
-  const stated = clauses.filter(c => /^\s*most of my [\p{L} ]+ is [A-Z]{3}[.!]?\s*$/iu.test(c))
-  const [first, other] = stated
-  if (first && !other) return currencies(first).at(0)
+  const stated = clauses.flatMap(c => {
+    const unit = c.match(/\b(?:most of my [\p{L} ]+ is|my [\p{L} ]+ is mostly(?: in)?)\s+([\p{L}]+)[.!]?\s*$/iu)?.[1]
+    return unit ? [currencyReply(unit, new Set())] : []
+  })
+  if (stated.length === 1) return stated[0]
 }
 
 export function quotedCurrency(pages: Context['pages'], about: unknown, source: string, code: string) {
@@ -126,8 +128,14 @@ export function quotedCurrency(pages: Context['pages'], about: unknown, source: 
 }
 
 export function currencyFor(facts: Fact[], pages: Context['pages'] = []) {
-  const stated = facts.find(f => f.kind === 'currency' && f.currency)?.currency
-  if (stated) return stated
+  for (const f of facts) {
+    if (f.kind === 'currency' && f.currency) return f.currency
+    // Older extractions called an explicit majority a preference.
+    if (f.kind === 'preference' && terms(f.key.replaceAll('_', ' ')).includes('currency')) {
+      const stated = majorityCurrency(f.text)
+      if (stated) return stated
+    }
+  }
   // Only a dedicated Map field is self-describing. Free prose needs
   // a currency label, never a count of the member's past payments.
   const fields = pages.flatMap(p => statements(p.text).flatMap(({ source }) => {
@@ -412,7 +420,7 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
 
 // A price can share a sentence with a capacity or other limit. Match
 // exactly one cited price and replace only those digits on the card.
-export function priceChange(body: string, item: Pick<Observation, 'amount' | 'currency' | 'text' | 'quote' | 'oldLine'>, future: boolean) {
+export function priceChange(body: string, item: Pick<Observation, 'amount' | 'currency' | 'text' | 'quote' | 'oldLine' | 'key'> & { action?: string }, future: boolean) {
   if (!item.amount) return
   let old = item.oldLine
   if (future && !old) {
@@ -427,7 +435,21 @@ export function priceChange(body: string, item: Pick<Observation, 'amount' | 'cu
       return words && words.length && words.every(w => names.includes(w)) &&
         values.length === 1 && [...figures(source)].some(n => n.amount === values[0]!.amount)
     })
-    if (offers.length === 1) old = offers[0]!.source
+    if (item.action !== 'add' && offers.length === 1) old = offers[0]!.source
+    if (!old) {
+      // A single unpriced heading and its bare amount can also be the
+      // previous offer. Require the exact service, not just a shared word.
+      const bare = statements(body).filter(({ source }) => {
+        const offer = plainOffer(source)
+        const heading = offer && itemWords(offer.name)
+        return heading && heading.length && heading.every(w => names.includes(w)) &&
+          heading.join(' ') === itemWords(item.key.replaceAll('_', ' ')).join(' ')
+      })
+      if (bare.length === 1) {
+        const before = bare[0]!.source
+        return { before, currency: item.currency ?? null, text: before.replace(/\d+(?:[.,]\d+)*(?=[.!?]?$)/, display(item.amount)) }
+      }
+    }
   }
   if (!old) return
   const [picked, second] = [...figures(old)]
@@ -472,6 +494,10 @@ function mapPrices(pages: PricePage[], versions: Fact[], active: Fact[], overvie
       if (successor && active.includes(successor)) return []
       const selected = picked.has(source.replace(/[.!;]$/, ''))
       const bare = plainOffer(source)
+      // Pack sizes and validity periods are terms, not competing prices.
+      if (sheet && /^\d+[-‑]\p{L}+\s+\d+(?:[.,]\d+)?\s*,/u.test(source)) {
+        return [{ text: source, about: page.address, selected, menu: true, next: undefined }]
+      }
       const own = source.includes(': ') && bare?.name.toLowerCase() === label(page.address).split(' → ').at(-1)?.toLowerCase()
       const menu = grouped.has(line) && (source.includes(': ') && basis(source, { operation: 'rate' }) === anchors.get(line) ||
         /^\D+\d+(?:[.,]\d+)?\s*%/.test(source))
@@ -570,7 +596,7 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
       ? name[0]!.toUpperCase() + name.slice(1) + ' — ' + display(rule.amount!, rule.currency || currency)
       : measureText(rule, currency) }
   }
-  if (query.scope === 'topic' && relevant.length === 1) return minimum(relevant[0]!)
+  if ((!query.scope || query.scope === 'topic') && relevant.length === 1) return minimum(relevant[0]!)
   // Only fold a handwritten price into a fact when the same page,
   // property, unit and amount identify it. Equal prices alone are common.
   const typed = rates.filter(f => !rules.includes(f)).map(f => {
@@ -624,6 +650,12 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
     const description = itemWords(e.text)
     return words.length && words.every(w => description.some(d => d === w || d.length >= 4 && w.startsWith(d)))
   })
+  // A translated subject can retain the original service name even
+  // when the other words differ. Only one dated price may match it.
+  if (!exact.length && topic && translation(query) && query.from) {
+    const linked = candidates.filter(e => e.id && words.some(w => w.length >= 5 && itemWords(e.text).includes(w)))
+    if (linked.length === 1) return result(linked)
+  }
   const soleParty = party && candidates.length === 1 && !qualifier(message) &&
     (!unit || duration(candidates[0]!.text) === unit)
   return result(all || soleParty ?
@@ -829,7 +861,7 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     const order = orderTerms(f)
     const quantity = order ? ' (' + order.count + ' × ' + display(order.unit, code) +
       (order.discount ? ', −' + order.discount + '%' : order.fixed ? ', −' + display(order.fixed, code) : '') + ')' : ''
-    if (!showItem && !person && quantity) {
+    if (!showItem && !person && (quantity || overview && query.total)) {
       lines.push(bullet + day + ' — ' + amount + quantity)
       continue
     }

@@ -141,12 +141,31 @@ export function parseNotes(data: Partial<Query> & {
     })
     if (data.facts.length) data.type = 'mixed'
   }
+  // Use the amount roles, even when a completed sale was labelled income.
+  // ground still requires the count, unit price and arithmetic in the quote.
+  for (const f of data.facts) {
+    if (f.kind === 'income' && f.quantity && f.unit_price && !f.replaces && f.action !== 'correction') {
+      f.kind = 'sale'
+      if (!f.total && statedAmount(line(f.quote), line(f.amount)) === f.amount && f.amount !== f.unit_price) f.total = f.amount
+    }
+  }
   const transfers = data.facts.filter(f => ['income', 'expense', 'refund', 'return', 'sale'].includes(line(f?.kind)))
   // A separately labelled settlement can supply this sale's final amount.
   const order = transfers.find(f => f.kind === 'sale')
   const paid = transfers.find(f => f.kind === 'income')
   // One agreement can be tagged as a sale and as a receipt still
   // awaited. A due day is not evidence that the amount has arrived.
+  const due = data.facts.find(f => f.kind === 'unpaid')
+  if (order && due && data.facts.length === 2 && order.person && order.person === due.person &&
+      order.total && order.total === due.amount && quoted(input.message, line(due.quote)) &&
+      quoted(input.message, line(order.quote)) && statedAmount(input.message, line(order.total)) &&
+      !/[?？\r\n]/.test(input.message) && input.message.length <= 360) {
+    due.quote = due.text = input.message
+    data.facts = [due]
+    transfers.length = 0
+    data.request = ''
+    data.type = 'statement'
+  }
   if (order && paid && transfers.length === 2 && paid.action === 'keep' && !paid.amount && paid.when &&
       order.quote === paid.quote && order.person && order.person === paid.person) {
     order.kind = 'unpaid'
@@ -227,6 +246,21 @@ export function parseNotes(data: Partial<Query> & {
   const when = line(picked?.when)
   const dayPhrase = when && quoted(message, when) && dayReply(when, input.at)
   const ready = input.pending.length === 1 && input.pending[0]
+  // A currency-only follow-up cannot change a different receipt merely
+  // because the classifier copied its amount and ID from context.
+  if (ready && ready.kind === 'payment' && picked && correction && picked.currency &&
+      data.facts.length === 1 && !/\d/.test(message) && !dayPhrase &&
+      !input.context.facts.some(f => f.person && quoted(message, f.person)) &&
+      /^that (?:was|is)\b/i.test(message)) {
+    picked.replaces = ready.id
+    picked.amount = picked.person = picked.when = ''
+    picked.kind = ready.flow
+  }
+  // An echoed correction with no new evidence cannot move a receipt.
+  if (ready && picked && correction && chosen === ready.id && ready.kind === 'payment' && ready.amount &&
+      ready.amount === minor(line(picked.amount)) && ready.person && quoted(message, ready.person) &&
+      !/\d/.test(message) && !picked.currency && !period(message, input.at, true) &&
+      input.recent.at(-1)?.user && statedAmount(input.recent.at(-1)!.user, line(picked.amount))) return notes
   // The answer supplies direction only. Never copy a different amount,
   // person or date over the original event, or classify a lookup as an answer.
   const event = chosen ? input.context.facts.find(f => f.id === chosen) : ready
@@ -306,6 +340,13 @@ export function parseNotes(data: Partial<Query> & {
     (!picked?.amount || undated[0]?.amount?.replace(/^-/, '') === minor(line(picked.amount)))
     ? calendar.from : undefined
 
+  // A reply can repeat the last card's amount in the labels alone.
+  // Never save an extra amount-less event for that confirmation.
+  if (ready && ready.kind === 'payment' && picked?.action === 'new' && data.type === 'correction' &&
+      data.facts.length === 1 && !/\d/.test(message) && !picked.person && !ready.person &&
+      ready.flow === picked.kind && ready.amount === minor(line(picked.amount)) &&
+      itemWords(ready.text).some(w => itemWords(message).includes(w))) return notes
+
   // A date answer can be followed by an explanation. Only interpret
   // the leading date when this chat is actually waiting for one.
   const prefix = undated.length && data.facts.length <= 1 && (data.type === 'correction' ||
@@ -358,7 +399,9 @@ export function parseNotes(data: Partial<Query> & {
     const receipt = data.type === 'mixed' && !request && operation === 'remember' && order?.quote === quote &&
       order.quantity && order.unit_price && order.total
     if (receipt && kind === 'percent') continue
-    if (embedded && quoted(quote, input.message) && !(receipt && f === order) && (request || kind !== 'tentative')) continue
+    const promise = kind === 'unpaid' && !request && data.type === 'mixed' && data.operation === 'remember' &&
+      data.facts.length === 1 && !/[?？]/.test(message) && statedAmount(quote, line(f.amount))
+    if (embedded && quoted(quote, input.message) && !promise && !(receipt && f === order) && (request || kind !== 'tentative')) continue
     if (!flow && request && quoted(quote, request) && data.type === 'mixed') continue
     let about: string
     // Providers sometimes express a new Map branch as a rooted path.
@@ -446,8 +489,41 @@ export function parseNotes(data: Partial<Query> & {
     const price = resolve(line(f.price))
     const checked = ground(item, { ...input, currency, message: source, language: query.language, singlePayment, oneParty, shared, singleFact: data.facts.length === 1,
       correction: intent === 'correction', quantity: line(f.quantity), returned: kind === 'return', sale: kind === 'sale', unitPrice, total, price })
+    if (checked?.kind === 'unpaid' && !checked.person && checked.amount && f.action === 'keep' &&
+        checked.about.endsWith('/spending') && !checked.replaces) {
+      // A payerless estimate alone does not establish spending.
+      checked.about = checked.about.slice(0, -'/spending'.length)
+    }
+    if (checked?.kind === 'unpaid' && data.type === 'correction' && checked.replaces) {
+      // Moving a memory-only estimate must keep its verified amount.
+      // An approved Map entry still requires the normal change workflow.
+      const prior = input.context.facts.find(p => p.id === checked.replaces && p.kind === 'unpaid' && p.amount)
+      const income = input.context.pages.find(p => p.address.endsWith('/income') && quoted(message, 'Income'))
+      const target = income?.address ?? about
+      if (prior && prior.about !== target && target.endsWith('/income') &&
+          (!checked.amount || checked.amount === prior.amount) &&
+          !input.context.pages.some(p => p.address === prior.about && quoted(p.text, prior.text))) {
+        checked.about = target
+        checked.text = prior.text
+        checked.amount = prior.amount
+        checked.currency = prior.currency
+        checked.action = 'change'
+      }
+    }
     if (checked?.replaces && checked.flow === 'income' && !checked.person && data.scope === 'topic' &&
         query.matches?.includes(checked.replaces) && quoted(quote, subject)) checked.settlementSubject = subject
+    if (checked?.kind === 'payment' && checked.flow === 'income' && !checked.person && !checked.replaces &&
+        data.scope === 'topic' && quoted(quote, subject)) {
+      // A payerless estimate and its payout can share a unique named
+      // topic even when the provider did not select the estimate ID.
+      const topic = itemWords(subject)[0]
+      const open = topic && topic.length >= 5 && (input.unpaid ?? []).filter(old =>
+        !old.person && old.about.endsWith('/income') && itemWords(old.text).includes(topic))
+      if (open && open.length === 1) {
+        checked.replaces = open[0]!.id
+        checked.settlementSubject = topic
+      }
+    }
     if (checked?.kind === 'payment' && checked.person && checked.amount && shared.length > 1) {
       const topic = subject && quoted(quote, subject) && !shared.some(name => quoted(subject, name)) ? ' — ' + subject : ''
       checked.text = checked.person + topic + ' — ' + display(checked.amount, checked.currency ?? '')
@@ -464,7 +540,7 @@ export function parseNotes(data: Partial<Query> & {
     // matching receipt. A stale pick must never create a payment.
     if (checked?.intent === 'same' && f.action === 'repeat' && input.context.facts.some(old =>
       old.id === resolve(line(f.replaces)) && old.kind === 'payment' && old.flow === checked.flow &&
-      old.person === checked.person && old.amount === checked.amount &&
+      (old.person ?? null) === checked.person && old.amount === checked.amount &&
       (!old.currency || !checked.currency || old.currency === checked.currency))) checked.intent = 'repeat'
     if (!checked && flow && (intent === 'correction' || intent === 'same' || item.action === 'remove')) notes.paymentIssue = 'target'
     if (!checked && kind === 'sale') notes.paymentIssue ??= 'total'
@@ -475,6 +551,16 @@ export function parseNotes(data: Partial<Query> & {
         !checked.amount && !checked.person)) checked.action = 'none'
     if (checked && (f.action !== 'repeat' || checked.action === 'none' ||
         checked.kind === 'payment' || checked.kind === 'undated')) notes.facts.push(checked)
+  }
+  // A same-party explanation of a refund belongs on that receipt, not
+  // as an independent account of spending which the member can't review.
+  const refund = notes.facts.find(f => f.flow === 'refund' && f.kind === 'payment')
+  const detail = notes.facts.find(f => f.kind === 'detail' && f.action === 'none')
+  if (refund?.person && detail && notes.facts.length === 2 && refund.person === detail.person &&
+      !/\d/.test(detail.quote) && detail.about.endsWith('/spending') && message.endsWith(detail.quote)) {
+    refund.text += ' — ' + detail.quote
+    notes.facts = [refund]
+    data.facts = data.facts.filter(f => f.quote !== detail.quote)
   }
   // Some providers echo older observations as well. Only ask about
   // missing current details, never about an unrelated prior turn.
@@ -512,7 +598,8 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
   const direction = context.facts.some(needsDirection) ?
     'For an explicit answer about who paid, return income or expense with the unconfirmed event ID in replaces.\n' : ''
   const prompt = instruction +
-    'Use kind currency only for an explicit main currency. Quote the main clause, set its ISO code and omit exceptions. For a payment with no stated unit or default, include an explicit Map currency preference as kind currency, action keep, with its exact page and quote. Never infer a preference from prices or transfers.\n' +
+    'For a promised payout use unpaid on Income, never Spending. Refile an estimate on correction and select its ID when it lands. A refund with an explanation is one receipt. A currency-only follow-up refers to the last transfer unless another is named. Give a future price its next effective date.\n' +
+    'Use kind currency for an explicit main currency including money mostly in one currency, never preference. Quote the main clause, set its ISO code and omit exceptions. For a payment with no stated unit or default, include an explicit Map currency preference as kind currency, action keep, with its exact page and quote. Never infer a preference from prices or transfers.\n' +
     (pending.length ? 'For each possible duplicate in payments use same or new only for an explicit answer about that payment, otherwise unclear. Keep separate facts and corrections in facts.\n' : '')
   const shape = !pending.length ? schema : object({ ...schema.properties, ...(pending.length === 1
     ? { confirmation: decision }

@@ -249,8 +249,9 @@ export function ground(item: Observation, input: Source) {
       message.match(/\p{L}+/gu)?.some(w => currencyReply(w, input.knownCurrencies) === requested)) supplied.push(requested)
   item.currency = supplied.find(u => u === requested) ?? (supplied.length === 1 ? supplied[0] : null)
   if (item.kind === 'currency') {
-    if (!quotedUnits.length) return
-    if (supplied.length > 1) item.currency = majorityCurrency(item.quote) ?? item.currency
+    const majority = majorityCurrency(item.quote)
+    if (!quotedUnits.length && !majority) return
+    item.currency = majority ?? item.currency
     if (!item.currency) return
   }
   if (amount && evidence.some(n => n.unit === '%' && n.amount === amount) &&
@@ -355,7 +356,10 @@ export function ground(item: Observation, input: Source) {
     const priced = item.kind === 'rate' && item.amount ? statements(item.quote)
       .filter(s => numbers(s.source).some(n => n.amount === item.amount && !n.unit)) : []
     const clause = withoutParty(priced.length === 1 ? priced[0]!.source : item.quote, item.person)
-    if (start && !supportedDay(start, clause, at) && !supportedDay(start, withoutParty(message, item.person), at)) item.validFrom = ''
+    const nextYear = item.kind === 'rate' && start && Number(start.slice(0, 4)) === new Date(at).getFullYear() + 1 &&
+      !/\b\d{4}\b/.test(clause) && period(clause, at)?.from === new Date(at).getFullYear() + start.slice(4) &&
+      period(clause, at)!.from < localDay(at)
+    if (start && !nextYear && !supportedDay(start, clause, at) && !supportedDay(start, withoutParty(message, item.person), at)) item.validFrom = ''
     // A provider can label a future price with today's date. Recover
     // an explicit effective day from this price's own clause only.
     if (item.kind === 'rate' && !item.validFrom) {

@@ -39,6 +39,12 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
   if (!query.scope && contact) query.scope = 'party'
   query.subject = payments && query.scope === 'all' ? '' : query.scope === 'party' && contact ? contact :
     requested && quoted(question, requested) ? requested : shortName || contact || (referenced ? requested : '')
+  if (payments && query.scope === 'party' && !query.subject && query.matches?.length === 1) {
+    const picked = facts.find(f => f.id === query.matches![0] && f.kind === 'payment' && f.flow === query.operation)
+    const previous = recent.at(-1)?.user
+    if (picked?.person && previous && quoted(previous, picked.person) &&
+        contacts.filter(name => quoted(previous, name)).length === 1) query.subject = picked.person
+  }
   if (payments && query.scope === 'party' && !query.subject) {
     // Older receipts can have a named party only in the approved line.
     const picked = query.matches?.length === 1 && facts.find(f => f.id === query.matches![0] &&
