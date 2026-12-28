@@ -1,5 +1,5 @@
 import { hash } from 'node:crypto'
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
@@ -67,9 +67,11 @@ export function readDraft(path: string) {
   }
 }
 
+const archive = 'content/scripts/previous'
+const prefix = (script: Script) => basename(script.scriptPath, '.md') + '-v'
+
 function keepDraft(home: string, previous: Script, version: number) {
-  const name = basename(previous.scriptPath, '.md')
-  const copy = `content/scripts/previous/${name}-v${version}.md`
+  const copy = `${archive}/${prefix(previous)}${version}.md`
   const path = pathIn(home, copy)
   // A retry after an interrupted save may already have this copy.
   if (!existsSync(path)) save(path, previous.text)
@@ -124,6 +126,24 @@ class Store {
     // An editor can change the file without touching the database, even with a frozen clock.
     const version = piece.version + '-' + hash('sha256', text, 'hex').slice(0, 24)
     return { id: piece.id, title: piece.title, scriptPath: piece.scriptPath!, text, version }
+  }
+
+  history(piece: Piece, version?: number) {
+    const current = this.script(piece)
+    const directory = pathIn(this.home, archive)
+    const start = prefix(current)
+    const versions: number[] = []
+    if (existsSync(directory)) {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        if (!entry.isFile() || !entry.name.startsWith(start)) continue
+        const number = Number(entry.name.slice(start.length, -3))
+        if (Number.isSafeInteger(number) && number > 0 && entry.name === start + number + '.md') versions.push(number)
+      }
+    }
+    versions.sort((a, b) => b - a)
+    if (version === undefined) return { current, versions }
+    if (!versions.includes(version)) throw new Error('That draft is no longer available. Choose another version.')
+    return { current, versions, previous: readDraft(pathIn(this.home, archive + '/' + start + version + '.md')) }
   }
 
   private preview(change: Change) {

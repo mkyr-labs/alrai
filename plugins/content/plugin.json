@@ -58,6 +58,15 @@
       "arguments": { "id": { "type": "string" } },
       "required": ["id"]
     },
+    "script-history": {
+      "description": "Read the current script and the available previous versions. Preview one saved draft by its version number.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {
+        "id": { "type": "string" },
+        "version": { "type": "integer", "minimum": 1 }
+      },
+      "required": ["id"]
+    },
     "script-write": {
       "description": "Replace the entire script. Use the version returned by script and provide the complete Markdown text.",
       "tool": true, "requiresApproval": true,
