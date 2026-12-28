@@ -1,3 +1,5 @@
+import { itemWords } from './items.ts'
+
 // Bind approval to one complete statement. An AI-provided line can be a whole paragraph.
 const bullet = /^(?:[-*+•]\s+)/
 const key = (s: string) => s.trim().replace(bullet, '').replace(/[.!?;]$/, '').replace(/\s+/g, ' ').toLowerCase()
@@ -41,7 +43,7 @@ export function changedDay(text: string, next: string) {
 
 // Compare wall times independently of spelling. Keep the member's
 // original spelling for the proposed line.
-const clock = /\b(?:([01]?\d|2[0-3])(?::([0-5]\d)|h([0-5]\d)?)|(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])m)\b/gi
+const clock = /\b(?:([01]?\d|2[0-3])(?::([0-5]\d)|h([0-5]\d)|(?<=\d\d)h)|(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])m)\b/gi
 
 function times(text: string) {
   return [...text.matchAll(clock)].map(m => ({
@@ -56,8 +58,32 @@ export function singleTime(text: string) {
   return values.length === 1 ? values[0]!.minute : undefined
 }
 
-export function hasTime(text: string) {
-  return times(text).length > 0
+const hours = /\b\d+h\b/i
+export function hasSchedule(text: string) {
+  return times(text).length > 0 || hours.test(text)
+}
+
+// Validate the selected rule, independently of how the change was phrased.
+// A pair of new times must not replace a single time (or vice versa).
+export function selectedTime(before: string, quote: string, next: string) {
+  const old = times(before)
+  const after = times(next)
+  const evidence = times(quote)
+  // A duration changes a quantity, not a time of day.
+  if (!old.length && !after.length && hours.test(before) && hours.test(next)) {
+    return key(before).replace(hours, '#') === key(next).replace(hours, '#') &&
+      quote.match(hours)?.[0] === next.match(hours)?.[0]
+  }
+  if (!old.length || old.length !== after.length || !after.every(t => evidence.some(e => e.minute === t.minute))) return false
+  const subject = itemWords(before.replace(clock, ''))
+  const proposed = itemWords(next.replace(clock, ''))
+  if (!subject.length || !proposed.length ||
+      !proposed.includes(subject[0]!) && !subject.includes(proposed[0]!)) return false
+  if (evidence.length === after.length) return true
+  // When both values are quoted, an extra clause with its own subject
+  // (e.g. a second day) must stay separate.
+  return after.length === 1 && evidence.length === 2 && evidence.some(t => t.minute === old[0]!.minute) &&
+    proposed.every(w => subject.includes(w))
 }
 
 export function correctedTime(message: string, next: string) {

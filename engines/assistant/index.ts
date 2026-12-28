@@ -58,6 +58,9 @@ function lookupCommand(draft: string, request: string, context: Context): Query 
     if (['all', 'topic', 'party'].includes(data.scope)) query.scope = data.scope
     if (typeof data.subject === 'string' && quoted(request, data.subject)) query.subject = data.subject
     if (typeof data.period === 'string' && quoted(request, data.period)) query.period = data.period
+    if (data.refund === true) query.refund = true
+    if (data.total === true) query.total = true
+    if (['hour', 'day', 'week', 'month', 'year'].includes(data.unit)) query.unit = data.unit
     if (Array.isArray(data.matches)) query.matches = context.facts.filter((_, i) =>
       data.matches.map(String).includes(String(i + 1))).map(f => f.id)
   } catch { /* A bare marker is still a lookup, never display the JSON. */ }
@@ -65,7 +68,7 @@ function lookupCommand(draft: string, request: string, context: Context): Query 
 }
 
 export async function chat(memory: Memory, message: string, session?: string, provider?: Provider,
-  options?: { onReply?: (reply: string) => void, signal?: AbortSignal, tools?: PluginTools }) {
+  options?: { onPartial?: (text: string) => void, onReply?: (reply: string) => void, signal?: AbortSignal, tools?: PluginTools }) {
   if (!message.trim()) throw new Error('Enter a message.')
   memory.refresh()
   const at = now(memory.home)
@@ -91,23 +94,39 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const signal = options?.signal
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const turnId = id('t')
-  const { draft, ran } = await reply(ai, prompt, name, turnId, signal, privateInput ? undefined : options?.tools)
+  // Commands, unverified figures and storage claims need the final
+  // checks below. A partial reply is transient and never enters history.
+  const partial = options?.onPartial && !privateInput ? (text: string) => {
+    // Numbered steps are ordinary text. Hold other digits until a
+    // potential price, card number or payment has been checked.
+    const body = text.replace(/^\s*\d{1,2}[.)]\s+/gm, '')
+    if (signal?.aborted || /[\[{\d£€$]/.test(body) || sensitive(text) || safeReply(text) !== text) return
+    options.onPartial?.(text)
+  } : undefined
+  const { draft, ran } = await reply(ai, prompt, name, turnId, signal, privateInput ? undefined : options?.tools, partial)
   const privateTurn = privateInput || sensitive(draft)
   const marker = draft.includes('[STATUS]') ? '[STATUS]' : draft.trim()
-  const input = { at, today, context, recent, message, currency, pending, knownCurrencies, currencyTarget, unit }
-  const lookup = !privateTurn ? lookupCommand(marker, message, context) : undefined
-  const checkFigure = !ran && !privateTurn && moneyQuestion(message) && /\d/.test(draft) && currencies(draft).length
-  const pages = lookup || checkFigure ? memory.mapPages() : []
-  const versions = lookup || checkFigure ? memory.evidence(pages) : []
+  const input = { at, today, context, recent, message, currency, pending, knownCurrencies, currencyTarget, unit,
+    social: draft.includes('[SOCIAL]') }
+  const command = !privateTurn ? lookupCommand(marker, message, context) : undefined
+  // Don't preview yesterday's receipts when a provider sends a lookup
+  // for a new amount. The second call can still classify a mixed request.
+  const statement = command && /\d/.test(message) && !moneyQuestion(message)
+  const lookup = statement ? undefined : command
+  const checkFigure = !ran && !privateTurn && /\d/.test(draft) && currencies(draft).length
+  const map = lookup || checkFigure ? memory.mapPages() : []
+  const versions = lookup || checkFigure ? memory.evidence(map) : []
+  const pages = lookup?.operation === 'rate' || checkFigure ? memory.pricePages(map) : []
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
     marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[SOCIAL\]\s*/g, ''))
-  if (lookup) {
+  if (statement) answer = 'Understood.'
+  else if (lookup) {
     const clarification = prepareQuery(lookup, facts, recent, at)
     const result = clarification ? undefined : answerFromMemory(lookup, versions, at, message, currency, pages)
     answer = clarification ?? result?.answer ?? financeNotice
     const known = new Set(context.facts.map(f => f.id))
     for (const f of versions) if (!known.has(f.id) && result?.ids.includes(f.id)) context.facts.push(f)
-  } else if (versions.length) {
+  } else if (checkFigure && (versions.length || pages.length)) {
     answer = verifyAmount(message, draft, versions, at, pages) ??
       (possibleTotal(message, draft, context.facts, at) ? financeNotice : answer)
   }
@@ -123,7 +142,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }
   // Keep the member's new facts, but don't replace a plugin answer with a memory lookup.
-  if (ran || lookup?.operation === 'rate' || notes.query?.operation === 'rate' && checkFigure) delete notes.query
+  if (ran || lookup?.operation === 'rate' || notes.query?.operation === 'rate' && checkFigure ||
+      notes.query?.operation === 'remember') delete notes.query
   const query = notes.query
   if (query && lookup) {
     query.operation = lookup.operation
@@ -137,7 +157,6 @@ export async function chat(memory: Memory, message: string, session?: string, pr
       ? 'Understood.' : approval(memory, context.facts, message, query?.subject)
     delete notes.query
   } else if (query) {
-    if (query.operation === 'income' || query.operation === 'expense') answer = financeNotice
     const clarification = prepareQuery(query, facts, recent, at)
     if (clarification) {
       answer = clarification

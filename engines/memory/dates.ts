@@ -42,12 +42,17 @@ export function lookupText(text: string, descriptions: string[]) {
   return text.replace(/\p{L}+/gu, (word, i) => {
     const before = text.slice(0, i)
     const after = text.slice(i + word.length)
-    if (season.test(word)) return /\b(?:in|last|this|im|letzten|diesem)\s+$/i.test(before) ||
-      /^\s+\d{4}\b/.test(after) ? word : ''
+    // A named billing period can differ from the date money arrived.
+    // Require the same item and period together in the saved description.
+    if (months.has(word.toLowerCase())) {
+      const billing = before.match(/\p{L}+\s+(?:for|für|pour)\s+$/iu)?.[0]
+      if (billing && descriptions.some(line => line.toLowerCase().includes((billing + word).toLowerCase()))) return ''
+    }
+    if (season.test(word)) return !/^\s+\p{L}/u.test(after) ||
+      /\b(?:in|last|this|im|letzten|diesem|over|during|since|from|between|until)(?: the)?\s+$/i.test(before) ? word : ''
     if (!weekdays.has(word.toLowerCase())) return word
     const phrase = text.slice(i).match(/^\p{L}+\s+\p{L}+/u)?.[0].toLowerCase()
-    return phrase && (descriptions.some(line => line.toLowerCase().includes(phrase)) ||
-      !/\b(?:on|last|this|am)\s+$/i.test(before)) ? '' : word
+    return phrase && descriptions.some(line => line.toLowerCase().includes(phrase)) ? '' : word
   })
 }
 

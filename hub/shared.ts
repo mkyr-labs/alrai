@@ -28,7 +28,7 @@ export function unavailable(provider: Settings["provider"]) {
   return provider === "local" ? "Not running. Start llama-server and check the server address."
     : providers[provider] + " not found. Just installed it? Restart Alrai.";
 }
-export type Job = { id: string; session: string; message: string; reply?: string };
+export type Job = { id: string; session: string; message: string; partial?: string; reply?: string };
 export type ChatUpdate = {
   jobs: Job[];
   finished?: boolean;

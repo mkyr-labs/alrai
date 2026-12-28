@@ -99,6 +99,33 @@ function askingPrice(message: string) {
   return /\b(?:costs?|prices?|rates?|I charge|sell .+ for)\b/i.test(message)
 }
 
+// Recognize units, not question templates. The provider can also supply
+// the canonical unit when the member uses a different language.
+const durations = ['hour', 'day', 'week', 'month', 'year']
+const aliases = new Map<string, string>()
+for (const unit of durations) {
+  for (const locale of ['en', 'de', 'fr', 'es', 'it', 'pt']) {
+    const format = new Intl.NumberFormat(locale, { style: 'unit', unit, unitDisplay: 'long' })
+    for (const n of [1, 2]) {
+      const name = format.formatToParts(n).find(p => p.type === 'unit')?.value
+      if (name) aliases.set(name.toLowerCase(), unit)
+    }
+  }
+}
+function duration(text: string) {
+  for (const word of terms(text)) {
+    const unit = aliases.get(word) ?? aliases.get(word.replace(/ly$/, ''))
+    if (unit) return unit
+  }
+}
+
+function isRefund(f: Fact) {
+  return f.flow === 'refund' || !!f.amount?.startsWith('-')
+}
+
+// Legacy providers can reply in prose without identifying a refund.
+const refundWord = /\b(?:refund\w*|back|zurück|erstattung\w*|rembours\w*)\b/iu
+
 // A provider may give a figure instead of the payment lookup marker.
 // Check for a new monetary amount, never an unrelated time, date or count.
 export function possibleTotal(question: string, draft: string, facts: Context['facts'], at: string) {
@@ -123,25 +150,34 @@ export function possibleTotal(question: string, draft: string, facts: Context['f
 // claims against their source, even if the provider skipped its marker.
 export function verifyAmount(message: string, draft: string, versions: Fact[], at: string, pages: Context['pages']) {
   const active = selectVersions(versions, at)
+  const lines = mapPrices(pages, versions)
+  const unit = duration(message)
   const keywords = new Set(itemWords(message))
   const related = (f: Fact) => itemWords(f.text).some(w => keywords.has(w))
   for (const { currency, amount } of figures(draft)) {
     if (numbers(message).some(v => v.amount === amount)) continue
-    if (mapPrices(pages, versions).some(text => sameAmount({ amount, currency }, text) &&
-      itemWords(text).some(w => keywords.has(w)))) continue
+    const map = lines.filter(text => sameAmount({ amount, currency }, text) &&
+      itemWords(text).some(w => keywords.has(w)))
     const cited = active.filter(f => f.amount?.replace(/^-/, '') === amount && f.currency === currency && related(f))
-    if (cited.some(f => f.kind === 'rate' || f.kind === 'payment' && f.flow !== 'refund' && !f.amount?.startsWith('-'))) continue
+    const prices = [...map, ...cited.filter(f => f.kind === 'rate').map(f => f.text)]
+    if (prices.length) {
+      if (unit && prices.every(text => duration(text) && duration(text) !== unit)) return unknownPrice
+      continue
+    }
+    if (cited.some(f => !isRefund(f))) continue
+    if (unit && versions.some(f => f.kind === 'rate' && f.amount === amount && f.currency === currency &&
+        related(f) && duration(f.text) && duration(f.text) !== unit)) return unknownPrice
     const old = versions.find(f => f.kind === 'payment' && f.replacedBy && f.amount === amount && f.currency === currency && related(f))
     if (old) {
       const current = active.find(f => f.kind === 'payment' && f.person === old.person && f.flow === old.flow)
       return current ? answerFromMemory({ operation: old.flow === 'income' ? 'income' : 'expense',
         subject: current.person ?? '', scope: 'party' }, versions, at, message, '')?.answer : 'That payment was corrected.'
     }
-    if (!askingPrice(message)) continue
+    if (refundWord.test(message)) continue
     // A provider can also explicitly cite a refund as its only source,
     // even when an older receipt has no structured payment direction.
     const refund = /\b(?:based on|going by|from) (?:\w+ ){0,2}refund\b/i.test(draft) ||
-      active.some(f => (f.flow === 'refund' || f.amount?.startsWith('-')) &&
+      active.some(f => isRefund(f) &&
       f.amount?.replace(/^-/, '') === amount && f.currency === currency)
     if (refund) return unknownPrice
   }
@@ -151,7 +187,8 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
 // independent price lines from the Map, never a receipt as a rate.
 function mapPrices(pages: Context['pages'], versions: Fact[]) {
   const recorded = new Set(versions.map(f => f.text.trim()))
-  return pages.flatMap(page => page.text.split(/\r?\n/)).map(line => line.trim()).filter(line =>
+  return pages.filter(page => !/(?:^|[:/])(?:budgets?|goals?)(?:\/|$)/i.test(page.address))
+    .flatMap(page => page.text.split(/\r?\n/)).map(line => line.trim()).filter(line =>
     !recorded.has(line) && /[:=]|\b(?:per|costs?|prices?|rates?|charge)\b/i.test(line) &&
     !figures(line).next().done)
 }
@@ -166,16 +203,18 @@ function prices(query: Query, facts: Fact[], lines: string[], message: string, c
     ...lines.map(text => ({ text, id: '', person: '' }))
   ]
   const party = query.scope === 'party' && query.subject
-  const candidates = party ? entries.filter(e => (e.person || e.text).toLowerCase().includes(party.toLowerCase())) : entries
-  const words = itemWords(message, [party || '', query.period].join(' '))
-  const scored = candidates.map(e => {
+  const unit = duration(message) || query.unit
+  const candidates = entries.filter(e => (!party || (e.person || e.text).toLowerCase().includes(party.toLowerCase())) &&
+    (!unit || duration(e.text) === unit))
+  const topic = query.scope === 'topic' && query.subject
+  const words = itemWords(topic || message, [party || '', query.period].join(' ')).filter(w => !duration(w))
+  const matched = candidates.filter(e => e.id && query.matches?.includes(e.id))
+  const all = query.scope === 'all' || !words.length && (party || unit || /\b(?:prices|rates)\b/i.test(message))
+  const exact = candidates.filter(e => {
     const description = itemWords(e.text)
-    return { ...e, score: words.filter(w => description.includes(w)).length }
+    return words.length && words.every(w => description.includes(w))
   })
-  const best = Math.max(0, ...scored.map(e => e.score))
-  const matched = scored.filter(e => e.id && query.matches?.includes(e.id))
-  const all = !words.length && (party || query.scope === 'all' || /\b(?:prices|rates)\b/i.test(message))
-  const selected = all ? scored : best ? scored.filter(e => e.score === best) : matched
+  const selected = all ? candidates : exact.length ? exact : topic && !unit ? [] : matched
   if (!selected.length) return { answer: unknownPrice, ids: [] }
   const text = [...new Set(selected.map(e => e.text))].join('\n')
   return { answer: (query.from ? query.from + ' — ' : '') + text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
@@ -209,7 +248,9 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     const day = localDay(f.validFrom)
     return (!query.from || query.from <= day) && (!query.until || query.until >= day)
   })
-  const direction = dated.filter(f => f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund')
+  const refunds = query.refund ?? refundWord.test(message)
+  const direction = dated.filter(f => refunds ? isRefund(f) :
+    f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund')
   const ids = direction.filter(f => matches.has(f.id))
   const candidates = topic ? direction : direction.filter(party)
   // Use direct evidence for named items even when a classifier missed
@@ -235,15 +276,15 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const narrow = query.scope === 'party' || !query.scope && !query.from
   // An item named for a season or weekday is not interchangeable with
   // the same client's unrelated receipts.
-  const named = narrow && lookupText(message, []) !== message
+  const named = narrow && lookupText(message, versions.filter(f => f.flow).map(f => f.text)) !== message
   const items = topic ? (ids.length ? ids : direct) : narrow && (direct.length || named) ? direct : candidates
-  const overview = query.operation === 'income' && query.from && query.until && query.from !== query.until &&
+  const overview = !refunds && query.operation === 'income' && query.from && query.until && query.from !== query.until &&
     !topic && query.scope !== 'party' && !subject
   const other = overview ? dated.filter(f => f.flow !== 'income') : []
-  const lines = items.length ? [overview ? 'Incoming payments and refunds issued' : 'Payments I remember'] :
+  const lines = items.length || other.length ? [overview && items.length ? 'Incoming payments and refunds issued' : 'Payments I remember'] :
     ['I don’t remember any matching payments.']
   for (const f of [...items, ...other]) {
-    if (f === other[0]) lines.push('Other payments in this period')
+    if (items.length && f === other[0]) lines.push('Other payments in this period')
     const day = f.key.match(/^\S+ (\d{4}-\d{2}) /)?.[1] ?? localDay(f.validFrom)
     const units = currencies(f.text)
     const code = f.currency || (units.length === 1 ? units[0] : '')
@@ -255,11 +296,12 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
       f.amount!.startsWith('-') ? 'Refund issued' : ''
     // Keep the purchase description when the payee is unknown.
     const text = f.text.replace(/^\d{4}-\d\d-\d\d — /, '')
-    const line = code && !label ? text.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g, raw =>
-      currencies(raw)[0] === code && numbers(raw)[0]?.amount === f.amount ? amount : raw) : ''
-    const detail = line.includes(amount) ? line : amount + ' — ' + (label || text)
+    const line = !label || refunds ? text.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g, raw =>
+      numbers(raw)[0]?.amount === f.amount!.replace(/^-/, '') ? amount : raw) : ''
+    const detail = line.includes(amount) ? line : amount + ' — ' + (refunds ? text : label || text)
     lines.push('• ' + day + ' — ' + detail)
   }
-  lines.push(financeNotice)
+  if (query.total || /\b(?:totals?|sum)\b/i.test(message) ||
+      !refunds && !subject && !topic && query.from && /\bhow much\b/i.test(message)) lines.push(financeNotice)
   return { answer: lines.join('\n'), ids: [...items, ...other].map(f => f.id) }
 }

@@ -16,6 +16,9 @@ export interface Query {
   subject?: string
   scope?: 'all' | 'party' | 'topic'
   matches?: string[]
+  refund?: boolean
+  total?: boolean
+  unit?: string
   period?: string
   request?: string
 }

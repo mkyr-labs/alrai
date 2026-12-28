@@ -46,7 +46,7 @@ export function Chat({ hub }: { hub: Hub }) {
 
   useEffect(() => {
     if (log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [data.turns.length, display, jobs.length, active?.reply, hub.session]);
+  }, [data.turns.length, display, jobs.length, active?.partial, active?.reply, hub.session]);
 
   return (
     <aside className="card assistant" aria-label="Assistant" hidden={display === "closed"}>
@@ -55,7 +55,7 @@ export function Chat({ hub }: { hub: Hub }) {
         <button className="btn primary" disabled={hub.busy} onClick={newChat}>+ New chat</button>
         {data.jobs.filter((job, i) => data.jobs.findIndex(j => j.session === job.session) === i).map(job =>
           <button key={job.id} className="recent running" onClick={() => showChat(job.session)}>
-            <span>{job.message}<small>{job !== active ? "Queued" : job.reply ? "Saving to memory…" : "Thinking…"}</small></span>
+            <span>{job.message}<small>{job !== active ? "Queued" : job.reply ? "Saving to memory…" : job.partial ? "Replying…" : "Thinking…"}</small></span>
           </button>)}
         <Recent hub={hub} all />
       </nav>}
@@ -88,9 +88,9 @@ export function Chat({ hub }: { hub: Hub }) {
             ))}
             {jobs.map(job => <Fragment key={job.id}>
               <div className="me">{job.message}</div>
-              {job.reply && <Markdown text={job.reply} />}
+              {(job.reply || job.partial) && <Markdown text={job.reply || job.partial!} />}
               <div className="progress" role="status">
-                {job !== active ? "Queued" : job.reply ? "Saving to memory…" : "Thinking…"}
+                {job !== active ? "Queued" : job.reply ? "Saving to memory…" : job.partial ? "Replying…" : "Thinking…"}
                 <button className="btn" onClick={() => hub.stop(job.id)}>{job === active ? "Stop" : "Cancel"}</button>
               </div>
             </Fragment>)}

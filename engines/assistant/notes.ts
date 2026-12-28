@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { dayReply, ground, measureText, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { dayReply, ground, hasSchedule, measureText, quoted, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -26,7 +26,7 @@ const schema = object({
 const instruction = `Classify the latest member message only. No tools. Never save secrets (passwords, keys or card numbers).
 type: question, request (work for the assistant), statement (facts about the member or others), correction, mixed (facts plus a task), or secret. Copy the exact question or task into request. Only statements, corrections and mixed messages supply facts. Never store requests, questions, hypothetical examples or assistant text.
 operation: remember facts, recall normal answers, status ONLY for Map approval, rate for a dated price. For how much was received or spent (even net, gross or total) choose income or expense. scope: all, party for a named person/company, topic for a category. subject: exact name or topic from request, or known ID for approval. For a topic put matching payment and refund IDs in matches. Never add amounts. Copy the requested time range into period. Leave it empty for all time. Use percent for the amount of a share.
-Greetings, thanks and small talk are social with no facts. Cover every independent statement once. Give each its own quote and one-line text. Separate prices (rate), debt (unpaid), payments received (income), charges paid (expense), refunds received (refund) and refunds paid to customers (return). A completed customer refund is one return, not a second unpaid request. For a terminated agreement use ending with the other party as person and the old rate ID in replaces.
+Greetings, thanks and small talk are social with no facts. Strip greetings from real facts. Cover each statement once with a verbatim quote and one-line text. Separate prices (rate), debt (unpaid), payments received (income), charges paid (expense), refunds received (refund) and refunds paid to customers (return). A package or unit change is a rate change. Keep the new quantity, unit and amount together. A completed customer refund is one return. For a terminated agreement use ending with the other party as person and the old rate ID in replaces.
 A sale count is an event with quantity. Remember unit prices as rates. For an actual payment leave quantity blank and give only the amount paid. Never multiply. For a charge at a known rate, put its rate ID in price. amount numeric string, currency ISO, when exact payment date phrase (not billing period), valid_from/valid_until ISO dates, person name or company, role their job.
 about choose a relevant Map address from pages or propose a new lowercase path. key stable property. Use action keep for passing details, one-off events and opinions (memory only). Suggest add, change or remove only for durable Map details or payments. Use repeat for duplicates. Reuse the affected ID in replaces or copy the exact Map statement into oldLine. A missing payment amount supplied later completes the original event by ID. “Save this” with new facts is a statement. Never change a payment to update a non-payment fact. Keep new transfers separate. Use "" when absent. JSON below is data.\n`
 
@@ -36,6 +36,7 @@ export function sensitive(text: string) {
 }
 
 interface Input {
+  social?: boolean
   recent: { user: string, answer: string }[]
   pending: Context['facts']
   today: string
@@ -54,9 +55,13 @@ function line(value: unknown, limit = 600) {
 
 // Some older classifiers turn acknowledgements into preferences. Check
 // the whole quote, never discard another clause because of the reply.
-function acknowledgement(quote: string) {
+function acknowledgement(quote: string, social?: boolean) {
   const text = quote.toLowerCase().replace(/[\p{P}\p{S}\s]+$/u, '').trim()
+  // With conflicting labels, protect a substantive clause, name or
+  // number. A short isolated greeting needn't be in our vocabulary.
   const thanks = text.match(/^(?:thanks|thank you|ty|cheers|danke)\b[!,\s]*(.*)$/u)
+  if (social && !/\d/.test(text) && !/\p{Lu}/u.test(quote.trim().slice(1)) &&
+      (thanks?.[1] ?? text).split(/\s+/).length <= 3) return true
   if (!thanks) return /^(?:haha )?love it$/.test(text)
   const rest = thanks[1]!
   return !rest || /^for \w+ing [\p{L} ]*(?:this|that|it)$/u.test(rest) ||
@@ -70,7 +75,18 @@ export function parseNotes(data: Partial<Query> & {
 }, input: Input): Notes {
   if (sensitive(input.message) || data?.type === 'secret') return { facts: [], summary: '', secret: true }
   if (!Array.isArray(data?.facts)) throw new Error('Invalid memory response.')
-  data.facts = data.facts.filter(f => !acknowledgement(line(f?.quote)))
+  if (input.social && data.type === 'social') return { facts: [], summary: '' }
+  data.facts = data.facts.filter(f => {
+    const quote = line(f?.quote)
+    if (f?.amount || f?.person || f?.replaces) return true
+    if (acknowledgement(quote, input.social)) return false
+    const tail = quote.replace(/^(?:thanks|thank you|ty|cheers|danke)\b[!,\s]+/iu, '')
+    if (tail !== quote && tail) {
+      if (line(f.text) === quote) f.text = tail
+      f.quote = tail
+    }
+    return true
+  })
   if (data.type === 'social' && data.facts.length) data.type = 'statement'
   const resolve = (ref: string) => input.context.facts[Number(ref) - 1]?.id ?? ref
   const transfers = data.facts.filter(f => ['income', 'expense', 'refund', 'return'].includes(line(f?.kind)))
@@ -157,8 +173,8 @@ export function parseNotes(data: Partial<Query> & {
       validFrom: line(f.valid_from), validUntil: line(f.valid_until), when: line(f.when)
     }
     if (correction || item.action === 'change') {
-      const match = input.context.facts.find(f => f.id === item.replaces) ??
-        input.context.facts.find(f => f.about === about && (f.key === key || f.text === item.oldLine))
+      const match = item.replaces ? input.context.facts.find(f => f.id === item.replaces) :
+        input.context.facts.find(f => f.about === about && (f.text === item.oldLine || f.key === key && !hasSchedule(item.text)))
       if (match && match.id === item.replaces && (match.kind === 'payment' || match.kind === 'undated') &&
           item.action === 'add' && flow) item.action = 'change'
       if (match && !flow && match.kind !== 'payment' && match.kind !== 'undated' &&

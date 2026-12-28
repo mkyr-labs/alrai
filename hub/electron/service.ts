@@ -130,10 +130,18 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
         if (settings.provider === "codex" && !await installed("codex")) throw new Error(unavailable("codex"));
         const ai = await chatProvider();
         controller.signal.throwIfAborted();
+        let lastUpdate = 0;
         const result = await chat(memory, job.message, job.session, ai, {
           tools: plugins.tools,
           signal: controller.signal,
+          onPartial(text) {
+            if (Date.now() - lastUpdate < 50) return;
+            lastUpdate = Date.now();
+            job.partial = text;
+            notify({ jobs });
+          },
           onReply(reply) {
+            delete job.partial;
             job.reply = reply;
             notify({ jobs });
           },
@@ -141,6 +149,7 @@ export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, not
         if (controller.signal.aborted) update.notice = result.warning;
         else update.error = result.warning;
       } catch (error) {
+        delete job.partial;
         if (!job.reply) update.restore = job;
         if (controller.signal.aborted) update.notice = "Stopped. Your message is back in the draft.";
         else update.error = error instanceof Error ? error.message : "Couldn’t reply. Try again.";

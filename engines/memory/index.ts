@@ -4,7 +4,7 @@ import { Lookup, database, id, label, localDay, mapPath, now, pages, pathIn, rea
 import { append, sessions, turns, type Turn } from './sessions.ts'
 import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
-import { changedDay, changedTime, hasTime, matchStatement, singleTime, substitute } from './statements.ts'
+import { changedDay, changedTime, hasSchedule, matchStatement, selectedTime, substitute } from './statements.ts'
 import { datedLine, midnight } from './dates.ts'
 import { answerFromMemory, currencies, currencyFor, measureText, sameAmount, unknownPrice } from './money.ts'
 import { quoted } from './details.ts'
@@ -14,6 +14,7 @@ export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
+export { hasSchedule } from './statements.ts'
 export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, moneyQuestion, possibleTotal, verifyAmount } from './money.ts'
 export { period, lookupText, dayReply } from './dates.ts'
 
@@ -63,6 +64,19 @@ export class Memory {
 
   mapPages() {
     return pages(this.home, this.warn)
+  }
+
+  // Validate evidence against the unmodified Map first. Hide the exact
+  // superseded line only when assembling the price list.
+  pricePages(map: Page[]) {
+    const changes = this.suggestions().filter(s => s.action === 'change' && s.beforeText)
+    return map.map(page => {
+      let text = page.text
+      for (const s of changes) {
+        if (page.address === s.about && matchStatement(text, [s.beforeText])) text = substitute(text, s.beforeText, '')
+      }
+      return { ...page, text }
+    })
   }
 
   constructor(home: string) {
@@ -219,7 +233,8 @@ export class Memory {
       // The member, the transcript and Forget must see the same inputs.
       const query = notes.query
       if (!notes.paymentIssue && query && query.operation !== 'remember' && query.operation !== 'recall') {
-        const result = answerFromMemory(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()), map)
+        const result = answerFromMemory(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()),
+          query.operation === 'rate' ? this.pricePages(map) : [])
         if (result && result.answer !== unknownPrice) {
           turn.answer = result.answer
           notes.usedFacts = result.ids
@@ -258,15 +273,13 @@ export class Memory {
     // Schedule changes require a matching Map statement and approval.
     // A guessed ID/key must never retire another rule on its own.
     const schedule = !payment && ['detail', 'preference', 'pattern'].includes(item.kind) &&
-      item.action !== 'remove' && hasTime(item.text)
-    if (schedule && item.action !== 'none') {
-      item.replaces = item.oldLine = ''
-      item.action = 'add'
-    }
+      item.action !== 'remove' && hasSchedule(item.text)
+    const selected = schedule && item.action === 'change' ? context.facts.find(f =>
+      f.id === item.replaces && f.about === about && !f.flow)?.text || item.oldLine : ''
     const current = all.filter(f => f.about === about && (!f.validUntil || !payment && f.validUntil > start))
-    const target = current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id) &&
-      ((!!f.flow || f.kind === 'payment' || f.kind === 'undated') === payment || payment && f.kind === 'event'))
-    const change = item.action === 'change' || item.action === 'remove'
+    const target = !schedule ? current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id) &&
+      ((!!f.flow || f.kind === 'payment' || f.kind === 'undated') === payment || payment && f.kind === 'event')) : undefined
+    const change = !schedule && (item.action === 'change' || item.action === 'remove')
     const additional = item.action === 'add' && !target
     let key = target?.key ?? normalize(item.key)
     if (payment && change && !target) return
@@ -323,7 +336,8 @@ export class Memory {
     const simple = item.oldLine.length <= 240 && !/[,;|]/.test(item.oldLine)
     if (matchStatement(body, [item.text])) return next
     if (schedule) {
-      const before = changedTime(body, turn.user, item.text)
+      const before = selected ? matchStatement(body, [selectedTime(selected, item.quote, item.text) && selected]) :
+        changedTime(body, turn.user, item.text)
       this.propose(next, before ? 'change' : 'add', before ?? '', item.reason, false)
       return next
     }
@@ -386,7 +400,7 @@ export class Memory {
         text = substitute(old, s.beforeText, after)
       }
       writePage(this.home, s.about, text)
-      if (s.action === 'change' && !s.correction && singleTime(s.beforeText) !== undefined) {
+      if (s.action === 'change' && !s.correction && hasSchedule(s.beforeText)) {
         const prior = this.facts().filter(f => f.about === s.about && f.id !== s.fact && !f.flow &&
           matchStatement(s.beforeText, [f.text]))
         if (prior.length === 1) this.replace(prior[0]!.id, s.fact, now(this.home))

@@ -1,7 +1,7 @@
 import { localDay, terms } from '@alrai/kit'
 import { paymentDay, period, supportedDay } from './dates.ts'
 import { itemWords } from './items.ts'
-import { correctedTime } from './statements.ts'
+import { correctedTime, selectedTime } from './statements.ts'
 import { currencies, display, minor, numbers } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
@@ -41,8 +41,11 @@ function quantityIn(quote: string, label: string) {
 // with its own time or a new payment statement must keep its own date.
 function openReceipt(item: Observation, input: Source) {
   const { quote, person, flow, replaces } = item
-  if (/\b(?:just|now|today|gerade|heute)\b/i.test(input.singlePayment ? input.message : quote)) return
-  const dated = item.when && quoted(quote, item.when) && period(item.when, input.at, true)?.from
+  const clause = quote.split(/[,;:!?]\s+/).find(s => numbers(s).some(n => n.amount === minor(item.amount ?? ''))) ?? quote
+  const dated = item.when && quoted(clause, item.when) && period(item.when, input.at, true)?.from
+  // A date on checking the receipt is not a new transfer. Only use
+  // the payment's own date phrase or immediacy next to the payment verb.
+  if (/\b(?:just|now|gerade)\s+(?:paid|bezahlt)\b/i.test(clause)) return
   const followup = input.correction || dated || /\b(?:was|were|war|waren)\b/i.test(quote)
   const candidates = input.context.facts.flatMap(f => {
     const linked = f.id === replaces
@@ -54,8 +57,9 @@ function openReceipt(item: Observation, input: Source) {
     const source = itemWords(f.text, omit)
     // An amount-only answer can rely on the explicit open receipt ID.
     if (!words.length && linked && f.flow) return [{ f, score: 1 }]
-    if (!followup || f.person && !quoted(quote, f.person) && !(person && quoted(quote, person))) return []
     const score = words.filter(w => source.includes(w)).length
+    if (replaces) return linked && score ? [{ f, score }] : []
+    if (!followup || f.person && !quoted(quote, f.person) && !(person && quoted(quote, person))) return []
     return score && (score >= 2 || score === words.length || score === source.length) ? [{ f, score }] : []
   }).sort((a, b) => b.score - a.score)
   const best = candidates[0]
@@ -66,6 +70,16 @@ function openReceipt(item: Observation, input: Source) {
 // before any inferred value can reach a proposal or a payment list.
 export function ground(item: Observation, input: Source) {
   const { message, at, context, currency } = input
+  // A paraphrased rate label can omit the quantity or add an inferred
+  // currency. Fall back only to a short, single statement with the
+  // actual amount and a verifiable subject.
+  const amount = minor(item.amount ?? '')
+  if (item.kind === 'rate' && input.singleFact && amount && message.length <= 360 && !/[\r\n?？]/.test(message) &&
+      numbers(message).some(n => n.amount === amount) &&
+      (quoted(message, item.person ?? '') || itemWords(item.text).some(w => itemWords(message).includes(w))) &&
+      (!quoted(message, item.quote) || !numbers(item.quote).some(n => n.amount === amount))) {
+    item.quote = item.text = message
+  }
   if (!quoted(message, item.quote)) return
   // A suggested ID is evidence for a correction only when it points
   // to a compatible transfer. A rate and a refund are separate events.
@@ -91,7 +105,6 @@ export function ground(item: Observation, input: Source) {
     if (transfer && (item.flow !== transfer.flow || !input.correction && otherParty)) transfer = undefined
   }
   const original = numbers(message)
-  const amount = minor(item.amount ?? '')
   // A change can have a second clause. Keep the source together when the
   // extraction cites only part of it and omits the very amount it reports.
   if (input.singleFact && amount && original.some(n => n.amount === amount) && !numbers(item.quote).some(n => n.amount === amount) &&
@@ -164,7 +177,7 @@ export function ground(item: Observation, input: Source) {
     const receipt = sentences.length === 1 ? item.quote :
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
-    const day = outside ? '' : completing && !when ? oldDay : paymentDay(when, receipt, at, item.amount ? fallback : '')
+    const day = completing ? oldDay : outside ? '' : paymentDay(when, receipt, at, item.amount ? fallback : '')
     if (!item.amount) {
       // Keep the dated statement in memory while waiting for the amount.
       // No payment or Map edit can be made from an incomplete receipt.
@@ -254,7 +267,8 @@ export function ground(item: Observation, input: Source) {
   const source = new Set(words(item.quote).split(' '))
   const related = words(item.text).split(' ').some(w => source.has(w) && (w.length > 3 || /\d/.test(w)))
   const differs = (a: typeof values, b: typeof values) => a.some(n => !b.some(v => n.unit === v.unit && n.amount === v.amount))
-  const clockChange = !monetary && correctedTime(item.quote, item.text) !== undefined
+  const clockChange = !monetary && (item.oldLine ? selectedTime(item.oldLine, item.quote, item.text) :
+    correctedTime(item.quote, item.text) !== undefined)
   if (item.text.length > item.quote.length * 2 + 60 || !related ||
       !clockChange && (!monetary && differs(evidence, values) || differs(values, evidence)) ||
       currencies(item.text).some(u => u !== item.currency && !supplied.includes(u)) ||
@@ -263,7 +277,12 @@ export function ground(item: Observation, input: Source) {
       item.amount && item.amount !== prior.amount && (!prior.currency || prior.currency === item.currency)) {
     const old = numbers(prior.text).find(v => v.amount === prior.amount)
     const next = evidence.find(v => v.amount === item.amount && v.unit === old?.unit)
-    if (old && next) item.text = prior.text.replace(old.raw, next.raw)
+    // Only a bare amount correction inherits the old description. A
+    // package can change both the price and the unit it buys.
+    if (old && next && evidence.every(n => n.amount === prior.amount || n.amount === item.amount) &&
+        (item.kind === 'percent' || !itemWords(item.text, [person, item.currency].join(' ')).length)) {
+      item.text = prior.text.replace(old.raw, next.raw)
+    }
   }
   if (item.role && !quoted(item.text, item.role) && quoted(item.quote, item.role)) item.text = item.quote
   if (item.person && !quoted(item.text, item.person)) item.text = item.person + ' — ' + item.text

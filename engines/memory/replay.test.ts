@@ -358,3 +358,165 @@ test('a short currency clarification fills the single open receipt', async t => 
     assert.equal(memory.facts().length, 1)
   }
 })
+
+// The same questions and provider picks run against each comparison build.
+test('changing a package keeps its new quantity and does not inherit the per-call price', async t => {
+  const { memory, send, ask } = trial(t)
+  const first = 'Alex Vidal pays 180 USD per call'
+  await send(2, first, [fact(first, '180', 'Alex Vidal', 'rate', '')])
+  memory.decide(memory.suggestions()[0]!.id, 'accept')
+  const next = 'Alex is moving to the 4-call package at 600 from this week.'
+  await send(4, next, [{ ...fact('Alex is moving to a 4-call package for 600 USD', '600', 'Alex', 'rate', ''),
+    action: 'change', replaces: '1' }])
+  const card = memory.suggestions()[0]!
+  assert.equal(card.action, 'change')
+  assert.match(card.afterText, /4-call package.*600/)
+  const answer = await ask('What does Alex pay now?', '[PRICE]{"scope":"party","subject":"Alex","matches":[1]}')
+  assert.match(answer.answer, /600/)
+  assert.doesNotMatch(answer.answer, /per call|180/)
+})
+
+test('refund reasons, billing months and corrected payments use one current receipt', async t => {
+  const { send, ask } = trial(t)
+  const back = 'Refunded Ari 150 for a cancelled appointment today'
+  await send(3, back, [fact(back, '150', '', 'return')])
+  const refund = await ask('What was the refund to Ari for?', '[EXPENSE]{"scope":"topic","refund":true,"matches":[1]}')
+  assert.match(refund.preview, /150.*cancelled/)
+  assert.equal(refund.answer, refund.preview)
+  const paid = 'Research bulletin payout for February came in today, 1,140 EUR'
+  await send(5, paid, [fact(paid, '1140')])
+  const lookup = await ask('What was the bulletin payout for February?', '[INCOME]{"scope":"topic","matches":[1]}')
+  assert.match(lookup.answer, /03-05.*1,140/)
+  const initial = 'Atlas paid me 2520 USD today'
+  await send(7, initial, [fact(initial, '2520', 'Atlas')])
+  const fix = 'Correction for Atlas, it was 2250, I typed 2520 earlier.'
+  const changed = await send(8, fix, [{ ...fact(fix, '2250', 'Atlas', 'income', ''), action: 'change', replaces: '1',
+    text: 'Atlas paid 2250 USD' }], { type: 'correction' }, '[INCOME]')
+  const current = await ask('Which payments came from Atlas?', '[INCOME]{"scope":"party","subject":"Atlas"}')
+  assert.match(current.answer, /2,250/)
+  for (const r of [refund, lookup, changed, current]) {
+    assert.doesNotMatch(r.preview + r.answer, /2,?520|Money plugin|don’t remember|Which dates/)
+  }
+})
+
+test('generalization across wording, language and provider picks', async t => {
+  const missed: string[] = []
+  const counts = new Map<string, number[]>()
+  function check(group: string, label: string, ok: boolean) {
+    const score = counts.get(group) ?? [0, 0]
+    score[0]! += Number(ok)
+    score[1]!++
+    counts.set(group, score)
+    if (!ok) missed.push(group + ' ' + label)
+  }
+
+  for (const [old, message, text] of [
+    ['No calls before 10:00.', 'calls are fine from 09:30 now', 'Calls are fine from 09:30.'],
+    ['I post at 18:00 every day.', "I’ve switched my posting to 19:00", 'I post at 19:00 every day.'],
+    ['Stream starts at 8pm on Twitch.', 'the stream now starts at 9pm', 'Stream starts at 9pm on Twitch.'],
+    ['Gym is at 07:30.', 'gym moved to 08:15', 'Gym is at 08:15.'],
+    ['My live show starts at 20:00.', 'live show is at 21:00 rather than 20:00', 'Live show is at 21:00.'],
+    ['Newsletter goes out at 6pm.', 'newsletter goes out at 7pm now', 'Newsletter goes out at 7pm.'],
+    ['I edit for 2h every morning.', 'I edit for 3h every morning now', 'I edit for 3h every morning.'],
+    ['Office hours are 9:00 to 17:00.', 'office hours are now 10:00 to 18:00', 'Office hours are 10:00 to 18:00.'],
+    ['Training um 11:00.', 'Training ist jetzt um 12:00', 'Training um 12:00.']
+  ] as const) {
+    const { memory, send, home } = trial(t)
+    await send(2, old, [schedule(old)])
+    memory.decide(memory.suggestions()[0]!.id, 'accept')
+    await send(4, message, [{ ...schedule(text, message), action: 'change', replaces: '1' }], { type: 'correction' })
+    const card = memory.suggestions()[0]
+    if (card) memory.decide(card.id, 'accept')
+    check('time', message, card?.action === 'change' && readPage(home, card.about)?.text.trim() === text && memory.facts().length === 1)
+  }
+
+  for (const message of [
+    'Just checked my bank, the Müller Café menu photos invoice was 480 CHF',
+    'I looked today: the Müller Café menu photos were 480 CHF',
+    'Müller Café menu photos invoice: 480 CHF', 'the menu photos came to 480 CHF',
+    'Müller Café paid 480 CHF for the menu photos', 'Für die Fotos vom Menü bei Müller Café waren es 480 CHF'
+  ]) {
+    const { memory, send } = trial(t)
+    const open = message.startsWith('Für') ? 'Müller Café bezahlte die Fotos vom Menü heute' :
+      'Müller Café paid the invoice for the menu photos today'
+    await send(4, open, [fact(open, '', 'Müller Café', 'income', open.endsWith('heute') ? 'heute' : 'today')])
+    await send(10, message, [{ ...fact(message, '480', 'Müller Café', 'income', ''), action: 'change', replaces: '1' }])
+    const [row] = memory.facts()
+    check('late', message, memory.facts().length === 1 && row?.amount === '48000' && localDay(row.validFrom) === '2027-03-04')
+  }
+
+  {
+    const { send } = trial(t)
+    for (const [day, amount] of [[5, '640'], [8, '210'], [10, '330']] as const) {
+      const text = 'Müller Café paid me ' + amount + ' CHF today'
+      await send(day, text, [fact(text, amount, 'Müller Café')])
+    }
+    for (const [q, period, expected] of [
+      ['What did I make from Monday to Wednesday?', 'from Monday to Wednesday', '210,330'],
+      ['What did I earn between Monday and Wednesday?', 'between Monday and Wednesday', '210,330'],
+      ['What did Müller Café pay me Wednesday for the photos?', 'Wednesday', '330'],
+      ['Was kam von Montag bis Mittwoch rein?', 'von Montag bis Mittwoch', '210,330'],
+      ['What did I earn over winter?', 'over winter', 'dates'],
+      ['How much did I make during winter?', 'during winter', 'dates'],
+      ['How much came in since Monday?', 'since Monday', '210,330']
+    ] as const) {
+      const reply = await send(12, q, [], { type: 'question', operation: 'income', scope: 'all', period }, '[INCOME]')
+      const values = reply.answer.match(/\b(?:210|330|640)\b/g)?.sort().join(',')
+      check('dates', q, expected === 'dates' ? /Which dates/.test(reply.answer) && !values : values === expected)
+    }
+  }
+
+  {
+    const { send, ask } = trial(t)
+    const refund = 'Refunded a client 35 EUR for the yoga ebook today'
+    await send(3, refund, [fact(refund, '35', '', 'return')])
+    for (const q of ['How much is my yoga ebook?', 'how much do people pay for my yoga ebook?',
+      'Was kostet mein Yoga-Ebook?', 'what price is my yoga ebook', 'Combien coûte mon ebook de yoga ?',
+      'How much did the customer get back?']) {
+      const back = q.includes('back')
+      const result = await ask(q, back ? 'The customer got €35 back.' : 'Your yoga ebook is €35.', { operation: 'recall' })
+      check('refund', q, [result.preview, result.answer].every(text => text.includes('35') === back))
+    }
+  }
+
+  {
+    const { home, memory, send, ask } = trial(t)
+    const about = 'map:business/products'
+    writePage(home, about, 'Meal guide: £19\nReel rate: €500\nFokus: €49 per month')
+    writePage(home, 'map:finance/budget', 'Rent: £900\nIncome goal: €5,000 per month')
+    memory.refresh()
+    for (const [q, subject, expected] of [
+      ['How much is my yoga guide?', 'yoga guide', ''], ['Was kostet mein Yoga-Guide?', 'Yoga-Guide', ''],
+      ['What are my prices?', '', '19,49,500'], ['What does a reel cost?', 'reel', '500'],
+      ['What is the yearly price of Fokus?', 'Fokus', ''], ['Was kostet Fokus pro Jahr?', 'Fokus', ''],
+      ['Do you know the reel rate now?', 'reel', '650']
+    ] as const) {
+      if (expected === '650') {
+        const change = 'My reel rate is now 650 EUR'
+        await send(4, change, [{ ...fact(change, '650', '', 'rate', ''), about, key: 'reel rate', action: 'change',
+          oldLine: 'Reel rate: €500' }], { type: 'correction' })
+      }
+      const scope = subject ? 'topic' : 'all'
+      const result = await ask(q, '[PRICE]' + JSON.stringify({ subject, scope }), { operation: 'rate', subject, scope })
+      check('prices', q, [result.preview, result.answer].every(text => {
+        const amounts = (text.match(/\d+/g) ?? []).map(Number).sort((a, b) => a - b).join(',')
+        return expected ? amounts === expected : !amounts && /unknown|don’t|don't|not have|never told/i.test(text)
+      }))
+    }
+  }
+
+  {
+    const { memory, send } = trial(t)
+    for (const [msg, type, keep] of [
+      ['thanks so much!', 'statement', false], ['thx!', 'statement', false], ['merci beaucoup!', 'social', false],
+      ['good night!', 'social', false], ['Cheers mate', 'statement', false], ['Gute Nacht!', 'social', false],
+      ['Thanks, I moved to Lisbon', 'statement', true], ['Danke, ich wohne jetzt in Graz', 'statement', true]
+    ] as const) {
+      const before = memory.facts().length
+      await send(3, msg, [fact(msg, '', '', 'preference', '')], { type }, '[SOCIAL] :)')
+      check('social', msg, memory.facts().length === before + Number(keep))
+    }
+  }
+  t.diagnostic([...counts].map(([group, score]) => group + ' ' + score.join('/')).join(', '))
+  assert.deepEqual(missed, [])
+})
