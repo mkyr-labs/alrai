@@ -29,6 +29,7 @@
 .dl-state .empty { padding:32px 48px; }
 .dl-main > .empty { margin-top:12px; }
 .dl-screen .empty .btn { display:block; margin:14px auto 0; }
+.dl-detail .empty .btn, .dl-pick .btn { color:var(--text); }
 .dl-client-date, .dl-pick { display:flex; align-items:center; gap:8px; font-size:13px; }
 .dl-client-date { margin-top:12px; }
 .dl-pick { color:var(--muted); margin-top:-6px; }
