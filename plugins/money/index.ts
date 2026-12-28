@@ -74,7 +74,8 @@ export function describePreview(result: Preview) {
   const count = result.rows.length
   const header = `${count} ${count === 1 ? 'row' : 'rows'}, ${result.inCount} money in, ${result.outCount} money out. ` +
     `Dates ${result.dateOrder.toUpperCase()}, ${format}. ${result.newEntries} to import, ${result.skipped} to skip.`
-  return [header, ...(result.directionWarning ? [result.directionWarning] : []),
+  return [header, ...(result.directionLabel ? [result.directionLabel + '.'] : []),
+    ...(result.directionWarning ? [result.directionWarning] : []),
     ...result.rows.map(row => {
       const action = row.undecided ? 'Choose keep or skip  ' : row.skip ? 'Skip likely duplicate  ' : row.duplicate ? 'Keep likely duplicate  ' : ''
       const saved = row.match ? '\n  ' + (row.match.trashed ? 'In trash' : 'Saved') + '  ' + describe(row.match) : ''

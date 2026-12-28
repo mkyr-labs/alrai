@@ -52,7 +52,10 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
         setChoices(new Map([...choices].filter(([record]) =>
           data.rows[record - 2]?.match?.id === preview.rows[record - 2]?.match?.id)))
       }
-      setInput(next)
+      setInput("rows" in data ? { ...next,
+        ...(data.canChangeDateOrder && { dateOrder: data.dateOrder }),
+        ...(data.positive && { positive: data.positive }),
+      } : next)
       setResult(data)
     }
     catch (e) { setError(message(e)) }
@@ -104,6 +107,8 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
       {result && "needs" in result && <div className="money-question">
         <h2>{result.question}</h2>
         {result.needs === "positive" ? <>
+          <ul className="money-examples">{result.examples?.map((row, i) =>
+            <li key={i}><span title={row.name}>{row.name}</span><b>{row.amount} {row.currency}</b></li>)}</ul>
           <p>Amounts with the opposite sign go the other way. You can mark refunds and transfers in the preview.</p>
           <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: result.negativeOnly ? "in" : "out" })}>Purchases (money out)</button>
           <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: result.negativeOnly ? "out" : "in" })}>Money in</button>
@@ -124,16 +129,24 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
       {preview && <>
         <div className="money-overview">
           <strong>{preview.rows.length} {preview.rows.length === 1 ? "row" : "rows"} · Money in {preview.inCount} · Money out {preview.outCount}</strong>
-          <span>{{ dmy: "Day first", mdy: "Month first", ymd: "Year first" }[preview.dateOrder]} · {
-            preview.decimal === "whole numbers" ? "Whole numbers" : preview.decimal === "dot" ? "Decimal point" : "Decimal comma"}</span>
-          {preview.fallback && <span className="money-fallback">
+          <span>{preview.decimal === "whole numbers" ? "Whole numbers" : preview.decimal === "dot" ? "Decimal point" : "Decimal comma"}</span>
+          <button className="btn" disabled={locked} onClick={() => inspect(input, true)}>Check again</button>
+        </div>
+        <div className="money-format">
+          <span>{{ dmy: "Day first", mdy: "Month first", ymd: "Year first" }[preview.dateOrder]}
+            {preview.canChangeDateOrder && <button aria-label="Change date order" disabled={locked} onClick={() =>
+              setResult({ needs: "dateOrder", question: "Does the day or the month come first in these dates?" })}>Change</button>}
+          </span>
+          {preview.directionQuestion && <span>{preview.directionLabel}
+            <button aria-label="Change direction" disabled={locked} onClick={() => setResult(preview.directionQuestion)}>Change</button>
+          </span>}
+          {preview.fallback && <span>
             Account currency · {preview.fallback}
-            <button type="button" className="btn" disabled={locked} onClick={() => {
+            <button aria-label="Change account currency" disabled={locked} onClick={() => {
               setCurrency(preview.fallback!)
               setResult({ needs: "currency", question: "Which currency is this account in?" })
             }}>Change</button>
           </span>}
-          <button className="btn" disabled={locked} onClick={() => inspect(input, true)}>Check again</button>
         </div>
         {preview.mapping && <div className="money-mapping">
           <span>Date · {preview.mapping.dateColumn}</span><span>Amount · {preview.mapping.amountColumn}</span>
@@ -145,13 +158,9 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
           }}>Change columns</button>
         </div>}
         {preview.directionWarning && <p className="money-warning">{preview.directionWarning}</p>}
-        {(input.positive || preview.rows.some(row => row.suggestion)) && <div className="money-options">
-          {input.positive && <button className="btn" disabled={locked} onClick={() => {
-            const { positive, refunds, transfers, ...rest } = input
-            void inspect(rest)
-          }}>Change direction</button>}
-          {preview.rows.some(row => row.suggestion) && <label><input type="checkbox" checked={suggest} disabled={locked}
-            onChange={e => setSuggest(e.target.checked)} />Use suggested categories from past entries</label>}
+        {preview.rows.some(row => row.suggestion) && <div className="money-options">
+          <label><input type="checkbox" checked={suggest} disabled={locked}
+            onChange={e => setSuggest(e.target.checked)} />Use suggested categories from past entries</label>
         </div>}
         {!!preview.duplicates && <div className="money-matches">
           <span><b>{matches.length} possible {matches.length === 1 ? "match" : "matches"}.</b> Keep both only for separate payments.

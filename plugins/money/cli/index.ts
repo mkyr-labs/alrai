@@ -19,10 +19,13 @@ Planned entries count only when you mark them done.
 Refunds you receive lower spending. Refunds you pay lower income. Both count on the day of the refund.
 Transfers between your own accounts never change totals.`
 
-function ask({ needs, question, negativeOnly }: Question) {
-  if (needs === 'positive') return question + (negativeOnly
-    ? ' Use --positive in for negative purchases or --positive out for negative money in.'
-    : ' Use --positive out for purchases or --positive in for money in.')
+function ask({ needs, question, negativeOnly, examples }: Question) {
+  if (needs === 'positive') {
+    const hint = negativeOnly ? 'Use --positive in for negative purchases or --positive out for negative money in.'
+      : 'Use --positive out for purchases or --positive in for money in.'
+    return [question, ...(examples ?? []).map(row =>
+      `${JSON.stringify(row.name)}  ${row.amount} ${row.currency.replace(/[^A-Za-z]/g, '')}`), hint].join('\n')
+  }
   if (needs === 'currency') return question + ' Use --currency EUR or another three-letter code.'
   if (needs === 'columns') return question + ' Use --date-column NAME --amount-column NAME and optionally --description-column NAME --currency-column NAME.'
   return question + (needs === 'dateOrder'
@@ -124,7 +127,9 @@ export function runMoney(home: string, args: string[], json: boolean) {
         (nearby ? `\nTo leave out other matches, use --skip ${nearby}.` : '') +
         (csv.keep || csv.skip ? '\nRepeat your choices when confirming.' : '')
       const pending = result.pending.length ? `\nEach undecided row needs --keep or --skip. Check ${result.pending.join(', ')}.` : ''
-      return describePreview(result) + pending + hint +
+      const saved = [result.canChangeDateOrder && !csv.dateOrder && '--date-order ' + result.dateOrder,
+        result.positive && !csv.positive && '--positive ' + result.positive].filter(Boolean).join(' ')
+      return describePreview(result) + pending + hint + (saved ? '\nTo use these saved choices, include ' + saved + '.' : '') +
         '\nNothing saved. Check these rows, then repeat money import with --confirm.'
     }
     case 'export': return output(money(home, { command, ...range }), json)

@@ -11,7 +11,10 @@ export type Csv = Partial<Mapping> & {
   csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal, keep?: string, skip?: string,
   positive?: 'in' | 'out', refunds?: string, transfers?: string, suggestCategories?: boolean
 }
-export type Question = { needs: 'dateOrder' | 'decimal' | 'currency' | 'columns' | 'positive', question: string, columns?: string[], negativeOnly?: boolean }
+export type Question = {
+  needs: 'dateOrder' | 'decimal' | 'currency' | 'columns' | 'positive', question: string, columns?: string[],
+  negativeOnly?: boolean, examples?: { name: string, amount: string, currency: string }[]
+}
 
 export class FormatQuestion extends Error {
   details: Question
@@ -66,7 +69,7 @@ function columns(header: string[], data: string[][], input: Csv, home: string) {
   const credit = find('credit', 'moneyin', 'deposit')
   let mapping: Mapping | undefined
   const file = pathIn(home, 'money/columns-' + hash(header) + '.json')
-  let saved: Partial<Mapping> & { currency?: string } = {}
+  let saved: Partial<Mapping> & Pick<Csv, 'currency' | 'dateOrder' | 'positive'> = {}
   if (existsSync(file)) {
     try { saved = JSON.parse(readFileSync(file, 'utf8')) ?? {} } catch { /* Ask again for unreadable settings. */ }
   }
@@ -95,9 +98,11 @@ function columns(header: string[], data: string[][], input: Csv, home: string) {
     note: note < 0 && party >= 0 ? description : note, bankId: find('transactionid'), moneyId: find('moneyid') }
   const fallback = data.some(row => !row[currency]) ? input.currency?.toUpperCase() ?? saved.currency : undefined
   function remember() {
-    if (input.dateColumn || (input.currency && fallback)) save(file, JSON.stringify({ ...mapping, currency: fallback }))
+    const settings = JSON.stringify({ ...mapping, currency: fallback ?? saved.currency,
+      dateOrder: input.dateOrder ?? saved.dateOrder, positive: input.positive ?? saved.positive })
+    if (settings !== JSON.stringify(saved)) save(file, settings)
   }
-  return { col, mapping, fallback, remember }
+  return { col, mapping, fallback, saved, remember }
 }
 
 function parseDay(raw: string, order: Order) {
@@ -124,7 +129,7 @@ function fingerprint(item: Omit<Fields, 'amount'>) {
 
 const unescapeCell = (value: string) => value.replace(/^'(?=['=+@-])/, '')
 
-export function parseCsv(input: Csv, home: string) {
+export function parseCsv(input: Csv & { command: 'preview' | 'import' }, home: string) {
   if ([input.keep, input.skip, input.refunds, input.transfers].some(list => list !== undefined && !/^[1-9]\d*(?:,\s*[1-9]\d*)*$/.test(list)))
     throw new Error('Use the row numbers from the preview, separated by commas, such as 4,7.')
   const csv = input.csv.replace(/^\uFEFF/, '')
@@ -132,7 +137,7 @@ export function parseCsv(input: Csv, home: string) {
   const separator = [';', '\t', ','].find(s => header.includes(s)) ?? ','
   const [first, ...data] = records(csv, separator)
   if (!first || !data.length) throw new Error(notBank)
-  const { col, mapping, fallback, remember } = columns(first, data, input, home)
+  const { col, mapping, fallback, saved, remember } = columns(first, data, input, home)
   const used = new Set(Object.values(col))
   const unusedColumns = first.filter((name, i) => !used.has(i) &&
     /^(type|transactiontype|paymenttype|sign|flow|drcr|crdr|dc|debitcredit|creditdebit|creditdebitindicator|sollhaben|buchungsart)$/i
@@ -154,28 +159,46 @@ export function parseCsv(input: Csv, home: string) {
     return { row, record, raw, direction }
   })
   // Test conventions across the whole file before removing even one thousands separator.
-  let dates: Order[] = input.dateOrder ? [input.dateOrder] : ['ymd', 'dmy', 'mdy']
+  let dates: Order[] = ['ymd', 'dmy', 'mdy']
   let formats: Decimal[] = input.decimal ? [input.decimal] : ['dot', 'comma']
   for (const { row, record, raw } of rows) {
     dates = dates.filter(order => parseDay(row[col.date]!, order))
-    if (!dates.length) throw new Error(`Row ${record} has an invalid date. Use the same date order and four-digit years throughout.`)
+    if (!dates.length || (input.dateOrder && !dates.includes(input.dateOrder)))
+      throw new Error(`Row ${record} has an invalid date. Use the same date order and four-digit years throughout.`)
     formats = formats.filter(format => parseAmount(raw, format))
     if (!formats.length) throw new Error(`Row ${record} has an invalid amount. Use one number format throughout the file.`)
   }
-  if (dates.length > 1) throw new FormatQuestion('dateOrder', 'Does the day or the month come first in these dates?')
+  // Saved answers can fill the preview. A write must carry the choices the member reviewed.
+  const defaults = input.command === 'preview' ? saved : {}
+  const dateOrder = input.dateOrder ?? (dates.length === 1 ? dates[0] : defaults.dateOrder)
+  if (!dateOrder || !dates.includes(dateOrder))
+    throw new FormatQuestion('dateOrder', 'Does the day or the month come first in these dates?')
   const integers = rows.every(({ raw }) => /^[+-]?\d+$/.test(raw))
   if (!integers && formats.length > 1) throw new FormatQuestion('decimal', 'Does this file use a dot or a comma for decimal places?')
-  const dateOrder = dates[0]!, format = formats[0]!
+  const format = formats[0]!
   if (rows.some(({ row }) => !row[col.currency]) && !currencyCodes.includes(fallback ?? ''))
     throw new FormatQuestion('currency', input.currency ? 'Choose a currency code such as EUR, USD or JPY.' : 'Which currency is this account in?')
   const signed = col.amount >= 0 && rows.every(({ row }) => !row[col.direction] && !row[col.kind])
   const positiveOnly = rows.every(({ raw }) => !raw.startsWith('-'))
   const negativeOnly = rows.every(({ raw }) => raw.startsWith('-'))
-  if (signed && !input.positive) {
+  let positive = input.positive
+  let directionQuestion: Question | undefined
+  let directionLabel: string | undefined
+  if (signed) {
+    if (!positive && (defaults.positive === 'in' || defaults.positive === 'out')) positive = defaults.positive
     const sign = negativeOnly ? 'negative' : 'positive'
     const question = new FormatQuestion('positive', `Are ${sign} amounts purchases (money out) or money in?`)
     question.details.negativeOnly = negativeOnly
-    throw question
+    const examples = positiveOnly || negativeOnly ? rows.slice(0, 2)
+      : [rows.find(r => !r.raw.startsWith('-'))!, rows.find(r => r.raw.startsWith('-'))!]
+    question.details.examples = examples.map(({ row, raw }) => ({
+      name: row[col.party] || row[col.note] || row[col.date]!,
+      amount: raw.replace(/^-/, '−'), currency: row[col.currency] || fallback || '',
+    }))
+    if (!positive) throw question
+    directionQuestion = question.details
+    const incoming = negativeOnly ? positive === 'out' : positive === 'in'
+    directionLabel = (negativeOnly ? 'Negative' : 'Positive') + ' amounts are ' + (incoming ? 'money in' : 'money out')
   }
   const refunds = new Set(input.refunds?.split(',').map(Number))
   const transfers = new Set(input.transfers?.split(',').map(Number))
@@ -184,7 +207,8 @@ export function parseCsv(input: Csv, home: string) {
   if ([...refunds, ...transfers].some(n => n < 2 || n > rows.length + 1 || (refunds.has(n) && transfers.has(n))))
     throw new Error('Choose a refund or transfer only once per row. Check the preview and row numbers.')
   return {
-    dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns, directionWarning, positiveOnly, negativeOnly, signed,
+    dateOrder, canChangeDateOrder: dates.length > 1, decimal: integers ? 'whole numbers' : format,
+    unusedColumns, directionWarning, positiveOnly, negativeOnly, signed, positive, directionQuestion, directionLabel,
     suggestCategories: input.suggestCategories, mapping, fallback, remember, headers: first,
     keep: input.keep?.split(',').map(Number) ?? [], skip: input.skip?.split(',').map(Number) ?? [],
     rows: rows.map(({ row, record, raw, direction }) => {
@@ -192,10 +216,10 @@ export function parseCsv(input: Csv, home: string) {
       try {
         const day = parseDay(row[col.date]!, dateOrder)!
         const reverse = (value: string) => value === 'in' ? 'out' : 'in'
-        const normal = input.positive === 'out' ? reverse(direction) : direction as Add['direction']
+        const normal = positive === 'out' ? reverse(direction) : direction as Add['direction']
         const refund = refunds.has(record)
         // Only a card file listing every amount as a positive purchase needs this correction.
-        const flip = refund && positiveOnly && input.positive === 'out'
+        const flip = refund && positiveOnly && positive === 'out'
         const kind = refund ? 'refund' : transfers.has(record) ? 'transfer' : row[col.kind]?.toLowerCase() || undefined
         const item = fields({ day, direction: flip ? reverse(normal) : normal, amount: parseAmount(raw, format)!,
           currency: row[col.currency] || fallback, kind: kind as Add['kind'],
@@ -340,8 +364,9 @@ export function preview(batch: Batch, existing: Saved[]) {
   const inCount = rows.filter(row => row.direction === 'in').length
   // Keep choices can change after the member has checked these rows, but the matches cannot.
   const review = createHash('sha256').update(JSON.stringify([batch.rows, rows.map(row => [row.match, row.suggestion])])).digest('hex')
-  return { review, dateOrder: batch.dateOrder, decimal: batch.decimal, unusedColumns: batch.unusedColumns,
-    directionWarning: batch.directionWarning,
+  return { review, dateOrder: batch.dateOrder, canChangeDateOrder: batch.canChangeDateOrder, decimal: batch.decimal,
+    unusedColumns: batch.unusedColumns, directionWarning: batch.directionWarning,
+    positive: batch.positive, directionQuestion: batch.directionQuestion, directionLabel: batch.directionLabel,
     positiveOnly: batch.positiveOnly, negativeOnly: batch.negativeOnly, signed: batch.signed,
     mapping: batch.mapping, fallback: batch.fallback, headers: batch.headers,
     inCount, outCount: rows.length - inCount, rows, duplicates, skipped, pending, newEntries: rows.length - skipped - pending.length }
