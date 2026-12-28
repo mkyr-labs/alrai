@@ -36,7 +36,7 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 
 ## Daily brief
 
-`alrai brief today` saves one local-day snapshot in `brief/YYYY-MM-DD.md`. The plugin keeps settings, pending requests, saved dates and linked memory fact IDs in `brief/brief.sqlite`. It reads other plugins through declared read-only commands. Memory supplies yesterday's facts and its pending count without refreshing the Map or index. Opening a brief drops forgotten, replaced or expired facts from its Markdown. `alrai brief history` checks all saved pages. See [Daily brief](../plugins/brief/README.md).
+`alrai brief today` saves one local-day snapshot in `brief/YYYY-MM-DD.md`. The plugin keeps settings, pending requests, saved dates and linked memory fact IDs in `brief/brief.sqlite`. It reads other plugins through declared read-only commands. Memory supplies yesterday's facts and its pending count without refreshing the Map or index. Opening a brief removes forgotten facts from its Markdown. Later corrections or expiry leave the historical record intact. `alrai brief history` checks all saved pages. See [Daily brief](../plugins/brief/README.md).
 
 ## Addresses and links
 
