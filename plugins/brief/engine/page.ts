@@ -121,9 +121,10 @@ function tasks(day: string, todos: Item[]) {
   const open: Row[] = [], done: Row[] = []
   for (const item of todos) {
     if (!item.day || item.day > day || (item.done && item.doneOn !== day)) continue
-    const state = item.done ? '[x] Done' : item.day === day ? 'Due today' : 'Overdue · ' + displayDate(item.day, day)
+    const due = item.day === day ? '' : displayDate(item.day, day)
+    const state = item.done ? '[x] Done' : due ? 'Overdue' : 'Due today'
     const rows = item.done ? done : open
-    rows.push({ item, text: [state, item.time, plain(item.title)].filter(Boolean).join(' · ') })
+    rows.push({ item, text: [state, due, item.time, plain(item.title)].filter(Boolean).join(' · ') })
   }
   return open.length >= limit ? open : open.concat(done.slice(0, limit - open.length))
 }

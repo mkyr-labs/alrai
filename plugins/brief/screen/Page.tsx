@@ -21,7 +21,7 @@ export function SymbolIcon({ name }: { name: keyof typeof paths }) {
 type Props = { view: View, today: string, busy: boolean, create(): void, open(address: string): void }
 const dateFormat = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })
 
-function rowContent(text: string, section: string, current: boolean) {
+function rowContent(text: string, section: string, current: boolean, due?: string) {
   if (section === labels.today && /^\d\d:\d\d · /.test(text)) {
     const [entry, reminder] = text.slice(8).split(/ · Reminder at (?=\d\d:\d\d$)/)
     const title = entry?.startsWith('Reminder · ')
@@ -32,7 +32,9 @@ function rowContent(text: string, section: string, current: boolean) {
   if (section === labels.todos && /^(Due today|Overdue|\[x\] Done) · /.test(text)) {
     const [state, ...parts] = text.split(' · ')
     const late = state === 'Overdue'
-    const day = late ? parts.shift() : undefined
+    const day = late ? parts.shift() : state === '[x] Done' ? due : undefined
+    // Older ticks have the due day in the link but not in the Markdown.
+    if (!late && day && parts[0] === day && parts.length > 1) parts.shift()
     const time = parts.length > 1 && /^\d\d:\d\d$/.test(parts[0]) ? displayTime(parts.shift()!) : ''
     const status = state === '[x] Done' ? <><SymbolIcon name="check" />Done</> : current || late ? state : 'Due that day'
     return <><span className={current && late ? 'brief-overdue' : 'brief-due'}>{status}</span>
@@ -83,7 +85,8 @@ function entries({ view, open, current }: Pick<Props, 'view' | 'open'> & { curre
         <span>{text}</span><SymbolIcon name="link" />
       </button>
     }
-    const content = rowContent(text, section, current)
+    const due = source?.day && source.day < view.day ? displayDate(source.day, view.day) : undefined
+    const content = rowContent(text, section, current, due)
     if (!source) return <div key={i} className="brief-row">{content}</div>
     const target = source.day ? 'Planner' : 'Alrai’s memory'
     return <button key={i} className="brief-row" title={'Open in ' + target}
