@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType, type ReactNode } from 'react'
+import { useEffect, useRef, useState, type ComponentType, type ReactNode } from 'react'
 import { displayTime, localDay } from '@alrai/kit/day'
 import type { Settings, View } from '../index'
 import { labels, type Section } from '../sections'
@@ -81,7 +81,7 @@ function SettingsEditor({ current, save, close, Editor }: {
           {options[key]}
         </label>)}
       </fieldset>
-      {sections.length ? <p>Changes apply to your next brief. Saved pages stay as they are.</p>
+      {sections.length ? <p>Changes apply to your next brief.</p>
         : <p role="alert">Choose at least one section.</p>}
     </div>
   </Editor>
@@ -93,6 +93,8 @@ export default function Brief({ at, refreshCount, busy, run, refresh, setNotice,
   const [browse, setBrowse] = useState('')
   const [view, setView] = useState<View>()
   const [editing, setEditing] = useState<Settings>()
+  const settingsButton = useRef<HTMLButtonElement>(null)
+  const body = useRef<HTMLDivElement>(null)
   const [failed, setFailed] = useState(false)
   const [revision, setRevision] = useState(0)
   const day = selected || today
@@ -111,6 +113,23 @@ export default function Brief({ at, refreshCount, busy, run, refresh, setNotice,
     }, () => { if (active) setFailed(true) })
     return () => { active = false }
   }, [run, day, month, at, refreshCount, revision, busy])
+
+  useEffect(() => { body.current?.scrollTo(0, 0) }, [view?.day])
+
+  // The host schedules creation. Recheck the local clock at the due time
+  // so the waiting message changes even between two scheduler ticks.
+  useEffect(() => {
+    if (!view || view.day !== today || view.markdown !== null || view.skipped) return
+    const remaining = Date.parse(today + 'T' + view.settings.time) - Date.parse(view.at)
+    if (remaining <= 0) return
+    const timer = setTimeout(refresh, remaining)
+    return () => clearTimeout(timer)
+  }, [today, view?.day, view?.at, view?.settings.time, view?.markdown, view?.skipped, refresh])
+
+  function closeSettings() {
+    setEditing(undefined)
+    requestAnimationFrame(() => settingsButton.current?.focus())
+  }
 
   async function create() {
     let receipt: { day: string, token?: string } | undefined
@@ -142,7 +161,7 @@ export default function Brief({ at, refreshCount, busy, run, refresh, setNotice,
       {view && <div>
         {(day !== today || !today.startsWith(month)) && <button className="btn" onClick={() => select(today)}>Today</button>}
         <span className="brief-time"><SymbolIcon name="clock" /> Daily at {displayTime(view.settings.time)}</span>
-        <button className="btn" disabled={busy} onClick={() => setEditing(view.settings)}>
+        <button ref={settingsButton} className="btn" disabled={busy} onClick={() => setEditing(view.settings)}>
           <SymbolIcon name="settings" />Settings
         </button>
       </div>}
@@ -152,10 +171,10 @@ export default function Brief({ at, refreshCount, busy, run, refresh, setNotice,
       <button className="btn" onClick={reload}>Try again</button>
       {selected && <button className="btn" onClick={() => select(today)}>Back to today</button>}
     </div> : !view ? <p className="brief-failure" role="status">Opening your brief…</p> :
-      <div className="brief-body">
+      <div className="brief-body" ref={body}>
         <Page key={view.day} view={view} today={today} open={open} busy={busy} create={create} />
         <History view={view} today={today} select={select} browse={setBrowse} />
       </div>}
-    {editing && <SettingsEditor current={editing} close={() => setEditing(undefined)} save={save} Editor={Editor} />}
+    {editing && <SettingsEditor current={editing} close={closeSettings} save={save} Editor={Editor} />}
   </section>
 }

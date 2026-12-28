@@ -7,6 +7,7 @@ const paths = {
   settings: 'M3 7h3m6 0h9M3 17h9m6 0h3M12 7a3 3 0 1 1-6 0 3 3 0 1 1 6 0M18 17a3 3 0 1 1-6 0 3 3 0 1 1 6 0',
   sunrise: 'M2 16h20M6 20h12M6 16a6 6 0 0 1 12 0M12 3v3M3.5 7.5l2 2M20.5 7.5l-2 2',
   link: 'M6 18 18 6M6 6h12v12',
+  check: 'm4 12 5 5L20 6',
   calendar: 'M4 5h16v16H4zM8 3v4M16 3v4M4 10h16M8 14h2M14 14h2M8 17h2',
   task: 'M20 12v8H4V4h11M9 10l3 3 9-9',
   approval: 'M4 4h16v16H4zM8 12l3 3 5-6',
@@ -22,19 +23,34 @@ const dateFormat = new Intl.DateTimeFormat('en-US', { weekday: 'long', month: 'l
 
 function rowContent(text: string, section: string, current: boolean) {
   if (section === labels.today && /^\d\d:\d\d · /.test(text)) {
-    const [title, reminder] = text.slice(8).split(/ · Reminder at (?=\d\d:\d\d$)/)
+    const [entry, reminder] = text.slice(8).split(/ · Reminder at (?=\d\d:\d\d$)/)
+    const title = entry?.startsWith('Reminder · ')
+      ? entry.replace(/ at (\d\d:\d\d)\)$/, (_, time) => ' at ' + displayTime(time) + ')') : entry
     return <><time>{displayTime(text.slice(0, 5))}</time><span>{title}</span>
       {reminder && <small>Reminder at {displayTime(reminder)}</small>}</>
   }
-  if (section === labels.todos && /^(Due today|Overdue) · /.test(text)) {
+  if (section === labels.todos && /^(Due today|Overdue|\[x\] Done) · /.test(text)) {
     const [state, ...parts] = text.split(' · ')
     const late = state === 'Overdue'
     const day = late ? parts.shift() : undefined
     const time = parts.length > 1 && /^\d\d:\d\d$/.test(parts[0]) ? displayTime(parts.shift()!) : ''
-    return <><span className={current && late ? 'brief-overdue' : 'brief-due'}>{current || late ? state : 'Due that day'}</span>
+    const status = state === '[x] Done' ? <><SymbolIcon name="check" />Done</> : current || late ? state : 'Due that day'
+    return <><span className={current && late ? 'brief-overdue' : 'brief-due'}>{status}</span>
       <span>{parts.join(' · ')}</span>{(day || time) && <small>{[day, time].filter(Boolean).join(' · ')}</small>}</>
   }
   return <><i aria-hidden="true" /><span>{text}</span></>
+}
+
+function noteText(line: string, section: string, current: boolean) {
+  if (section === labels.approvals) {
+    if (line === '0 changes are waiting for your OK.' || line === 'Nothing needs your OK.')
+      return current ? 'Nothing needs your OK.' : 'Nothing needed your OK.'
+    if (!current) return line.replace(/^(\d+ changes) are waiting/, '$1 were waiting').replace(/^1 change is waiting/, '1 change was waiting')
+  }
+  if (!current && section === labels.today && line === 'No events or reminders today.') return 'No events or reminders that day.'
+  if (!current && section === labels.learned && /^No (new facts|saved facts from) yesterday\.$/.test(line))
+    return line.replace('yesterday', 'that day')
+  return line
 }
 
 function entries({ view, open, current }: Pick<Props, 'view' | 'open'> & { current: boolean }) {
@@ -52,19 +68,26 @@ function entries({ view, open, current }: Pick<Props, 'view' | 'open'> & { curre
       return <h3 key={i}><SymbolIcon name={icon} />{title}</h3>
     }
     if (!line.startsWith('- ')) {
-      const attention = current && section === labels.approvals && /^[1-9]/.test(line)
-      const note = !current && section === labels.approvals
-        ? line.replace(/^(\d+ changes) are waiting/, '$1 were waiting').replace(/^1 change is waiting/, '1 change was waiting')
-        : line
-      return <p className={attention ? 'brief-attention' : 'brief-note'} key={i}>{note}</p>
+      if (current && section === labels.approvals && /^[1-9]\d* changes? (is|are) waiting for your OK\.$/.test(line))
+        return <button key={i} className="brief-row brief-attention" onClick={() => open('approvals')}>
+          <span>{line}</span><SymbolIcon name="link" />
+        </button>
+      return <p className="brief-note" key={i}>{noteText(line, section, current)}</p>
     }
     const text = line.slice(2).replace(/\\([\\`*_[\]<>])/g, '$1')
     const source = view.links[i]
+    if (!source && /^And \d+ more in (Planner|Alrai’s memory)\.$/.test(text)) {
+      const memory = section === labels.learned
+      const address = memory ? 'memory:' : section === labels.todos ? 'planner:todos' : 'planner:' + view.day
+      return <button key={i} className={'brief-row brief-more' + (memory ? ' brief-more-memory' : '')} onClick={() => open(address)}>
+        <span>{text}</span><SymbolIcon name="link" />
+      </button>
+    }
     const content = rowContent(text, section, current)
     if (!source) return <div key={i} className="brief-row">{content}</div>
     const target = source.day ? 'Planner' : 'Alrai’s memory'
     return <button key={i} className="brief-row" title={'Open in ' + target}
-      aria-label={text + '. Open in ' + target} onClick={() => open((source.day ? 'planner:' : 'memory:') + source.id)}>
+      onClick={() => open((source.day ? 'planner:' : 'memory:') + source.id)}>
       {content}<SymbolIcon name="link" />
     </button>
   })
@@ -73,6 +96,7 @@ function entries({ view, open, current }: Pick<Props, 'view' | 'open'> & { curre
 export function Page({ view, today, busy, create, open }: Props) {
   const current = view.day === today
   const saved = view.markdown !== null
+  const preparing = !view.created && new Date(view.at).toTimeString().slice(0, 5) >= view.settings.time
   return <article className="brief-scroll">
     <div className="brief-paper">
       <div className="brief-date">
@@ -83,11 +107,11 @@ export function Page({ view, today, busy, create, open }: Props) {
         : <div className="brief-empty">
           <SymbolIcon name="sunrise" />
           <h3>{!current ? 'No brief saved for this day' : view.skipped ? 'Today’s brief was moved to the trash'
-            : 'Your brief is scheduled for ' + displayTime(view.settings.time)}</h3>
+            : view.created ? 'Today’s brief file is missing' : preparing ? 'Preparing your brief…' : 'Today’s brief is scheduled'}</h3>
           {current && <>
-            <p>{view.skipped ? 'You can create it again. The next automatic brief is tomorrow.'
-              : 'Alrai will save it while open. You can also create it now.'}</p>
-            <button className="btn primary" disabled={busy} onClick={create}>Create today’s brief</button>
+            {view.skipped ? <p>You can create it again. The next automatic brief is tomorrow.</p>
+              : !view.created && !preparing && <p>Keep Alrai open and it will be ready at {displayTime(view.settings.time)}. Or create it now.</p>}
+            {(view.skipped || !preparing) && <button className="btn primary" disabled={busy} onClick={create}>Create today’s brief</button>}
           </>}
         </div>}
     </div>
