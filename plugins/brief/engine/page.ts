@@ -75,10 +75,10 @@ export function refreshLearned(markdown: string, saved: SavedLine[], live: Map<s
   return { markdown: lines.join(''), linked }
 }
 
-function schedule(home: string, at: string) {
-  const day = localDay(at)
-  // A reminder can lead by 24 hours, even across a 23-hour local day.
-  const items = readPlugin<Item[]>(home, manifest, 'planner.list', { from: day, to: localDay(at, 2) }) ?? []
+const missingPlanner = "Planner isn't installed."
+
+function schedule(day: string, items: Item[] | undefined, hasPlan: boolean) {
+  if (!items) return missingPlanner
   const lines: string[] = []
   for (const item of items) {
     if (item.done) continue
@@ -92,16 +92,16 @@ function schedule(home: string, at: string) {
       lines.push(`${reminder} · Reminder · ${title}${when}`)
     }
   }
-  return bullets(lines.sort(), 'Planner has nothing yet for today.', 'Planner')
-}
-
-function todos(home: string) {
-  const items = readPlugin<Item[]>(home, manifest, 'planner.search', { query: '' }) ?? []
-  return items.filter(item => item.kind === 'todo' && !item.done && item.day)
+  return bullets(lines.sort(), items.length || hasPlan ? 'No events or reminders today.' : 'Planner has nothing yet.', 'Planner')
 }
 
 export function makePage(home: string, at: string, sections: Section[], ownPending: number) {
   const day = localDay(at)
+  // A reminder can lead by 24 hours, even across a 23-hour local day.
+  const items = sections.includes('today')
+    ? readPlugin<Item[]>(home, manifest, 'planner.list', { from: day, to: localDay(at, 2) }) : undefined
+  const plan = sections.includes('todos') || items?.length === 0
+    ? readPlugin<Item[]>(home, manifest, 'planner.search', { query: '' }) : undefined
   const learned = sections.includes('learned')
   const memory = learned || sections.includes('approvals') ? memoryDigest(home, at, learned && localDay(at, -1)) : undefined
   const page = [`# Daily brief · ${displayDate(day)}`]
@@ -110,14 +110,19 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
     page.push('## ' + labels[section])
     switch (section) {
       case 'today':
-        page.push(schedule(home, at))
+        page.push(schedule(day, items, Boolean(plan?.length)))
         break
       case 'todos': {
-        const due = todos(home).filter(item => item.day <= day).map(item => {
+        if (!plan) {
+          page.push(missingPlanner)
+          break
+        }
+        const due = plan.filter(item => item.kind === 'todo' && !item.done && item.day && item.day <= day).map(item => {
           const date = item.day === day ? 'Due today' : 'Overdue · ' + displayDate(item.day, day)
           return [date, item.time, plain(item.title)].filter(Boolean).join(' · ')
         })
-        page.push(bullets(due, sections.includes('today') ? 'Nothing due or overdue.' : 'Planner has nothing due or overdue yet.', 'Planner'))
+        const empty = plan.length || sections.includes('today') ? 'Nothing due or overdue.' : 'Planner has nothing yet.'
+        page.push(bullets(due, empty, 'Planner'))
         break
       }
       case 'approvals': {
