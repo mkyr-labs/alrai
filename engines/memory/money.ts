@@ -48,9 +48,35 @@ export function currencies(text: string, known?: ReadonlySet<string>) {
     .map(u => units[u] ?? u.toUpperCase()).filter(u => codes.has(u)))]
 }
 
-export function currencyFor(facts: Fact[]) {
-  return facts.find(f => f.kind === 'currency' && f.currency)?.currency ?? ''
+// A currency label may span a main clause and a separate exception.
+// Only an explicit majority in the member's own words disambiguates
+// multiple codes without a selected ISO field.
+export function majorityCurrency(text: string) {
+  const clauses = text.split(/[,;]/)
+  const stated = clauses.filter(c => /^\s*most of my [\p{L} ]+ is [A-Z]{3}[.!]?\s*$/iu.test(c))
+  const [first, other] = stated
+  if (first && !other) return currencies(first).at(0)
 }
+
+export function quotedCurrency(pages: Context['pages'], about: unknown, source: string, code: string) {
+  if (!code || /\d/.test(source) || !currencies(source).includes(code) || !itemWords(source, code).length) return false
+  return pages.some(p => p.address === about && statements(p.text).some(s => s.source === source))
+}
+
+export function currencyFor(facts: Fact[], pages: Context['pages'] = []) {
+  const stated = facts.find(f => f.kind === 'currency' && f.currency)?.currency
+  if (stated) return stated
+  // Only a dedicated Map field is self-describing. Free prose needs
+  // a currency label, never a count of the member's past payments.
+  const fields = pages.flatMap(p => statements(p.text).flatMap(({ source }) => {
+    const value = source.match(/^(?:[-*•]\s+)?(?:Main )?currency:\s*([A-Z]{3})[.!]?$/i)?.[1]
+    return value ? currencies(value.toUpperCase()) : []
+  }))
+  const choices = new Set(fields)
+  return choices.size === 1 ? fields[0]! : ''
+}
+
+export const usualCurrencyNote = ' (your usual currency)'
 
 // Parse punctuation, never the meaning of the surrounding sentence. Canonical
 // integer strings survive both SQLite and JSON without any precision loss.

@@ -63,7 +63,7 @@ export function recall(memory: Memory, question: string, budget: number, related
     const pending = suggestions.find(s => s.fact === f.id)
     if (pending) include(result.corrections, { id: pending.id, about: f.about, text: f.text })
     const { id, about, key, kind, validFrom, validUntil, amount, flow, person, role } = f
-    const text = measureText(f, currency)
+    const text = measureText(f, f.flow ? '' : currency)
     include(result.facts, { id, about, key, kind, text, validFrom, validUntil,
       ...(f.pending && { pending: f.pending }), ...((amount || flow) && { amount, currency: f.currency, flow }), ...(person && { person, role }) })
   }

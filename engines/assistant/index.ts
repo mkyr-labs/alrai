@@ -121,7 +121,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const context = memory.recall(message, 2000, undefined, recent, undefined, snapshot)
   const ai = provider ?? selectedProvider()
   const facts = memory.facts()
-  const currency = currencyFor(facts)
+  const currency = currencyFor(facts, snapshot.map)
   const pending = facts.filter(f => f.flow && f.turn === history.at(-1)?.id ||
     needsDirection(f) && history.some(t => t.id === f.turn && t.user === history.at(-1)?.user))
   for (const f of pending) {

@@ -4074,3 +4074,55 @@ replay('Priya current and scheduled course prices', 9, async (t, check) => {
   both(check, 'no early activation', await askPrice('2027-11-30', 'course seat price'), current)
   both(check, 'starts December 1', await askPrice('2027-12-01', 'course seat price'), s => s.includes('99') && !s.includes('89'))
 })
+
+replay('Priya stated main currency and editable cards', 12, async (t, check) => {
+  const { send, accept, memory, home } = trial(t)
+  const note = 'Most of my money is EUR, only some US sponsors pay USD.'
+  const team = 'ok so my people: Leon Brandt edits my videos (my video editor). Leon Hoffmann is my accountant, he does my taxes. Mira Klein is my manager. Sven does thumbnails. '
+  const saved = await send(oct(11), team + note, [fact(note, '', '', 'currency', '', { about: 'map:finance' })], { scope: 'all' })
+  check('3 main declaration, exception separate', memory.facts().some(f => f.kind === 'currency' && f.currency === 'EUR') &&
+    !saved.answer.includes('repeat'), saved.answer)
+  const lens = 'lens, paid 640'
+  const expense = fact(lens, '640', '', 'expense', '', { action: 'new', text: 'I paid 640 for a lens.' })
+  await send(oct(11), lens, [expense], { operation: 'expense', subject: 'lens', scope: 'topic' })
+  const card = memory.suggestions()[0]!
+  check('5 marked default', card?.afterText.includes('640 EUR (your usual currency)') === true, card?.afterText)
+  accept()
+  const line = readPage(home, 'map:finance/spending')?.text ?? ''
+  check('approved Map line keeps ISO only', line.includes('640 EUR') && !line.includes('usual currency'), line)
+  const paid = 'paid Sven 150 for the thumbnails'
+  await send(oct(14), paid, [fact(paid, '150', 'Sven', 'expense')], { scope: 'party', subject: 'Sven' })
+  const edit = memory.suggestions()[0]!
+  check('27 editable ISO', edit?.afterText.includes('150 EUR (your usual currency)') === true, edit?.afterText)
+  memory.decide(edit.id, 'accept', edit.afterText.replace('EUR', 'GBP'))
+  both(check, 'one-off override', await send(oct(15), 'What did I spend in October?', [], { operation: 'expense' },
+    marker('EXPENSE', '', 'all')), s => includes('€640', '£150')(s) && !s.includes('usual currency'))
+  const usd = 'Brightline paid me 250 USD for a newsletter mention, three days ago'
+  await send(oct(17), usd, [fact(usd, '250', 'Brightline', 'income', 'three days ago', { currency: 'USD', action: 'new' })],
+    { operation: 'income', scope: 'party', subject: 'Brightline' })
+  check('54 supplied unit always wins', memory.facts().some(f => f.person === 'Brightline' && f.currency === 'USD') &&
+    !memory.suggestions()[0]?.afterText.includes('usual currency'))
+  const sale = '4 seats at 89, 356, paid today'
+  await send(oct(18), sale, [fact(sale, '356', '', 'sale', 'today', { quantity: '4', unit_price: '89', total: '356',
+    action: 'new', about: 'map:finance/income' })], { operation: 'income', scope: 'topic' })
+  check('14 marks the total', memory.suggestions().some(s => s.afterText.includes('356 EUR (your usual currency)')))
+  for (const [body, expected] of [['Main currency: CHF.', 'CHF'], ['A camera costs 500 CHF.', ''], ['Main currency: EUR or USD.', '']] as const) {
+    const other = trial(t)
+    other.page('finance', body)
+    await other.send(oct(11), lens, [expense], { operation: 'expense', subject: 'lens', scope: 'topic' })
+    const receipt = other.memory.suggestions()[0]?.afterText
+    check('Map ' + body, (other.memory.facts()[0]?.currency ?? '') === expected &&
+      !!receipt?.includes('your usual currency') === !!expected, receipt)
+  }
+  const german = trial(t)
+  const phrase = 'Meine Hauptwährung ist CHF.'
+  german.page('finance', phrase)
+  const preference = fact(phrase, '', '', 'currency', '', { currency: 'CHF', action: 'keep', about: 'map:finance' })
+  await german.send(oct(11), lens, [expense, preference], { operation: 'expense', scope: 'topic' })
+  check('preference quoted from Map', german.memory.suggestions()[0]?.afterText.includes('640 CHF (your usual currency)') === true)
+  german.accept()
+  german.page('finance', 'Budget')
+  await german.send(oct(14), paid, [fact(paid, '150', 'Sven', 'expense'), preference], { scope: 'party' })
+  check('removed declaration cannot be reused', !german.memory.facts().find(f => f.person === 'Sven')?.currency &&
+    german.memory.facts().every(f => f.kind !== 'currency'))
+})

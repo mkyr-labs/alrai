@@ -8,7 +8,7 @@ export { clearTrace, traceTurn } from './trace.ts'
 import { recall } from './recall.ts'
 import { changedDay, changedTime, hasSchedule, locate, matchStatement, rendered, ruleOnPage, sameRule, scheduled, selectedTime, statements, substitute } from './statements.ts'
 import { datedLine, midnight, period, receiptDescription, validDay } from './dates.ts'
-import { answerFromMemory, currencies, currencyFor, debtTerms, display, editedAmount, measureText, numbers, orderTerms, priceChange, sameAmount, unknownPrice, withoutParty } from './money.ts'
+import { answerFromMemory, currencies, currencyFor, debtTerms, display, editedAmount, measureText, numbers, orderTerms, priceChange, sameAmount, unknownPrice, usualCurrencyNote, withoutParty } from './money.ts'
 import { itemWords } from './items.ts'
 import { continuesReceipt, quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
@@ -16,10 +16,10 @@ import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } f
 export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
-export { continuesReceipt, ground, quoted, statedAmount } from './details.ts'
+export { continuesReceipt, ground, markUsualCurrency, quoted, statedAmount } from './details.ts'
 export { itemWords } from './items.ts'
 export { hasSchedule } from './statements.ts'
-export { answerFromMemory, currencies, currencyFor, currencyReply, display, financeNotice, measureText, minor, possibleTotal, sameAmount, unknownPrice, verifyAmount, withoutParty } from './money.ts'
+export { answerFromMemory, currencies, currencyFor, currencyReply, display, financeNotice, measureText, minor, possibleTotal, quotedCurrency, sameAmount, unknownPrice, verifyAmount, withoutParty } from './money.ts'
 export { period, asksForPresent, lookupText, dayReply, addedDay } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
@@ -152,7 +152,7 @@ function sameReceipt(f: StoredReceipt, item: Receipt, day: string, together = fa
   if ((item.intent === 'new' || item.intent === 'repeat' && item.when) && previous.slice(0, 7) !== day.slice(0, 7)) return false
   if (name && !short && !quoted(old ? item.text : f.text, name)) return false
   function parts(line: Receipt) {
-    const body = withoutParty(line.text.replace(/\b\d{4}-\d\d-\d\d\b/g, ''), line.when)
+    const body = withoutParty(line.text.replace(usualCurrencyNote, '').replace(/\b\d{4}-\d\d-\d\d\b/g, ''), line.when)
     const amount = numbers(body).find(n => n.amount === line.amount?.replace(/^-/, ''))
     const after = amount ? body.slice(amount.index + amount.raw.length) : ''
     const omit = [name, line.currency].join(' ')
@@ -947,7 +947,12 @@ export class Memory {
       // Remove only this card's own label before validating the payload.
       const prefix = 'add to ' + label(s.about) + ': '
       const line = edited?.trim() ?? s.afterText
-      const after = s.action === 'add' && line.startsWith(prefix) ? line.slice(prefix.length).trim() : line
+      const chosen = s.action === 'add' && line.startsWith(prefix) ? line.slice(prefix.length).trim() : line
+      // The note belongs to the approval card. Keep the approved ISO
+      // code, including any edit, on both the Map and the receipt.
+      const fact = this.db.prepare('SELECT * FROM facts WHERE id=?').get(s.fact) as unknown as Fact
+      const usual = fact.kind === 'payment' && fact.currency && s.afterText.includes(fact.currency + usualCurrencyNote)
+      const after = usual ? chosen.replace(usualCurrencyNote, '') : chosen
       if ((!after && s.action !== 'remove') || /[\r\n]/.test(after)) throw new Error('Use one nonempty line.')
       let text: string
       if (s.action === 'add') {
@@ -956,7 +961,6 @@ export class Memory {
         if (!s.beforeText) throw new Error('No matching line. Review the page and edit it by hand.')
         text = substitute(old, s.beforeText, after)
       }
-      const fact = this.db.prepare('SELECT * FROM facts WHERE id=?').get(s.fact) as unknown as Fact
       if (!s.correction && scheduled(s.beforeText)) {
         const rules = this.facts().filter(f => f.about === fact.about && f.id !== s.fact && !f.flow && scheduled(f.text))
         const approved = this.db.prepare(`SELECT fact FROM suggestions WHERE about=? AND afterText=?
@@ -974,7 +978,9 @@ export class Memory {
           }
         }
       }
-      if (after && after !== s.afterText && fact.kind === 'payment') {
+      if (usual && after === s.afterText.replace(usualCurrencyNote, '')) {
+        this.db.prepare('UPDATE facts SET text=? WHERE id=?').run(after, fact.id)
+      } else if (after && after !== s.afterText && fact.kind === 'payment') {
         const dates = after.match(/\b\d{4}-\d\d-\d\d\b/g) ?? []
         const day = dates[0] ?? localDay(fact.validFrom)
         if (!validDay(day) || dates.length > 1 && !after.startsWith(day)) {

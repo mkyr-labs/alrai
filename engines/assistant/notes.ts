@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { addedDay, continuesReceipt, dayReply, display, ground, hasSchedule, itemWords, measureText, minor, needsDirection, period, quoted, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { addedDay, continuesReceipt, dayReply, display, ground, hasSchedule, itemWords, markUsualCurrency, measureText, minor, needsDirection, period, quoted, quotedCurrency, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -164,6 +164,20 @@ export function parseNotes(data: Partial<Query> & {
     paid.person ||= order.person
     transfers.splice(transfers.indexOf(order), 1)
     data.facts = data.facts.filter(f => f !== order)
+  }
+  // A quoted Map preference is evidence for this payment only. Never
+  // copy it into chat memory where it could survive editing the page.
+  let currency = input.currency
+  if (transfers.length) {
+    const mapUnits = new Set<string>()
+    data.facts = data.facts.filter(f => {
+      const source = line(f.quote)
+      if (f.kind !== 'currency' || f.action !== 'keep' || quoted(input.message, source)) return true
+      const code = line(f.currency)
+      if (quotedCurrency(input.context.pages, f.about, source, code)) mapUnits.add(code)
+      return false
+    })
+    if (!currency && mapUnits.size === 1) currency = [...mapUnits][0]!
   }
   const record = data.type ? ['mixed', 'statement', 'correction'].includes(data.type) :
     data.facts.length > 0 && (!data.operation || data.operation === 'remember' || data.operation === 'status')
@@ -430,7 +444,7 @@ export function parseNotes(data: Partial<Query> & {
         !(kind === 'rate' && item.validFrom && item.validFrom > input.today)) item.action = 'add'
     const source = embedded && quoted(input.message, quote) ? quote : message
     const price = resolve(line(f.price))
-    const checked = ground(item, { ...input, message: source, language: query.language, singlePayment, oneParty, shared, singleFact: data.facts.length === 1,
+    const checked = ground(item, { ...input, currency, message: source, language: query.language, singlePayment, oneParty, shared, singleFact: data.facts.length === 1,
       correction: intent === 'correction', quantity: line(f.quantity), returned: kind === 'return', sale: kind === 'sale', unitPrice, total, price })
     if (checked?.replaces && checked.flow === 'income' && !checked.person && data.scope === 'topic' &&
         query.matches?.includes(checked.replaces) && quoted(quote, subject)) checked.settlementSubject = subject
@@ -442,6 +456,7 @@ export function parseNotes(data: Partial<Query> & {
         quoted(message, subject) && !quoted(quote, subject) && quoted(message, checked.text) && !/\d/.test(subject)) {
       checked.text = subject + ' — ' + display(checked.amount, checked.currency ?? '')
     }
+    if (checked) markUsualCurrency(checked, currency)
     // Older "repeat" labels can describe a different item or a new
     // billing month. Only allow that interpretation with an actual
     // matching receipt. A stale pick must never create a payment.
@@ -494,7 +509,9 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
   const decision = choice('same', 'new', 'unclear')
   const direction = context.facts.some(needsDirection) ?
     'For an explicit answer about who paid, return income or expense with the unconfirmed event ID in replaces.\n' : ''
-  const prompt = pending.length ? instruction + 'For each possible duplicate in payments use same or new only for an explicit answer about that payment, otherwise unclear. Keep separate facts and corrections in facts.\n' : instruction
+  const prompt = instruction +
+    'Use kind currency only for an explicit main currency. Quote the main clause, set its ISO code and omit exceptions. For a payment with no stated unit or default, include an explicit Map currency preference as kind currency, action keep, with its exact page and quote. Never infer a preference from prices or transfers.\n' +
+    (pending.length ? 'For each possible duplicate in payments use same or new only for an explicit answer about that payment, otherwise unclear. Keep separate facts and corrections in facts.\n' : '')
   const shape = !pending.length ? schema : object({ ...schema.properties, ...(pending.length === 1
     ? { confirmation: decision }
     : { confirmations: { type: 'array', items: object({ id: string, decision }) } }) })

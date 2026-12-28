@@ -2,7 +2,7 @@ import { localDay, terms } from '@alrai/kit'
 import { dayReply, paymentDay, period, receiptDescription, spelledCount, supportedDay } from './dates.ts'
 import { itemWords } from './items.ts'
 import { correctedTime, retimedRule, selectedTime, singleTime, statements } from './statements.ts'
-import { currencies, currencyReply, display, minor, numbers, orderTerms, withoutParty } from './money.ts'
+import { currencies, currencyReply, display, majorityCurrency, minor, numbers, orderTerms, usualCurrencyNote, withoutParty } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
@@ -242,14 +242,17 @@ export function ground(item: Observation, input: Source) {
   const quotedUnits = currencies(item.quote, input.knownCurrencies)
   const supplied = quotedUnits.filter(u => units.includes(u))
   if (!supplied.length && units.length === 1) supplied.push(units[0]!)
-  if (!transfer && quotedUnits.length === 1 && supplied.length === 1 && !evidence.length && item.currency) item.kind = 'currency'
   const requested = currencies(item.currency?.toUpperCase() ?? '')[0]
   // For a correction the classifier can distinguish the new currency
   // from a rejected one. Require its literal name, code or symbol.
   if (requested && input.correction && !supplied.includes(requested) &&
       message.match(/\p{L}+/gu)?.some(w => currencyReply(w, input.knownCurrencies) === requested)) supplied.push(requested)
   item.currency = supplied.find(u => u === requested) ?? (supplied.length === 1 ? supplied[0] : null)
-  if (item.kind === 'currency' && !item.currency) return
+  if (item.kind === 'currency') {
+    if (!quotedUnits.length) return
+    if (supplied.length > 1) item.currency = majorityCurrency(item.quote) ?? item.currency
+    if (!item.currency) return
+  }
   if (amount && evidence.some(n => n.unit === '%' && n.amount === amount) &&
       !evidence.some(n => !n.unit && n.amount === amount)) item.kind = 'percent'
   const isPayment = item.kind === 'payment'
@@ -301,7 +304,7 @@ export function ground(item: Observation, input: Source) {
   if (dateOnly) item.amount = dateOnly.amount
   if (item.intent === 'detail' && transfer?.kind === 'payment' && !evidence.length) item.amount = transfer.amount
   if (item.kind === 'rate' && !item.amount) return
-  if (monetary) item.currency ||= (isPayment && transfer?.currency) || currency || null
+  if (monetary) item.currency ||= (isPayment ? transfer?.currency : currency) || null
   if (!monetary && item.kind !== 'unpaid' && item.kind !== 'currency') item.currency = null
   if (!monetary && item.kind !== 'unpaid' && item.kind !== 'percent') item.amount = null
   const short = message.length <= 360 && !/[\r\n]/.test(message)
@@ -538,4 +541,17 @@ export function ground(item: Observation, input: Source) {
     }
   }
   return item
+}
+
+// Mark only the total on a completed card. The member can replace
+// the ISO code or correct the amount before accepting it.
+export function markUsualCurrency(item: Observation, currency: string) {
+  if (!currency || item.currency || !item.amount || item.kind !== 'payment' ||
+      item.intent === 'correction' || currencies(item.quote).length || currencies(item.text).length) return
+  const amount = item.amount.replace(/^-/, '')
+  const total = numbers(item.text).reverse().find(n => !n.unit && n.amount === amount)
+  if (!total) return
+  item.currency = currency
+  const end = total.index + total.raw.length
+  item.text = item.text.slice(0, end) + ' ' + currency + usualCurrencyNote + item.text.slice(end)
 }
