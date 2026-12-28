@@ -103,12 +103,18 @@
       "required": ["id"]
     },
     "delete": {
-      "description": "Propose moving a note to the trash. It can be restored.",
+      "description": "Move a note to Trash. It can be restored. For permanent deletion, explain that only the member can delete for good in Trash. Do not propose a change for that request.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": { "type": "string" },
         "version": { "type": "string", "description": "Current version from read, list or search." }
       },
+      "required": ["id"]
+    },
+    "purge": {
+      "description": "Permanently remove one confirmed note from Trash.",
+      "tool": false, "requiresApproval": false,
+      "arguments": { "id": { "type": "string" }, "version": { "type": "string" } },
       "required": ["id"]
     },
     "restore": {

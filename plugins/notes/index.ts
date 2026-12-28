@@ -1,13 +1,14 @@
 import manifest from './plugin.json' with { type: 'json' }
 import { NoteChanged, open, prepare, type Change, type Note, type Summary } from './engine/markdown.ts'
-import { apply, list, pending, propose, search, take, withNotes, type Filters, type Request } from './engine/store.ts'
+import { apply, list, pending, propose, purge, search, take, withNotes, type Filters, type Request } from './engine/store.ts'
 
 export { manifest }
 export type { Change, Filters, Note, Request, Summary }
 type List = Filters & ({ command: 'list' } | { command: 'search', query: string })
 type Read = { command: 'read', id: string, trash?: boolean }
 type Proposal = { command: 'propose', change: Change, session?: string, turn?: string }
-type Input = Read | List | Change | { command: 'pending' } | Proposal
+type Purge = { command: 'purge', id: string, version?: string }
+type Input = Read | List | Change | Purge | { command: 'pending' } | Proposal
   | { command: 'approve' | 'cancel', id: string }
 
 function validate(input: Input, changeOnly = false) {
@@ -51,6 +52,7 @@ function describe(change: Change, note: Note, before?: Note) {
 }
 
 export function notes(home: string, input: List): Summary[]
+export function notes(home: string, input: Purge): { purged: string }
 export function notes(home: string, input: Read | Change | { command: 'approve', id: string }): Note
 export function notes(home: string, input: Proposal): Request
 export function notes(home: string, input: { command: 'pending' }): Request[]
@@ -63,6 +65,7 @@ export function notes(home: string, input: Input) {
   return withNotes(home, db => {
     switch (input.command) {
       case 'list': return list(home, db, input)
+      case 'purge': return purge(home, db, input.id, input.version)
       case 'propose': {
         const { change } = input
         validate(change, true)
@@ -86,5 +89,5 @@ export function notes(home: string, input: Input) {
       }
       default: return apply(home, db, prepare(home, input))
     }
-  })
+  }, input.command === 'purge')
 }

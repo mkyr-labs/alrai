@@ -38,9 +38,12 @@
   border-bottom: 1px solid var(--line); color: var(--muted);
 }
 .notes-row:hover { background: var(--soft); }
-.notes-row[aria-selected=true] { background: var(--chip); }
-.notes-row[aria-selected=true]::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--text); }
+.notes-row:is([aria-selected=true], [aria-current=true]) { background: var(--chip); }
+.notes-row:is([aria-selected=true], [aria-current=true])::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--text); }
 .notes-row > div, .notes-row span { display: flex; align-items: center; gap: 6px; }
+.notes-preview { width: 100%; text-align: left; color: inherit; display: block; min-height: 44px; }
+.notes-trash-actions { width: max-content; margin-top: 6px; color: var(--text); }
+.notes-trash-detail { display: flex; }
 .notes-row svg { width: 14px; height: 14px; }
 .notes-row strong, .notes-row small { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .notes-row strong { color: var(--text); font-weight: 600; }

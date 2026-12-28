@@ -66,7 +66,7 @@ export function folder(trash: boolean) {
   return trash ? 'notes/.trash' : 'notes'
 }
 
-function filename(key: string, trash: boolean) {
+export function filename(key: string, trash: boolean) {
   if (typeof key !== 'string' || !key || /[\\/:*?"<>|\u0000-\u001f]/.test(key) ||
       /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(key))
     throw new Error('Use a note ID from the list.')

@@ -53,7 +53,7 @@ The default folder is `Documents/Alrai/content/`. Set `ALRAI_HOME` to change the
 
 For a first draft, give `script-write` a non-empty UTF-8 Markdown file. To **replace** a script, read it first with `alrai content script ID --json`. Pass the exact `version` from that response to `alrai content script-write ID --file draft.md --version SCRIPT_VERSION`. This checks the piece and the file contents, including edits from another editor. If either changed, reread the script and reconcile your draft before saving.
 
-Use `alrai content delete ID --confirm` to move a piece or idea to the trash. The script stays on disk. List deleted items with `alrai content trash` and bring one back with `alrai content restore ID`.
+Use `alrai content delete ID --confirm` to move a piece or idea to the trash. The script stays on disk. List deleted items with `alrai content trash` and bring one back with `alrai content restore ID`. **Delete forever** in Trash or `alrai content purge ID --yes` permanently removes the item, its script and its previous drafts. Copies made for other platforms stay intact.
 
 ## Claude Code or Codex
 

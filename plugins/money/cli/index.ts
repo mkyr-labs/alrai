@@ -10,7 +10,8 @@ alrai money export [--year YYYY]
 alrai money pending | approve ID | cancel ID
 Periods for list, totals and export: --month YYYY-MM | --year YYYY | --from DAY --to DAY | --so-far (this month through today). Default: all dates.
 alrai money edit ID --version N [--amount AMOUNT] [--currency CODE] [--direction in|out] [other add options]
-alrai money delete ID --version N --confirm | restore ID --version N`
+alrai money delete ID --version N --confirm | restore ID --version N
+alrai money purge ID --yes`
 
 const totalsHelp = `alrai money totals [--month YYYY-MM | --year YYYY | --from DAY --to DAY | --so-far] [--by category|party]
 Net is income minus spending, separately for each currency.
@@ -77,9 +78,11 @@ export function runMoney(home: string, args: string[], json: boolean) {
   const values: Record<string, unknown> = {}
   const positional: string[] = []
   let confirm = false
+  let yes = false
   while (rest.length) {
     const arg = rest.shift()!
     if (!arg.startsWith('--')) { positional.push(arg); continue }
+    if (arg === '--yes' && command === 'purge' && !yes) { yes = true; continue }
     if (arg === '--confirm' && (command === 'delete' || command === 'import') && !confirm) { confirm = true; continue }
     const key = arg.slice(2).replace(/-([a-z])/g, (_, c: string) => c.toUpperCase())
     if (key === 'csv' || !Object.hasOwn(options, key) || Object.hasOwn(values, key)) throw new Error('Check the option ' + arg + '.')
@@ -142,6 +145,11 @@ export function runMoney(home: string, args: string[], json: boolean) {
     case 'cancel': {
       const result = money(home, { command, id: String(values.id) })
       return json ? JSON.stringify(result) : 'Cancelled.'
+    }
+    case 'purge': {
+      if (!yes) throw new Error("Add --yes to delete forever. This can't be undone.")
+      const result = money(home, { command, id: String(values.id), ...values })
+      return json ? JSON.stringify(result) : 'Deleted for good.'
     }
     case 'delete':
       if (!confirm) throw new Error('Check the entry and add --confirm to move it to the trash.')

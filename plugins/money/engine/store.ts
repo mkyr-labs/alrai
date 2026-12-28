@@ -24,7 +24,7 @@ export function readLedger<T>(home: string, today: string, run: (store?: Store) 
   } finally { db.close() }
 }
 
-export function withLedger<T>(home: string, today: string, run: (store: Store) => T) {
+export function withLedger<T>(home: string, today: string, run: (store: Store) => T, purge = false) {
   const db = database(home, file)
   try {
     db.exec(`CREATE TABLE IF NOT EXISTS entries(
@@ -34,7 +34,7 @@ export function withLedger<T>(home: string, today: string, run: (store: Store) =
       category TEXT NOT NULL, party TEXT NOT NULL, note TEXT NOT NULL, source TEXT) STRICT;
       CREATE INDEX IF NOT EXISTS entries_day ON entries(trashed, day);
       CREATE TABLE IF NOT EXISTS requests(id TEXT PRIMARY KEY, proposal TEXT NOT NULL);`)
-    return transaction(db, () => run(new Store(db, today)))
+    return transaction(db, () => run(new Store(db, today)), purge)
   } finally { db.close() }
 }
 
@@ -55,8 +55,9 @@ export class Store {
   }
 
   list({ from, to }: { from: string, to: string }, trash = false) {
-    return this.db.prepare(`SELECT ${columns} FROM entries WHERE trashed=? AND day BETWEEN ? AND ?
-      ORDER BY day,rowid`).all(Number(trash), from, to).map(entry)
+    return this.db.prepare(`SELECT ${columns}, source IS NOT NULL AS imported FROM entries WHERE trashed=? AND day BETWEEN ? AND ?
+      ORDER BY day,rowid`).all(Number(trash), from, to).map(({ imported, ...row }) =>
+        trash && imported ? { ...entry(row), fromImport: true } : entry(row))
   }
 
   sources() {
@@ -100,6 +101,16 @@ export class Store {
       .run(key, item.day, BigInt(item.amountMinor), item.currency, item.direction, item.kind, item.status,
         item.category, item.party, item.note, source)
     return { ...item, id: key, version: 1, trashed: false }
+  }
+
+  purge(key: string, version?: number) {
+    // The source used for duplicate detection lives on the entry itself.
+    const row = this.db.prepare('SELECT version FROM entries WHERE id=? AND trashed=1').get(key)
+    if (!row) throw new Error('Move it to Trash first.')
+    if (version !== undefined && version !== row.version) throw new Error('This entry changed. Reopen Trash and try again.')
+    this.db.prepare("DELETE FROM requests WHERE json_extract(proposal,'$.change.id')=?").run(key)
+    this.db.prepare('DELETE FROM entries WHERE id=? AND trashed=1').run(key)
+    return { purged: key }
   }
 
   undoImport(ids: string[]) {

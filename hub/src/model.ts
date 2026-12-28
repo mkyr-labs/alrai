@@ -22,10 +22,13 @@ export function useModel() {
   const [data, setData] = useState<Snapshot>();
   const [refreshCount, setRefreshCount] = useState(0);
   const [error, setError] = useState("");
-  const [notice, showNotice] = useState<{ text: string; undo?: () => void }>();
+  const [notice, showNotice] = useState<{ text: string; icon: "check" | "info"; undo?: () => void }>();
   const [scheduled, setScheduled] = useState<string[]>([]);
   function setNotice(text: string, undo?: () => void) {
-    showNotice(text ? { text, undo } : undefined);
+    showNotice(text ? { text, icon: "check", undo } : undefined);
+  }
+  function setInfo(text: string) {
+    showNotice({ text, icon: "info" });
   }
   const [reminders, setReminders] = useState<Reminder[]>([]);
   const [planDay, setPlanDay] = useState("");
@@ -295,7 +298,7 @@ export function useModel() {
     return data?.facts.find(f => "memory:" + f.id === address)?.text ?? "Missing link";
   }
 
-  return { undo: notice?.undo,
+  return {
     reminders, dismissReminder: async () => {
       const token = reminders[0]?.token;
       if (!token) return;
@@ -306,7 +309,7 @@ export function useModel() {
     },
     planDay, setPlanDay, planView, setPlanView, planFocus, setPlanFocus, openPlan,
     data, refreshCount, page, navigate, open, openPlugin, pluginTarget, memory, selected, tab, focus, display, setDisplay,
-    busy, change, error, setError, notice: notice?.text, setNotice, status, title, date, path, refresh, draft, write,
+    busy, change, error, setError, notice, setNotice, setInfo, status, title, date, path, refresh, draft, write,
     ask, session, showChat, input, send, stop, readiness, ready, recheck, checking, setupNeeded };
 }
 

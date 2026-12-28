@@ -15,7 +15,8 @@ export type Exported = { path: string, exported: number }
 type List = { command: 'list', trash?: boolean } & Period
 type Totals = { command: 'totals', by?: Group } & Period
 export type Suggestions = ReturnType<Store['suggestions']>
-export type Input = List | Totals | Write | ({ command: 'preview' } & Csv)
+type Purge = { command: 'purge', id: string, version?: number }
+export type Input = List | Totals | Write | Purge | ({ command: 'preview' } & Csv)
   | { command: 'suggestions' }
   | { command: 'undoImport', ids: string[] }
   | ({ command: 'propose', change: Write } & Origin) | { command: 'pending' }
@@ -144,6 +145,7 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
   return { summary, apply: () => store.apply(change, plan) }
 }
 
+export function money(home: string, input: Purge): { purged: string }
 export function money(home: string, input: List): Entry[]
 export function money(home: string, input: { command: 'suggestions' }): Suggestions
 export function money(home: string, input: Totals): ReturnType<typeof totals>
@@ -183,6 +185,7 @@ export function money(home: string, input: Input) {
   const change = input.command === 'propose' ? input.change : input
   const batch = change.command === 'import' ? parseCsv(change, home) : undefined
   return withLedger(home, today, store => {
+    if (input.command === 'purge') return store.purge(input.id, input.version)
     if (input.command === 'undoImport') return store.undoImport(input.ids)
     if (input.command === 'cancel') {
       store.take(input.id)
@@ -203,5 +206,5 @@ export function money(home: string, input: Input) {
       return store.propose(change, plan.summary, plan.snapshot, input)
     }
     return prepare(home, store, input, batch).apply()
-  })
+  }, input.command === 'purge')
 }
