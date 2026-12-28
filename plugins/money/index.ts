@@ -48,6 +48,20 @@ export function describe(item: Fields) {
     item.note && 'note ' + JSON.stringify(item.note)].filter(Boolean).join('  ')
 }
 
+function reviewEntry(item: Fields) {
+  const incoming = item.direction === 'in'
+  const kind = item.kind === 'refund' ? incoming ? 'refund received' : 'refund paid'
+    : item.kind === 'transfer' ? incoming ? 'transfer in' : 'transfer out'
+    : incoming ? 'income' : 'payment'
+  const party = item.party ? (incoming ? ' from ' : ' to ') + JSON.stringify(item.party) : ''
+  const category = item.category ? ' under ' + JSON.stringify(item.category) : ''
+  const note = item.note ? ' with the note ' + JSON.stringify(item.note) : ''
+  const status = item.status === 'planned' ? 'planned ' : ''
+  const amount = item.amount + ' ' + item.currency
+  const payment = kind === 'income' ? amount + ' in ' + status + 'income' : `a ${status}${amount} ${kind}`
+  return `${payment}${party} on ${item.day}${category}${note}`
+}
+
 export function duplicates(count: number) {
   return count + (count === 1 ? ' likely duplicate' : ' likely duplicates')
 }
@@ -89,7 +103,7 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
     const dates = [range.from === '1000-01-01' ? '' : 'from ' + range.from,
       range.to === '9999-12-31' ? '' : 'through ' + range.to].filter(Boolean).join(' ') || 'for all dates'
     return {
-      summary: `Save ${rows.length} entries ${dates}, including notes, in a new CSV in the Money folder.`,
+      summary: `Save ${rows.length} ${rows.length === 1 ? 'entry' : 'entries'} ${dates}, including notes, in a new CSV in the Money folder.`,
       snapshot: createHash('sha256').update(JSON.stringify(rows)).digest('hex'),
       apply() {
         const path = pathIn(home, `money/${id('entries-')}.csv`)
@@ -99,8 +113,10 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
     }
   }
   const plan = store.preview(change)
-  const summary = change.command === 'edit' ? `Change ${describe(plan.before!)} to ${describe(plan.after)}`
-    : ({ add: 'Add ', delete: 'Move to trash ', restore: 'Restore ' })[change.command] + describe(plan.after)
+  const entry = reviewEntry(plan.after)
+  const summary = change.command === 'edit' ? `Change ${reviewEntry(plan.before!)} → ${entry}.`
+    : change.command === 'delete' ? `Move ${entry} to the trash.`
+    : (change.command === 'add' ? 'Add ' : 'Restore ') + entry + '.'
   return { summary, apply: () => store.apply(change, plan) }
 }
 

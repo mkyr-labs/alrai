@@ -68,7 +68,7 @@ export class Store {
     if (change.command === 'add') return { after: fields(change, this.today) }
     const row = this.db.prepare(`SELECT ${columns} FROM entries WHERE id=? AND version=? AND trashed=?`)
       .get(change.id, change.version, Number(change.command === 'restore'))
-    if (!row) throw new Error('That entry has changed or is missing. List it again to get the current version.')
+    if (!row) throw new Error('That entry has changed or is missing. Reopen it from the ledger to see the latest version.')
     const before = entry(row)
     if (change.command === 'edit' && Object.keys(change).length === 3) throw new Error('Say what to change.')
     return { before, after: fields(change.command === 'edit' ? change : {}, this.today, before) }
