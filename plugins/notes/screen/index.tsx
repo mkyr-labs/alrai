@@ -6,7 +6,7 @@ import { Icon, List } from "./List";
 import { Markdown } from "./Markdown";
 import "./notes.css";
 
-type ScreenProps = {
+export type ScreenProps = {
   target?: string;
   openLink(url: string): Promise<void>;
   reveal(path: string): Promise<void>;
@@ -35,7 +35,8 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
   const [id, select] = useState("");
   const [detail, showDetail] = useState(false);
   const [current, setCurrent] = useState<Note>();
-  const [editing, edit] = useState<Note | "new">();
+  const [editing, edit] = useState<Note | "new" | "quick">();
+  const [focus, requestFocus] = useState<"pin" | "list" | "edit">();
   const [deleting, remove] = useState<Note>();
   const [revision, reload] = useState(0);
   const [notice, showNotice] = useState<{ text: string; undo?: () => void; error?: boolean }>();
@@ -76,7 +77,7 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
           !search.current?.closest(".notes-screen")?.clientWidth || document.querySelector("dialog[open]")) return;
       event.preventDefault();
       if (key === "n") {
-        if (!busy && !event.repeat) edit("new");
+        if (!busy && !event.repeat) edit("quick");
         return;
       }
       showDetail(false);
@@ -136,6 +137,19 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
   }, [selected, run]);
   const note = current?.file === selected?.file ? current : undefined;
 
+  // The button may be disabled or replaced while saving. Focus the new control
+  // once it exists, or the list when an action removes the current note.
+  useEffect(() => {
+    if (!focus || busy || editing || deleting || loading) return;
+    if (focus === "edit" && note?.id !== id && !listError && !readError) return;
+    const root = search.current?.closest(".notes-screen");
+    const selector = focus === "list" ? ".notes-list" :
+      focus === "pin" ? ".notes-actions [aria-pressed]" : ".notes-actions .btn";
+    const control = root?.querySelector<HTMLElement>(selector);
+    (control?.clientWidth ? control : search.current)?.focus({ preventScroll: true });
+    requestFocus(undefined);
+  }, [focus, busy, editing, deleting, loading, note, id, listError, readError]);
+
   function browse(next: View, key = "") {
     if (view !== next || words) { setRows([]); setLoading(true); }
     setView(next); setQuery(""); setTag(""); select(key); showDetail(!!key);
@@ -150,6 +164,7 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
       : run("add", fields)) as Note;
     reveal(result);
     await refresh();
+    requestFocus("edit");
     confirm("Note saved.", () => void update(async () => {
       const target = { id: result.id, version: result.version };
       if (original) {
@@ -183,12 +198,14 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
       await refresh();
     } else if (!await update(job)) return;
     if (undo || command === "restore") reveal(result);
-    else if (command === "pin" && view !== "Pinned") select(item.id);
-    else if (command === "archive" || command === "delete" || (command === "pin" && view === "Pinned")) {
+    else if (command === "pin" && view !== "Pinned") {
+      select(item.id);
+      requestFocus("pin");
+    } else {
       select((items[index + 1] ?? items[index - 1])?.id ?? "");
       showDetail(false);
+      requestFocus("list");
     }
-    if (command === "delete" && !undo) reload(n => n + 1);
     const messages = { pin: item.pinned ? "Note unpinned." : "Note pinned.", archive: item.archived ?
       "Returned to active notes." : "Note archived.", delete: "Moved to trash.", restore: "Note restored." };
     const reverse = command === "delete" ? "restore" : command === "restore" ? "delete" : command;
@@ -200,7 +217,10 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
   const [heading, hint] = filtered ? ["No matching notes", "Try other words or clear the filters."] : empty[view];
   const retry = <div className="empty" role="alert"><strong>Couldn’t load {listError ? "your notes" : "this note"}.</strong>
     <button className="btn" onClick={() => reload(n => n + 1)}>Try again</button></div>;
-  return <section className="card notes-screen">
+  return <section className="card notes-screen" onMouseDownCapture={event => {
+    // A second click on New note lands on the modal backdrop.
+    if (editing === "new" && event.target instanceof HTMLDialogElement) event.preventDefault();
+  }}>
     <header>
       <h1>Notes</h1>
       <div className="tabs">{views.map(name => <button key={name} aria-pressed={view === name}
@@ -278,10 +298,20 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
       {notice ? <>{notice.text}{notice.undo && <button className="btn" disabled={busy} onClick={notice.undo}>Undo</button>}</>
         : <><span>Ctrl+N New note</span><span>Ctrl+F Search notes</span></>}
     </div>
-    {editing && <Edit Editor={Editor} run={run} tag={tag} note={editing === "new" ? undefined : editing}
+    {editing && <Edit Editor={Editor} run={run} tag={tag} quick={editing === "quick"} note={typeof editing === "string" ? undefined : editing}
       save={save} close={() => { edit(undefined); reload(n => n + 1); }} />}
-    {deleting && <Editor title="Move to trash?" submit="Move to trash" danger close={() => remove(undefined)}
-      save={() => act("delete", deleting)}>
+    {deleting && <Editor title="Move to trash?" submit="Move to trash" danger
+      close={() => { remove(undefined); reload(n => n + 1); }}
+      save={async () => {
+        try { await act("delete", deleting); }
+        catch (error) {
+          reload(n => n + 1);
+          if (/note (changed|missing)/i.test(String(error))) {
+            throw new Error("This note changed. Cancel to see the latest version before trying again.");
+          }
+          throw error;
+        }
+      }}>
       <p>You can restore “{deleting.title}” from Trash.</p>
     </Editor>}
   </section>;

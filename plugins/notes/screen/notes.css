@@ -26,8 +26,8 @@
 .notes-search input { flex: 1; color: var(--text); font-size: 13px; outline: none; }
 .notes-search button { display: grid; place-items: center; height: 24px; width: 24px; margin-right: -6px; }
 .notes-tools > div + div { margin-top: 8px; min-height: 28px; }
-.notes-tools select { color: var(--text); font-weight: 500; padding: 4px; background: var(--canvas); cursor: pointer; max-width: 62%; text-overflow: ellipsis; }
-.notes-tools span { margin-left: auto; font-size: 12px; }
+.notes-tools select { color: var(--text); font-weight: 500; padding: 4px; background: var(--canvas); cursor: pointer; min-width: 0; max-width: 62%; text-overflow: ellipsis; }
+.notes-tools span { margin-left: auto; font-size: 12px; white-space: nowrap; }
 .notes-list { flex: 1; overflow-y: auto; scrollbar-width: thin; }
 .notes-list > div { position: relative; }
 .notes-list:focus-visible { outline-offset: -2px; }
@@ -89,7 +89,8 @@
 .notes-table table { width: 100%; border-collapse: collapse; text-align: left; }
 .notes-table :is(th, td) { border: 1px solid var(--line); padding: 6px 12px; min-width: 90px; }
 .notes-table th { background: var(--chip); }
-.notes-markdown ul li:has(label) { list-style: none; margin-left: -24px; }
+.notes-markdown li :is(ul, ol) { margin: 4px 0; }
+.notes-markdown ul > li:has(> label) { list-style: none; margin-left: -24px; }
 .notes-markdown label { cursor: pointer; }
 .notes-markdown input { accent-color: var(--text); width: 15px; height: 15px; vertical-align: -2px; margin-right: 9px; }
 .notes-markdown label:has(:checked) { color: var(--muted); text-decoration: line-through; }

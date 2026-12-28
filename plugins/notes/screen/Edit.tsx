@@ -9,9 +9,9 @@ export type EditorComponent = ComponentType<{
 
 export type Fields = Pick<Note, "title" | "tags" | "text">;
 
-export function Edit({ Editor, note, tag, close, save, run }: {
+export function Edit({ Editor, note, quick, tag, close, save, run }: {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>;
-  Editor: EditorComponent; note?: Note; tag: string; close: () => void;
+  Editor: EditorComponent; note?: Note; quick: boolean; tag: string; close: () => void;
   save: (values: Fields, original?: Note) => Promise<void>;
 }) {
   const [title, setTitle] = useState(note?.title ?? "");
@@ -27,6 +27,8 @@ export function Edit({ Editor, note, tag, close, save, run }: {
     !!typing.trim() || JSON.stringify(tags) !== JSON.stringify(note?.tags ?? (tag ? [tag] : []));
 
   useEffect(() => {
+    // The shared dialog starts in Title. Quick capture and editing start in the text.
+    if (!note && !quick) return;
     const field = body.current!;
     field.focus();
     field.setSelectionRange(field.value.length, field.value.length);
@@ -62,6 +64,7 @@ export function Edit({ Editor, note, tag, close, save, run }: {
     } catch (error) {
       setSaving(false);
       if (note && !copy && /note (changed|missing)/i.test(String(error))) {
+        setTitle(name + " (my draft)");
         setCopy(true);
         throw new Error("The original changed. Save your draft as a new note or cancel to read the latest version.");
       }
