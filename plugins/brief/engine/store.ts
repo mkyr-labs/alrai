@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import { memoryDigest } from '@alrai/memory'
-import { labels, makePage, refreshLearned, type Section } from './page.ts'
+import { labels, makePage, refreshLearned, type SavedLine, type Section } from './page.ts'
 
 export type Settings = { version: number, time: string, sections: Section[] }
 export type Page = { day: string, markdown: string }
@@ -49,28 +49,22 @@ export function write<T>(home: string, run: (db: DatabaseSync) => T) {
   } finally { db.close() }
 }
 
-// Keep only IDs in SQLite. Check all linked facts in one memory read when listing history.
+// Check linked facts in one read. A page without links is never rewritten by guesswork.
 function refresh(home: string, db: DatabaseSync, only?: string) {
-  // A restored Markdown file may predate the database or have no matching history row.
-  const rows = only ? [{ day: only, learned: db.prepare('SELECT learned FROM history WHERE day=?').get(only)?.learned ?? null }]
-    : db.prepare("SELECT day, learned FROM history WHERE learned IS NULL OR learned != '[]'").all()
+  const rows = db.prepare("SELECT day, learned FROM history WHERE learned != '[]' AND (? IS NULL OR day=?)")
+    .all(only ?? null, only ?? null)
   if (!rows.length) return
-  const days = rows.map(row => ({
-    day: String(row.day), ids: row.learned === null ? null : JSON.parse(String(row.learned)) as string[],
-  }))
-  const ids = days.flatMap(row => row.ids ?? [])
-  const at = now(home)
-  const live = new Map(ids.length ? memoryDigest(home, at, ids).learned.map(f => [f.id, f]) : [])
-  for (const { day, ids } of days) {
-    if (ids?.every(id => live.has(id))) continue
+  const days = rows.map(row => ({ day: String(row.day), saved: JSON.parse(String(row.learned)) as SavedLine[] }))
+  const ids = days.flatMap(row => row.saved.flatMap(line => typeof line === 'string' ? [line] : line.ids))
+  const live = new Map(memoryDigest(home, now(home), ids).learned.map(f => [f.id, f.text]))
+  for (const { day, saved } of days) {
+    if (saved.every(line => typeof line !== 'string' && line.ids.every(id => live.has(id)))) continue
     const path = pathFor(home, day)
     if (!existsSync(path)) continue
     const original = readFileSync(path, 'utf8')
-    const facts = ids ? ids.filter(id => live.has(id)).map(id => live.get(id)!)
-      : memoryDigest(home, at, localDay(day + 'T12:00:00', -1)).learned
-    const updated = refreshLearned(original, facts, ids === null)
+    const updated = refreshLearned(original, saved, live)
     if (updated.markdown !== original) save(path, updated.markdown)
-    db.prepare('UPDATE history SET learned=? WHERE day=?').run(JSON.stringify(updated.ids), day)
+    db.prepare('UPDATE history SET learned=? WHERE day=?').run(JSON.stringify(updated.linked), day)
   }
 }
 
@@ -141,8 +135,8 @@ export function apply(db: DatabaseSync, home: string, at: string, proposal: Prop
   if (day !== localDay(at)) throw new Error('That day has passed. Ask for today’s brief instead.')
   const existing = show(home, day, db)
   if (existing) return existing
-  const { markdown, ids } = makePage(home, at, current.sections, pending(db).length)
-  db.prepare('INSERT OR REPLACE INTO history(day,created,learned) VALUES (?,?,?)').run(day, at, JSON.stringify(ids))
+  const { markdown, linked } = makePage(home, at, current.sections, pending(db).length)
+  db.prepare('INSERT OR REPLACE INTO history(day,created,learned) VALUES (?,?,?)').run(day, at, JSON.stringify(linked))
   save(pathFor(home, day), markdown)
   return { day, markdown }
 }

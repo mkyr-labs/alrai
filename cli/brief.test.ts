@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -93,10 +93,12 @@ test('showing yesterday’s brief removes a forgotten fact from the output and M
   const path = join(home, 'brief', '2026-12-28.md')
   assert.ok((await run(['brief', 'today'])).includes(forgotten))
   assert.ok(readFileSync(path, 'utf8').includes(forgotten))
+  appendFileSync(path, '- My own note.\n')
   setClock(home, '2026-12-29')
   await run(['memory', 'forget', id])
   const page = await run(['brief', 'show', '2026-12-28'])
   assert.ok(!page.includes(forgotten))
   assert.ok(page.includes(keep))
+  assert.ok(page.includes('- My own note.'))
   assert.equal(readFileSync(path, 'utf8').trimEnd(), page)
 })
