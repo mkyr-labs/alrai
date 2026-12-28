@@ -274,11 +274,13 @@ function mapPrices(pages: Context['pages'], versions: Fact[], overview = false, 
   const picked = new Set(offers.map(line => line.trim().replace(/[.!;]$/, '')))
   return pages.flatMap(page => {
     const sheet = ratePages.has(page.address) || /(?:^|[:/])(?:prices|products|offers)(?:\/|$)/.test(page.address)
-    return statements(page.text).flatMap(({ source }) => {
+    return statements(page.text).flatMap(({ source, line }) => {
       if (recorded.has(source)) return []
       const selected = picked.has(source.replace(/[.!;]$/, ''))
       if (!selected && overview && !sheet) return []
-      const entry = { text: source, about: page.address, selected }
+      // A trailing abbreviated qualifier can look like a sentence break.
+      const whole = overview && line.trim().startsWith(source) && /,\s*\p{L}{1,4}\.$/u.test(source)
+      const entry = { text: whole ? line.trim() : source, about: page.address, selected }
       if (!figures(source).next().done || /\d/.test(source) && duration(source)) return [entry]
       if (selected && overview && !/\d/.test(source)) return [{ ...entry, text: label(page.address) + ' — ' + source }]
       return []
@@ -315,13 +317,14 @@ function offerLabel(line: string, query: Query) {
   const unit = duration(part)
   const plain = unit ? numbers(part).filter(n => !n.unit) : []
   const amount = first?.amount ?? (plain.length === 1 ? plain[0]?.amount : undefined)
-  if (!amount || other) return part
+  if (!amount || other || query.scope === 'all' && numbers(part).length > 1) return line
   const value = part.split(/,\s+/).find(s => numbers(s).some(n => n.amount === amount)) ?? part
   const heading = part.split(/\s*[:,]\s*/).filter(x => x && !/\d/.test(x))
   const subject = heading.length ? heading.slice(heading.length > 2 ? 1 : 0).join(' · ') :
     value.split(/[£€$\d]/)[0]!.trim()
   const price = display(amount, first?.currency)
-  return (subject ? subject + ' — ' : '') + price + basis(part, query)
+  if (!/\p{L}/u.test(subject) || heading.length > 1 && part.includes('. ')) return line
+  return subject + ' — ' + price + basis(part, query)
 }
 
 function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>, message: string, currency: string) {

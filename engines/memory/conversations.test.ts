@@ -1330,3 +1330,26 @@ replay('lookup after edits, review and clarification', 13, async (t, check) => {
   check('B no needless question about already correct refund', !reply.answer.includes('?') &&
     refund.memory.suggestions().length === 1 && refund.memory.suggestions()[0]?.afterText.startsWith('2027-06-14') === true, reply)
 })
+
+replay('price sheet names, terms and amounts', 31, async (t, check) => {
+  const cases: [string, string?][] = [
+    ['1:1 coaching: 150 EUR per hour'], ['4-week course: 300 EUR'], ['3-month program, 900 EUR'],
+    ['30 min call: 50 EUR'], ['Package of 10 photos: 200 EUR'], ['Logo design: 500 EUR', 'Logo design — €500'],
+    ['Coaching: 50 EUR deposit, 300 total'], ['Reels: 250 EUR each, 5 for 1000'],
+    ['Story post, 80 EUR, excl. VAT'], ['Mugs: 12 EUR each', 'Mugs — €12'],
+    ['Workshop: 90 EUR per person', 'Workshop — €90 per person'],
+    ['Retainer: 1200 EUR per month, min. 3 months'], ['UGC video 180 EUR', 'UGC video — €180'],
+    ['Photo day (8 hours): 800 EUR'], ['180 EUR per month']
+  ]
+  const list = async (text: string) => {
+    const { page, send } = trial(t)
+    page('work/prices', text)
+    return send(20, 'What are my prices?', [], { operation: 'rate', scope: 'all' }, marker('PRICE', '', 'all'))
+  }
+  const sheet = await list(cases.map(([line]) => '- ' + line).join('\n'))
+  check('one entry per service', sheet.answer.split('\n').length === cases.length, sheet)
+  for (const [line, expected = line] of cases) {
+    both(check, 'list ' + line, sheet, includes(expected))
+    both(check, line, await list(line), includes(expected))
+  }
+})
