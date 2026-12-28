@@ -34,6 +34,12 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 - **Plugin tables** belong in one SQLite file per data owner. A row has a stable address, a type, a Map area and optional links. CSV is the interchange format for spreadsheet exports. Each plugin supplies its own records through its commands. It never opens another plugin's database. Adding structure to existing pages is a later member-approved operation.
 - **The shared lookup** in `.index/lookup.sqlite` can be removed while Alrai is closed. It contains searchable copies of titles, text, addresses, relative source paths and edges, including previous facts marked as replaced. It is never the only copy. Back up the source folders together while Alrai is closed.
 
+## Deals & clients
+
+`deals/deals.sqlite` owns clients, contact details, deals, timeline entries, the trash and proposals waiting for approval. IDs distinguish clients with the same name. Deal values are integer strings in the currency’s minor units. Totals stay separate by stage and currency. Follow-ups use local calendar days. Paid is a stage only.
+
+`alrai deals export` creates a new `deals/deals-YYYY-MM-DD-<id>.csv` with active deal and client IDs, stages, amounts, currencies and dates. Names, titles, contact fields and notes stay out of exports and assistant results. See [Deals & clients](../plugins/deals/README.md).
+
 ## Addresses and links
 
 Addresses start with their owner, for example `map:business/clients/pit`, `memory:f123` or `chat:s45`. Use lower-case Map filenames with hyphens between words. A short Markdown header has a plain title and a JSON array of addresses. The filename determines the address. A page may also use inline links.

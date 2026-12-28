@@ -1,0 +1,46 @@
+# Deals & clients
+
+Keep track of who you work with, where each deal stands and when to follow up. The plugin works locally without the hub or a running AI provider.
+
+## Follow a sponsorship
+
+From the repository root with Node 24 or later, run `npm ci`. Use the workspace `alrai` command or `npm run alrai -- deals help`. Replace CLIENT and DEAL with the IDs shown after adding a client and a deal. Append `--json` for structured output.
+
+```sh
+alrai deals client-add "Northwind Studio" --kind company --email studio@example.invalid
+alrai deals clients
+alrai deals add "Q1 sponsorship" --client CLIENT --value 1500.00 --currency USD --deliver-by 2027-02-01 --payment-due 2027-03-01
+alrai deals move DEAL agreed
+alrai deals log CLIENT "Call: wants 3 videos"
+alrai deals follow-up DEAL 2027-01-10
+alrai deals due
+alrai deals client CLIENT
+alrai deals pipeline
+alrai deals export
+```
+
+- A client can be a person or company. Omit `--kind` to leave it unspecified. Add `--phone` or `--notes` as needed. `clients "words"` filters by name. Use an ID or a unique name for one client. Each new client gets a separate ID, even when names match. `client CLIENT` shows local contact details, deals and the timeline, newest interaction first.
+- A deal starts as a **lead** unless you give `--stage`. Choose lead, talking, agreed, delivering, delivered, paid or lost. Paid only changes the stage. There is no payment ledger.
+- Give both a value and a currency. The plugin uses [ISO 4217 minor units](https://www.six-group.com/en/products-services/financial-information/market-reference-data/data-standards.html) and rejects extra decimal places. For example, 1500.00 USD is stored as the integer string `150000`, 1500 JPY as `1500` and 1.250 KWD as `1250`. The pipeline totals each currency separately within its stage.
+- Dates are local calendar days in YYYY-MM-DD. `due` shows every scheduled follow-up through today, oldest first. Reschedule it or use `follow-up DEAL clear` when done. Moving stages leaves the follow-up in place. Delivery and payment dates are separate from follow-ups.
+
+## Correct or undo a change
+
+- Run `client-edit CLIENT --name "New name"` or change the same contact fields as on creation. An empty string clears an optional contact field.
+- Run `edit DEAL --title "New title"`, `edit DEAL --value 1800.00 --currency USD` or `edit DEAL --deliver-by 2027-02-10 --payment-due clear`. Dates also accept `--follow-up`.
+- Use the `version` from a JSON result with `--version NUMBER` when editing from a previous read. A stale change is refused. Direct CLI commands without a version act on the current record in one transaction. The connector requires the version for edits, moves, deletions and restores.
+- Use `delete ID --confirm` for a deal or timeline entry and `client-delete CLIENT --confirm` for an empty client. Move active deals and timeline entries to the trash first. Run `trash` to see removed records, then `restore ID` to bring one back. Restore the client before its deals or interactions.
+
+## Storage and privacy
+
+Everything lives in `Documents/Alrai/deals/deals.sqlite` including contact details, the trash and pending requests. Set `ALRAI_HOME` to use another data home. Reads on an unused plugin create no files. The plugin never opens another plugin’s database or sends email.
+
+Each requested export saves a fresh `deals/deals-YYYY-MM-DD-<id>.csv` under the same home. It contains active deal and client IDs, stage, valueMinor, currency, delivery, payment and follow-up dates, the day the stage began, and creation and update timestamps. Import valueMinor as text for large amounts. Names, titles, contact fields and notes stay out of CSV files and assistant results.
+
+Use the local CLI for contact details. Keep its output private. Shell history may retain command arguments. Avoid putting contact details into chat, terminal logs or shared scripts.
+
+## Claude Code or Codex
+
+Register a local stdio MCP server named `deals` using `node` with the absolute path to `plugins/deals/connector/index.ts` as its sole argument. Install [the skill](connector/SKILL.md) as `alrai-deals/SKILL.md` in your client's skills directory. Use the same data home for the connector and the CLI.
+
+The connector can read `overview` immediately. It returns IDs, versions, client kinds, deal stages, amounts, dates and IDs of due deals. Filter by one client using an ID or an unambiguous name. All changes, including exports, wait for a member to review them locally with `alrai deals pending` and run `alrai deals approve ID` or `alrai deals cancel ID`. The connector cannot approve requests. A repeated pending request reuses the same ID. A stale request can be cancelled and submitted again after a fresh read.
