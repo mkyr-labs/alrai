@@ -29,7 +29,8 @@ export function Palette({ close, navigate, hub }: Props) {
     const source = sourceFor(address);
     return source ? "Chat · " + hub.title(source.about) : plain(hub.title(address));
   }
-  function preview({ address, text }: Result) {
+  function preview({ address, text, plugin }: Result) {
+    if (plugin) return text;
     const fact = hub.data.facts.find(f => "memory:" + f.id === address);
     if (fact) return fact.validUntil ? "Replaced " + hub.date(fact.validUntil) : "Remembered " + hub.date(fact.created);
     const chat = hub.data.chats.find(c => c.address === address);
@@ -45,9 +46,10 @@ export function Palette({ close, navigate, hub }: Props) {
     ...sectionIds.map(id => ({ id, ...sections[id], group: "Settings" })),
   ];
   const matches = [
-    ...results.map(({ address, title, item }) => ({
-      id: address, title: item ? title : heading(address), group: item ? hub.data.calendar!.name : "In your files",
-      icon: item ? "manage" as const : address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
+    ...results.map(({ address, title, item, plugin }) => ({
+      id: address, title: item || plugin ? title : heading(address),
+      group: item ? hub.data.calendar!.name : hub.data.plugins.find(p => p.id === plugin)?.name ?? "In your files",
+      icon: item || plugin ? "manage" as const : address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
     })),
     ...shortcuts.filter(({ title, group }) =>
       (group + " " + title).toLowerCase().includes(term.toLowerCase())).slice(0, 6),
@@ -90,8 +92,9 @@ export function Palette({ close, navigate, hub }: Props) {
 
   function open(id?: string) {
     close();
-    const item = results.find(r => r.address === id)?.item;
-    if (item) hub.openPlan(item);
+    const result = results.find(r => r.address === id);
+    if (result?.item) hub.openPlan(result.item);
+    else if (result?.plugin && result.target) hub.openPlugin(result.plugin, result.target);
     else if (!id) hub.ask(term);
     else if (id === "chat") hub.showChat();
     else if (id.includes(":")) hub.open(id);
@@ -129,13 +132,13 @@ export function Palette({ close, navigate, hub }: Props) {
       <div className="options" id="shortcuts" role="listbox" aria-label="Shortcuts">
         {loading && <p role="status">Searching…</p>}
         {error && <p role="alert">{error}</p>}
-        {!error && term && !loading && !results.length && <p role="status">No matching events, to-dos, chats, pages or memories.</p>}
+        {!error && term && !loading && !results.length && <p role="status">No matches in your plugins, chats, pages or memories.</p>}
         {matches.map(({ id, title, icon, group }, i) => (
           <div key={id} role="presentation">
             {group !== matches[i - 1]?.group && <h3>{group}</h3>}
             <button role="option" aria-selected={index === i} id={id} onClick={() => open(id)}>
               <span><Icon name={icon} path={results[i]?.item ? hub.data.calendar?.icon :
-                hub.data.plugins.find(p => id === "plugin/" + p.id)?.icon} /></span><div>{results[i]?.item?.done ? <s>{title}</s> : title}
+                hub.data.plugins.find(p => p.id === results[i]?.plugin || id === "plugin/" + p.id)?.icon} /></span><div>{results[i]?.item?.done ? <s>{title}</s> : title}
                 {results[i] && <small>{results[i].item?.done && "Done · "}{preview(results[i])}</small>}</div>
             </button>
           </div>
