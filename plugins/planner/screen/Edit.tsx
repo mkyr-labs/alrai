@@ -36,7 +36,8 @@ export function Edit({ item, day, today, start, todo, Editor, close, save }: {
     if (target && moving) return save({ command: "move", ...target, day: draft.day, time: draft.time });
     const minutes = event ? (end === "00:00" ? 1440 : minute(end)) - minute(draft.time) : 0;
     if (event && minutes <= 0) throw new Error("Choose an end after the start, by midnight.");
-    const fields = { ...draft, minutes };
+    const { title, day, time, kind, repeat, colour, reminder, detail } = draft;
+    const fields = { title, day, time, kind, repeat, colour, reminder, detail, minutes };
     return target ? save({ command: "edit", ...target, fields }) : save({ command: "add", fields });
   }
   return <Editor key={mode} title={title} close={close} save={submit} dirty={dirty && !deleting}
