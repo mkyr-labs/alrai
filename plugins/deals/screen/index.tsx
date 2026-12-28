@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import {
   amount, dueRows, openTotals, totalsByCurrency, type Change, type ClientDetail, type ClientRow,
@@ -195,7 +195,19 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
   };
   const newClient = tab === "Clients" || !clients.length;
   const proposals = !data || error ? [] : data.proposals.filter(item =>
-    tab === "Pipeline" ? item.change.command === "add" : tab === "Clients" && item.newClient);
+    tab === "Pipeline" ? item.change.command === "add" : tab === "Clients" && (item.newClient || item.restoreClient));
+  const proposalList = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = proposalList.current;
+    const first = list?.firstElementChild;
+    if (!list || !first) return;
+    // Wrapping changes when the assistant opens, dates are added or a card is replaced.
+    const measure = () => list.style.setProperty("--first-card", Math.ceil(first.getBoundingClientRect().height) + "px");
+    const observer = new ResizeObserver(measure);
+    observer.observe(first);
+    measure();
+    return () => observer.disconnect();
+  }, [proposals[0]?.id]);
   const isDue = tab === "Follow-ups";
   const shown = useMemo(() => (isDue ? due : deals).filter(d => "name" in d ? matches(d.name, query) :
     (!stage || d.stage === stage) && (!query || matches(d.title + " " + d.clientName, query))),
@@ -223,7 +235,7 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
           ? { kind: "client" } : { kind: "deal", stage: stage || undefined })}>+ New {newClient ? "client" : "deal"}</button>
       </div>
     </header>
-    {proposals.length > 0 && <div className="dl-proposals">
+    {proposals.length > 0 && <div className="dl-proposals" ref={proposalList}>
       {proposals.map(item => <Review key={item.id} {...{ item, run, change, busy, setNotice }} />)}
     </div>}
     {exportFolder && <div className="dl-export" role="status">

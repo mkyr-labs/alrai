@@ -151,7 +151,7 @@ export function PluginReview({ hub, request }: { hub: Hub; request: Pending }) {
   return <section className="card approval plan-review">
     <h3 className="caption">Needs your OK · {name}</h3>
     <p className="plugin-summary">{item.summary || "This change has no preview. Cancel it and try again."}</p>
-    {item.stale && <p>Out of date: {item.stale.replace(/\.$/, "")}. Cancel it and ask again in chat.</p>}
+    {item.stale && <p>Out of date: {item.stale.replace(/\.$/, "")}. {plugin === "deals" ? "Cancel it, or ask again in chat if you still need it." : "Cancel it and ask again in chat."}</p>}
     <div>
       {item.summary && !item.stale && <button className="btn primary" disabled={busy}
         onClick={() => change(() => run("approve", { id: item.id }), name + " updated.")}>Approve</button>}
