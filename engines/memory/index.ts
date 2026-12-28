@@ -6,7 +6,7 @@ import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
 import { changedDay, matchStatement, substitute } from './statements.ts'
 import { datedLine, midnight } from './dates.ts'
-import { calculation, currencyFor, measureText, samePayment } from './money.ts'
+import { answerFromMemory, currencyFor, measureText, sameAmount } from './money.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
@@ -14,8 +14,8 @@ export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
-export { calculation, currencies, currencyFor } from './money.ts'
-export { period } from './dates.ts'
+export { currencies, currencyFor, financeNotice, possibleTotal } from './money.ts'
+export { period, dayReply } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
 
@@ -81,12 +81,7 @@ export class Memory {
     return rows.all(...(history ? [] : [at, at])) as unknown as Fact[]
   }
 
-  // Dismissing a Map suggestion keeps the independent fact. Once superseded,
-  // the rejected wording is not part of the member's approved change history.
-  visibleFacts() {
-    const dismissed = new Set(this.db.prepare("SELECT fact FROM suggestions WHERE status='rejected'").all().map(row => row.fact))
-    return this.facts(true).filter(f => !f.validUntil || !dismissed.has(f.id))
-  }
+  visibleFacts() { return this.facts(true) }
 
   // A hand edit ends the previous approval or correction as evidence.
   // Removing the whole Map must not erase the independent memory.
@@ -99,7 +94,7 @@ export class Memory {
       if (!page || !line || matchStatement(page.text, [line]) || lines(page.text).includes(line)) return false
       const fact = facts.find(f => f.id === s.fact)
       if (s.status === 'accepted' && fact?.kind === 'payment') {
-        const match = lines(page.text).filter(l => samePayment(fact, l) &&
+        const match = lines(page.text).filter(l => sameAmount(fact, l) &&
           !changes.some(other => other !== s && other.about === s.about && other.afterText === l))
         if (match.length === 1) {
           fact.text = match[0]!
@@ -146,7 +141,8 @@ export class Memory {
 
   episodes(current = false): Episode[] {
     const groups = new Map<string, Episode>()
-    const rows = current ? this.currentSummaries() : this.db.prepare('SELECT * FROM summaries ORDER BY at DESC,rowid DESC').all()
+    const rows = current ? this.currentSummaries() : this.db.prepare(
+      'SELECT * FROM summaries ORDER BY at DESC,rowid DESC').all()
     for (const row of rows) {
       if (!row.summary) continue
       const session = String(row.session)
@@ -194,7 +190,7 @@ export class Memory {
       recent.unshift(t)
       if (recent.length === 6) break
     }
-    return recent.map(t => ({ at: t.at, day: localDay(t.at), user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
+    return recent.map(t => ({ id: t.id, at: t.at, day: localDay(t.at), user: t.user.slice(-1000), answer: t.answer.slice(-1000) }))
   }
 
   recall(question: string, budget = 2000, related?: Related, recent: Pick<Turn, 'user' | 'answer'>[] = [], day?: string) {
@@ -210,13 +206,14 @@ export class Memory {
       for (const item of notes.facts) {
         const key = this.observe(turn, item, context, map)
         if (key) mention.run(turn.id, key)
-        else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue = 'target'
+        else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue ??= 'target'
+        else notes.missingFact = true
       }
-      // Compute after observation, in the same transaction as the turn.
+      // Select payments after recording new facts in the same turn.
       // The member, the transcript and Forget must see the same inputs.
       const query = notes.query
       if (!notes.paymentIssue && query && query.operation !== 'remember' && query.operation !== 'recall') {
-        const result = calculation(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()))
+        const result = answerFromMemory(query, this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()))
         if (result) {
           turn.answer = result.answer
           notes.usedFacts = result.ids
@@ -231,10 +228,14 @@ export class Memory {
         turn.notice = approvalNotice(created)
         this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE turn=?').run(turn.id)
       }
-      const uncertain = notes.facts.find(f => f.kind === 'undated')
-      if (uncertain) turn.notice = 'What day did that payment happen?'
-      if (notes.paymentIssue === 'target') turn.notice = 'Which payment did you mean?'
-      if (notes.paymentIssue === 'details') turn.notice = 'Could you repeat the payment amount and date?'
+      const uncertain = this.facts().find(f => f.turn === turn.id && f.kind === 'undated' &&
+        !context.facts.some(old => old.kind === 'undated' && old.amount === f.amount &&
+          old.currency === f.currency && old.flow === f.flow && old.person === f.person))
+      if (notes.paymentIssue === 'details') turn.notice ??= 'Could you repeat the payment amount and date?'
+      if (notes.paymentIssue === 'amount') turn.notice ??= 'How much was it?'
+      if (notes.paymentIssue === 'target') turn.notice ??= 'Which payment did you mean?'
+      if (uncertain) turn.notice ??= 'What day did that payment happen?'
+      if (notes.missingFact) turn.notice ??= 'I couldn’t verify every detail. Could you repeat the missing part?'
       append(this.home, turn)
     })
     this.refresh()
@@ -303,7 +304,7 @@ export class Memory {
     const old = matchStatement(body, [original, prior?.text, simple ? item.oldLine : '']) ??
       (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
         ? changedDay(body, item.text) : undefined)
-    if (payment && item.action === 'remove' && !old) return next
+    if (item.action === 'remove' && !old) return next
     const reason = item.reason.trim() || 'The member gave an updated detail.'
     const dated = prior && effective > at && item.action !== 'remove'
       ? datedLine(measureText(prior, item.currency ?? ''), measureText(item, item.currency ?? ''), effective) : undefined
@@ -311,11 +312,12 @@ export class Memory {
         (prior && (old || item.replaces || previous?.status === 'accepted' || previous?.action === 'change'))) {
       // A pending addition was never written, even if the page already has other notes.
       const waitingAdd = previous?.status === 'pending' && previous.action === 'add'
-      if (item.action !== 'remove' && (!page || (!old && (waitingAdd || (!item.oldLine.trim() && !original))))) {
-        this.propose(next, 'add', '', reason, true, dated)
+      if (!old) {
+        const explanation = page && !waitingAdd && (item.oldLine.trim() || original)
+          ? 'No unique line to replace. This adds a separate note and leaves the existing text intact.' : reason
+        this.propose(next, 'add', '', explanation, true, dated)
       } else {
-        this.propose(next, item.action === 'remove' ? 'remove' : 'change', old ?? '',
-          old ? reason : reason + ' No single statement matched. Edit this page by hand.', true, dated)
+        this.propose(next, item.action === 'remove' ? 'remove' : 'change', old, reason, true, dated)
       }
     } else if (item.action === 'add' || (previous?.status === 'pending' && previous.action === 'add')) {
       this.propose(next, 'add', '', reason, false)
@@ -339,6 +341,7 @@ export class Memory {
       const s = this.suggestions().find(v => v.id === key)
       if (!s) throw new Error('No pending suggestion with that ID.')
       if (decision === 'reject') {
+        // Dismiss only the proposed Map edit. Forget is a separate action.
         this.db.prepare("UPDATE suggestions SET status='rejected' WHERE id=?").run(key)
         return s
       }
@@ -356,7 +359,8 @@ export class Memory {
       writePage(this.home, s.about, text)
       if (edited !== undefined && after) {
         const fact = this.facts(true).find(f => f.id === s.fact)!
-        const reset = samePayment(fact, after) ? '' : ', amount=NULL, currency=NULL, flow=NULL, person=NULL, role=NULL'
+        const keep = (fact.kind === 'payment' || fact.kind === 'rate') && sameAmount(fact, after)
+        const reset = keep ? '' : ', amount=NULL, currency=NULL, flow=NULL, person=NULL, role=NULL'
         this.db.prepare('UPDATE facts SET text=?' + reset + ' WHERE id=?').run(after, s.fact)
       }
       this.db.prepare("UPDATE suggestions SET status='accepted', afterText=? WHERE id=?").run(after, key)
