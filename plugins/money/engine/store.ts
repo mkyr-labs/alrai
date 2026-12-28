@@ -102,6 +102,16 @@ export class Store {
     return { ...item, id: key, version: 1, trashed: false }
   }
 
+  purge(key: string, version?: number) {
+    // The source used for duplicate detection lives on the entry itself.
+    const row = this.db.prepare('SELECT version FROM entries WHERE id=? AND trashed=1').get(key)
+    if (!row) throw new Error('Move it to Trash first.')
+    if (version !== undefined && version !== row.version) throw new Error('This entry changed. Reopen Trash and try again.')
+    this.db.prepare("DELETE FROM requests WHERE json_extract(proposal,'$.change.id')=?").run(key)
+    this.db.prepare('DELETE FROM entries WHERE id=? AND trashed=1').run(key)
+    return { purged: key }
+  }
+
   undoImport(ids: string[]) {
     // Keep an undone import restorable without making the next preview skip it.
     const remove = this.db.prepare(`UPDATE entries SET trashed=1,version=2,source='undone:' || source

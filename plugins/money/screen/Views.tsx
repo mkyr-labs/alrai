@@ -39,10 +39,10 @@ export function Dates({ period, today, select }: { period: Period, today: string
 
 const rangeError = <p role="alert" className="money-warning">The first day must be on or before the last day.</p>
 
-export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, reset, period, add, upload, first, reversed }: {
+export function Ledger({ rows, dates, trash, toggleTrash, open, restore, purge, busy, reset, period, add, upload, first, reversed }: {
   rows: Entry[], dates: ReactNode, trash: boolean, toggleTrash(): void, busy: boolean,
   add(): void, upload(): void, first: boolean, reversed: boolean,
-  open(item: Entry): void, restore(item: Entry): void, reset(): void, period: Period
+  open(item: Entry): void, restore(item: Entry): void, purge(item: Entry): void, reset(): void, period: Period
 }) {
   const [query, search] = useState("")
   const [filters, expand] = useState(false)
@@ -96,25 +96,36 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
     </div> : <>
       <div className="money-grid money-head"><span>Date</span><span>Details</span><span>Category</span>
         <span>Amount</span><span /></div>
-      <Rows key={[query, kind, currency, status, JSON.stringify(period)].join("/")} items={items} height={64} label="Entries"
-        render={item => <button className="money-grid money-row" disabled={busy} onClick={openFromButton(() => trash ? restore(item) : open(item))}
-          title={[item.party, item.category, item.note, trash ? "Restore entry" : "Edit entry"].filter(Boolean).join(" · ")}>
-          <time dateTime={item.day}>{dayLabel(item.day)}</time>
-          <span className="money-detail">
-            <i className={"money-symbol " + item.kind}><Mark name={item.kind === "refund" || item.kind === "transfer" ? item.kind : item.direction} /></i>
-            <span className="money-name">
-              <small className="money-mobile-date">{dayLabel(item.day)}</small>
-              <b>{item.party || item.note || item.category || kindName(item)}</b>
-              <small>{item.status === "planned" && <em>Planned · </em>}{kindName(item)}
-                {item.category && <span className="money-compact"> · {item.category}</span>}{item.note && item.party && " · " + item.note}</small>
+      <Rows key={[query, kind, currency, status, JSON.stringify(period)].join("/")} items={items} height={trash ? 80 : 64} label="Entries"
+        render={item => {
+          const title = [item.party, item.category, item.note].filter(Boolean).join(" · ")
+          const details = <>
+            <time dateTime={item.day}>{dayLabel(item.day)}</time>
+            <span className="money-detail">
+              <i className={"money-symbol " + item.kind}><Mark name={item.kind === "refund" || item.kind === "transfer" ? item.kind : item.direction} /></i>
+              <span className="money-name">
+                <small className="money-mobile-date">{dayLabel(item.day)}</small>
+                <b>{item.party || item.note || item.category || kindName(item)}</b>
+                <small>{item.status === "planned" && <em>Planned · </em>}{kindName(item)}
+                  {item.category && <span className="money-compact"> · {item.category}</span>}{item.note && item.party && " · " + item.note}</small>
+              </span>
             </span>
-          </span>
-          <span className="money-category">{item.category || "—"}</span>
-          <Amount item={item} />
-          <span className="money-open">{trash ? "Restore" : "›"}</span>
-        </button>} />
+            <span className="money-category">{item.category || "—"}</span>
+            <Amount item={item} />
+          </>
+          return trash ? <div className="money-grid money-row" title={title}>
+            {details}
+            <span className="money-actions">
+              <button className="btn" disabled={busy} onClick={() => restore(item)}>Restore</button>
+              <button className="btn" disabled={busy} onClick={openFromButton(() => purge(item))}>Delete forever</button>
+            </span>
+          </div> : <button className="money-grid money-row" disabled={busy} onClick={openFromButton(() => open(item))}
+            title={title ? title + " · Edit entry" : "Edit entry"}>
+            {details}<span className="money-open">›</span>
+          </button>
+        }} />
       <div className="money-count">{items.length}{items.length !== rows.length && " of " + rows.length} {rows.length === 1 ? "entry" : "entries"}
-        <span>{trash ? "Select an entry to restore it." : "Newest first"}</span></div>
+        <span>Newest first</span></div>
     </>}
   </>
 }

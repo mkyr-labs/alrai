@@ -5,6 +5,7 @@ export type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>
   reveal(path: string): Promise<void>
   setView(label: string): void
+  confirmPurge(item: { title: string, detail: string, purge(): Promise<unknown> }): void
   refreshCount: number
   at: string
   busy: boolean

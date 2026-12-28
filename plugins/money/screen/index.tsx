@@ -4,7 +4,7 @@ import type { Entry, Exported, Group, Imported, Period, Suggestions, Total } fro
 import { Edit, editable } from "./Edit"
 import { Import } from "./Import"
 import { Dates, Ledger, Totals } from "./Views"
-import { Mark, message, openFromButton, type ScreenProps } from "./shared"
+import { dayLabel, kindName, Mark, message, number, openFromButton, type ScreenProps } from "./shared"
 import "./money.css"
 
 const tabs = ["Entries", "Totals", "Import CSV"] as const
@@ -26,7 +26,7 @@ function initialPeriod(today: string): Period {
   return { month: today.slice(0, 7) }
 }
 
-export default function Money({ run, refresh, refreshCount, setNotice, busy, change, Editor, at, reveal, setView }: ScreenProps) {
+export default function Money({ run, refresh, refreshCount, setNotice, busy, change, Editor, at, reveal, setView, confirmPurge }: ScreenProps) {
   const today = localDay(at)
   const [tab, select] = useState<Tab>("Entries")
   const [period, setPeriod] = useState(() => initialPeriod(today))
@@ -180,6 +180,12 @@ export default function Money({ run, refresh, refreshCount, setNotice, busy, cha
       : tab === "Entries" ? <Ledger key={ledgerKey} rows={entries} dates={dates} period={period} trash={trash} busy={busy}
         first={first} reversed={reversed}
         add={add} upload={() => navigate("Import CSV")}
+        purge={item => confirmPurge({
+          title: [item.party || item.note || item.category || kindName(item),
+            (item.direction === "in" ? "+" : "−") + number(item.amount) + " " + item.currency, dayLabel(item.day)].join(" · "),
+          detail: "Importing the same bank row again will add it as new.",
+          purge: () => run("purge", target(item)),
+        })}
         toggleTrash={() => { setTrash(!trash); setLoading(true) }} open={setEdit} restore={restore} reset={showAll} />
       : tab === "Totals" ? <Totals rows={totals} group={group} select={setGroup} dates={dates} reversed={reversed} />
       : <Import run={run} change={change} busy={busy} finish={imported} />}
