@@ -162,7 +162,7 @@ export default function Deals({ run, reveal, at, busy, refresh, change, setNotic
     openClient: id => navigate("Clients", id),
     follow: row => open({ kind: "follow", row }),
     move: (deal, stage) => apply({ command: "move", ...target(deal), stage }, "Moved to " + title(stage) + ".",
-      row => ({ command: "move", ...target(row), stage: deal.stage, followUp: deal.followUp })),
+      row => ({ command: "undo-move", ...target(row), stage: deal.stage, stageSince: deal.stageSince, followUp: deal.followUp })),
     done: row => open({ kind: "done", row }),
   };
   const newClient = tab === "Clients" || !clients.length;

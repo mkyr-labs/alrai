@@ -28,6 +28,7 @@ export type Change =
   | { command: 'add', title: string, client: string, stage?: Stage, version?: number } & Partial<Price> & Dates
   | { command: 'edit', title?: string } & Target & Partial<Price> & Dates
   | { command: 'move', stage: Stage, followUp?: string } & Target
+  | { command: 'undo-move', stage: Stage, stageSince: string, followUp: string } & Target
   | { command: 'follow-up', day: string, note?: string } & Target
   | { command: 'undo-follow-up', day: string, interaction: string } & Target
   | { command: 'log', client: string, note: string, version?: number }

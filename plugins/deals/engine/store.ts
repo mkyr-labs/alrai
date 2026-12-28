@@ -449,12 +449,15 @@ class Store {
       } }
     }
     if (!('title' in before)) throw new DealsError('Choose a deal from the pipeline.')
-    if (input.command === 'move') {
+    if (input.command === 'move' || input.command === 'undo-move') {
       const next = stage(input.stage)
+      const stageSince = input.command === 'undo-move' ? date(input.stageSince)
+        : next === before.stage ? before.stageSince : this.today
+      if (!stageSince) throw new DealsError('The original stage date is missing.')
       const followUp = followDate(next, input.followUp ?? (closed(next) || closed(before.stage) ? '' : before.followUp))
       const reminder = changed('Follow-up', when(before.followUp), when(followUp))
       return { change, summary: [name, before.stage + ' → ' + next, reminder].filter(Boolean).join(' · '),
-        apply: () => this.update(before, { stage: next, followUp, stageSince: next === before.stage ? before.stageSince : this.today }) }
+        apply: () => this.update(before, { stage: next, followUp, stageSince }) }
     }
     if (input.command !== 'edit') throw new DealsError('Unknown deal change.')
     if ((input.value === undefined) !== (input.currency === undefined))

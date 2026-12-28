@@ -123,6 +123,17 @@
         "followUp": {"type": "string", "description": "Optional follow-up date to restore when reopening."}
       }, "required": ["id", "version", "stage"]
     },
+    "undo-move": {
+      "description": "Restore the previous stage, its start date and its follow-up in one step.",
+      "tool": false, "requiresApproval": true,
+      "arguments": {
+        "id": {"type": "string"},
+        "version": {"type": "integer", "minimum": 1},
+        "stage": {"type": "string"},
+        "stageSince": {"type": "string"},
+        "followUp": {"type": "string"}
+      }, "required": ["id", "version", "stage", "stageSince", "followUp"]
+    },
     "follow-up": {
       "description": "Set or clear a follow-up date for a client or open deal. Optionally log what happened for the client.",
       "tool": true, "requiresApproval": true,

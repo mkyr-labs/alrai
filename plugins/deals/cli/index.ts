@@ -16,7 +16,7 @@ alrai deals delete DEAL-OR-LOG --confirm | client-delete ID --confirm | trash | 
 alrai deals export | overview [CLIENT] [--query text] [--view open|due|paid|lost|all] | pending | approve ID | cancel ID
 Use YYYY-MM-DD or clear for dates. Add --version NUMBER to check an edit against a previous read.`
 
-type Command = Exclude<Input['command'], 'propose' | 'undo-follow-up' | 'directory'>
+type Command = Exclude<Input['command'], 'propose' | 'undo-follow-up' | 'undo-move' | 'directory'>
 const positions: Record<Command, string[]> = {
   'client-add': ['name'], 'client-edit': ['id'], 'client-delete': ['id'], clients: ['query'], client: ['id'],
   contact: ['id', 'field'],
