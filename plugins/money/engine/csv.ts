@@ -215,63 +215,105 @@ export type Batch = ReturnType<typeof parseCsv>
 
 type Saved = Entry & { source: string | null }
 
-function namesAgree(saved: string, incoming: string) {
-  const a = saved.toLowerCase(), b = incoming.toLowerCase()
-  return !a || (!!b && (a.includes(b) || b.includes(a)))
+type BankRow = Batch['rows'][number]
+type Match = { match: Entry, exact: boolean }
+const offsets = [0, -1, 1, -2, 2, -3, 3]
+const shop = (name: string) => name.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')
+const key = (item: Fields, day = item.day) =>
+  [day, item.currency, item.direction, item.amountMinor, item.status].join(':')
+
+function similar(a: string, b: string) {
+  return !!a && !!b && (a.includes(b) || b.includes(a))
 }
 
-// Reserve stronger matches across the entire file before trying nearby days.
-// Buckets contain only previously saved payments. Each can be claimed once.
 function matches(batch: Batch, existing: Saved[]) {
-  const found = new Map<number, { match: Entry, exact: boolean }>()
-  pair(batch, existing.filter(entry => !entry.trashed), found)
-  if (found.size < batch.rows.length) pair(batch, existing.filter(entry => entry.trashed), found)
+  const found = new Map<number, Match>()
+  pair(batch.rows, existing.filter(entry => !entry.trashed), found)
+  if (found.size < batch.rows.length)
+    pair(batch.rows.filter(row => !found.has(row.record)), existing.filter(entry => entry.trashed), found)
   return found
 }
 
-function pair(batch: Batch, existing: Saved[], found: Map<number, { match: Entry, exact: boolean }>) {
+// Reserve strong matches across the entire file first. A saved payment can cover just one row.
+function pair(rows: BankRow[], existing: Saved[], found: Map<number, Match>) {
   if (!existing.length) return
+  const days = new Map<string, Saved[]>()
   const buckets = new Map<string, Saved[]>()
-  const used = new Set<string>()
-  const key = (item: Fields, day = item.day) =>
-    [day, item.currency, item.direction, item.amountMinor, item.status].join(':')
-  function index(key: string, entry: Saved) {
-    const rows = buckets.get(key) ?? []
-    rows.push(entry)
-    buckets.set(key, rows)
+  const owner = new Map<Saved, BankRow>()
+  const names = new Map(existing.map(entry => [entry, shop(entry.party)]))
+  function index(index: Map<string, Saved[]>, key: string, entry: Saved) {
+    const group = index.get(key) ?? []
+    group.push(entry)
+    index.set(key, group)
   }
   for (const entry of existing) {
-    if (entry.source) index(entry.source, entry)
-    index('money:' + entry.id, entry)
-    index('all:' + fingerprint(entry), entry)
-    index(key(entry) + ':' + entry.party.toLowerCase(), entry)
-    index(key(entry), entry)
+    if (entry.source) index(buckets, entry.source, entry)
+    index(buckets, 'money:' + entry.id, entry)
+    index(buckets, 'all:' + fingerprint(entry), entry)
+    index(buckets, key(entry) + ':' + names.get(entry), entry)
+    index(buckets, key(entry), entry)
+    index(days, key(entry), entry)
   }
-  function reserve(lookup: (row: Batch['rows'][number]) => string, requireName = false) {
-    for (const row of batch.rows) {
+  const candidates = rows.map(row => ({
+    row, name: shop(row.item.party), dates: offsets.map(offset =>
+      key(row.item, offset ? localDay(row.item.day + 'T12:00:00', offset) : row.item.day)),
+  }))
+  const dates = new Map(candidates.map(({ row, dates }) => [row, dates]))
+  function assign(row: BankRow, saved: Saved) {
+    owner.set(saved, row)
+    const { source, ...match } = saved
+    const differentIds = source?.startsWith('bank:') && row.source.startsWith('bank:') && source !== row.source
+    const sameName = !saved.party || similar(names.get(saved)!, shop(row.item.party))
+    found.set(row.record, { match, exact: key(match) === key(row.item) && sameName && !differentIds })
+  }
+  function reserve(lookup: (candidate: typeof candidates[number]) => string, preferShop = false) {
+    for (const candidate of candidates) {
+      const { row, name } = candidate
       if (found.has(row.record)) continue
-      const candidates = buckets.get(lookup(row))
-      if (!candidates?.length) continue
-      while (candidates.length && used.has(candidates.at(-1)!.id)) candidates.pop()
-      const saved = requireName ? candidates.findLast(entry =>
-        !used.has(entry.id) && namesAgree(entry.party, row.item.party)) : candidates.pop()
-      if (!saved) continue
-      used.add(saved.id)
-      const { source, ...match } = saved
-      const differentIds = source?.startsWith('bank:') && row.source.startsWith('bank:') && source !== row.source
-      const exact = key(match) === key(row.item) && namesAgree(match.party, row.item.party) && !differentIds
-      found.set(row.record, { match, exact })
+      const group = buckets.get(lookup(candidate))
+      if (!group) continue
+      while (group.length && owner.has(group.at(-1)!)) group.pop()
+      const entry = preferShop ? group.findLast(item => !owner.has(item) && similar(names.get(item)!, name)) : group.pop()
+      if (entry) assign(row, entry)
     }
   }
-  reserve(row => row.source)
-  reserve(row => 'all:' + fingerprint(row.item))
-  reserve(({ item }) => key(item) + ':' + item.party.toLowerCase())
-  // Match a longer merchant label before offering the payment to a different shop.
-  reserve(({ item }) => key(item), true)
-  reserve(({ item }) => key(item))
-  for (const offset of [-1, 1, -2, 2, -3, 3]) {
-    reserve(({ item }) => key(item, localDay(item.day + 'T12:00:00', offset)))
+  reserve(({ row }) => row.source)
+  reserve(({ row }) => 'all:' + fingerprint(row.item))
+  for (const i of offsets.keys()) reserve(({ name, dates }) => dates[i] + ':' + name)
+  for (const i of offsets.keys()) reserve(({ dates }) => dates[i]!, true)
+  for (const i of offsets.keys()) reserve(({ dates }) => dates[i]!)
+
+  // A later bank date may have just one candidate already claimed by a more
+  // flexible row. Follow the shortest chain to a free payment and reassign it.
+  function augment(start: BankRow) {
+    const queue = [start]
+    const seen = new Set<string>()
+    const via = new Map<BankRow, { row: BankRow, saved: Saved }>()
+    for (const row of queue) {
+      for (const date of dates.get(row)!) {
+        if (seen.has(date)) continue
+        seen.add(date)
+        for (const saved of days.get(date) ?? []) {
+          const previous = owner.get(saved)
+          if (previous) {
+            // An overlapping export can contain the very same bank rows. Do
+            // not move those confirmed sources to a different payment.
+            if (previous.source === saved.source || previous.source === 'money:' + saved.id) continue
+            via.set(previous, { row, saved })
+            queue.push(previous)
+            continue
+          }
+          let step: { row: BankRow, saved: Saved } | undefined = { row, saved }
+          while (step) {
+            assign(step.row, step.saved)
+            step = via.get(step.row)
+          }
+          return
+        }
+      }
+    }
   }
+  for (const row of rows) if (!found.has(row.record)) augment(row)
 }
 
 export function preview(batch: Batch, existing: Saved[]) {

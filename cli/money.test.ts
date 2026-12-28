@@ -114,6 +114,21 @@ test('equal payments to different shops need review while a longer bank name sti
   assert.equal(money(home, { command: 'totals' })[0]?.spending, '46.36')
 })
 
+test('equal purchases delayed by one to three days can move to another saved match', t => {
+  const home = fixture(t)
+  const day = (n: number) => '2027-02-' + String(n).padStart(2, '0')
+  for (const gap of [1, 2, 3, 7]) for (const delay of [1, 2, 3]) {
+    const folder = join(home, gap + '-' + delay)
+    const days = Array.from({ length: gap === 7 ? 4 : 5 }, (_, i) => 1 + gap * i)
+    for (const n of days) money(folder, { command: 'add', day: day(n), amount: '4.50', direction: 'out', currency: 'EUR' })
+    const csv = ['Date,Amount,Currency', ...days.map(n => day(n + delay) + ',-4.50,EUR')].join('\n')
+    const result = money(folder, { command: 'preview', csv, positive: 'in' })
+    assert.ok('rows' in result)
+    assert.equal(result.duplicates, days.length)
+    assert.equal(new Set(result.rows.map(row => row.match?.id)).size, days.length)
+  }
+})
+
 test('undo then import matches the live hand entry and adds only the undone payment', t => {
   const home = fixture(t)
   const payment = { command: 'add', day: '2027-02-01', amount: '100', currency: 'EUR', direction: 'out', party: 'Hand' } as const
