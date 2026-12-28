@@ -18,6 +18,10 @@ export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store
       if (existsSync(path)) {
         db = new DatabaseSync(path, { readOnly: true })
         db.exec('PRAGMA busy_timeout=5000; BEGIN')
+        // The first write creates all tables together. A rejected first change
+        // rolls them back but can leave the SQLite file behind.
+        if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='clients'").get())
+          return run(new Store(home, undefined, at))
       }
       return run(new Store(home, db, at))
     }

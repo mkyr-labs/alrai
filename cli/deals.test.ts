@@ -25,6 +25,9 @@ function fixture(t: TestContext) {
 
 test('two Sams stay separate and an ambiguous name cannot select a client or log an interaction', async t => {
   const go = fixture(t)
+  await assert.rejects(go('client-add', ' '), /client name/)
+  assert.deepEqual((await go<{ clients: Client[] }>('overview')).clients, [])
+  assert.deepEqual(await go('pending'), [])
   const first = await go<Client>('client-add', 'Sam', '--email', 'one@example.invalid')
   const second = await go<Client>('client-add', 'Sam', '--email', 'two@example.invalid')
   assert.notEqual(first.id, second.id)
