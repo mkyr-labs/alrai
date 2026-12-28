@@ -1,8 +1,8 @@
-import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, pathIn, save, transaction } from '@alrai/kit'
-import { folder, label, NoteChanged, open, plainLines, readMarkdown, summary, unreadable, type Change, type Summary, type prepare } from './markdown.ts'
+import { filename, folder, label, NoteChanged, open, plainLines, readMarkdown, summary, unreadable, type Change, type Summary, type prepare } from './markdown.ts'
 
 export type Filters = { tag?: string, pinned?: boolean, archived?: boolean, trash?: boolean }
 type DB = ReturnType<typeof database>
@@ -177,6 +177,20 @@ export function list(home: string, db: DB | undefined, filters: Filters, query?:
     .filter(note => (archived === undefined || note.archived === archived)
       && (filters.pinned === undefined || note.pinned === filters.pinned)
       && (tag === undefined || note.tags.some(t => t.toLowerCase() === tag)))
+}
+
+export function purge(home: string, db: DB, key: string, version?: string) {
+  const file = filename(key, true)
+  const path = pathIn(home, file)
+  if (!existsSync(path)) throw new Error('Move it to Trash first.')
+  if (version !== undefined && open(home, key, true).note.version !== version) throw new NoteChanged()
+  db.prepare('DELETE FROM notes WHERE file=?').run(file)
+  // A hand-created live note may have the same filename. Keep its requests.
+  const live = existsSync(pathIn(home, filename(key, false)))
+  db.prepare(`DELETE FROM requests WHERE json_extract(proposal,'$.id')=?
+    AND (?=0 OR json_extract(proposal,'$.command')='restore')`).run(key, Number(live))
+  unlinkSync(path)
+  return { purged: key }
 }
 
 export function apply(home: string, db: DB, { before, note, raw }: ReturnType<typeof prepare>) {

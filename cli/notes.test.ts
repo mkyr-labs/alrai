@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, unlinkSync, writeFileSync } from 'node:fs'
+import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
@@ -20,6 +21,26 @@ function fixture(t: TestContext) {
   })
   return home
 }
+
+test('only confirmed Trash purges remove the note, search index and queued restore', async t => {
+  const home = fixture(t)
+  const { id } = notes(home, { command: 'add', title: 'Sponsor call' })
+  const purge = (...flags: string[]) => run(['notes', 'purge', id, ...flags])
+  await assert.rejects(purge('--yes'), /Move it to Trash first/)
+  const trashed = notes(home, { command: 'delete', id })
+  notes(home, { command: 'list', trash: true })
+  const restore = { command: 'restore', id, version: trashed.version } as const
+  const request = notes(home, { command: 'propose', change: restore })
+  await assert.rejects(purge(), /--yes/)
+  assert.equal(await purge('--yes'), 'Deleted for good.')
+  assert.equal(existsSync(join(home, trashed.file)), false)
+  const db = new DatabaseSync(join(home, 'notes/notes.sqlite'), { readOnly: true })
+  try { assert.equal(db.prepare('SELECT 1 FROM notes WHERE file=?').get(trashed.file), undefined) }
+  finally { db.close() }
+  assert.deepEqual(notes(home, { command: 'search', query: 'Sponsor', trash: true }), [])
+  assert.throws(() => notes(home, restore))
+  assert.throws(() => notes(home, { command: 'approve', id: request.id }))
+})
 
 test('list and search pick up a hand edit and rebuild the same notes from Markdown', async t => {
   const home = fixture(t)

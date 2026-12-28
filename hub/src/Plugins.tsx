@@ -48,8 +48,9 @@ function onDemand<T extends object>(load: () => Promise<Module<T>>) {
 function components<T extends object>(files: Record<string, () => Promise<Module<T>>>) {
   return new Map(Object.entries(files).map(([file, load]) => [file.split("/").at(-3), onDemand(load)]));
 }
+type Purge = { title: string; related?: string; detail?: string; purge(): Promise<unknown> };
 type View = { setView(label: string): void };
-const screens = components(import.meta.glob<Module<Props & View>>("../../plugins/*/screen/index.tsx"));
+const screens = components(import.meta.glob<Module<Props & View & { confirmPurge(item: Purge): void }>>("../../plugins/*/screen/index.tsx"));
 const reviews = components(import.meta.glob<Module<Props & { item: Pending["item"] }>>("../../plugins/*/screen/Review.tsx"));
 
 // A failed lazy import or screen render must leave the rest of the hub usable.
@@ -67,6 +68,7 @@ class PluginBoundary extends Component<{ name: string; children: ReactNode }> {
 
 export function PluginScreen({ hub, plugin, setView }: { hub: Hub; plugin: Plugin } & View) {
   const props = usePlugin(hub, plugin.id);
+  const [removal, confirmPurge] = useState<Purge>();
   useLayoutEffect(() => () => setView(""), [setView]);
   const Screen = screens.get(plugin.id);
   if (!Screen) return <section className="card placeholder">Couldn’t open {plugin.name}.</section>;
@@ -74,7 +76,15 @@ export function PluginScreen({ hub, plugin, setView }: { hub: Hub; plugin: Plugi
     <p>{hub.data.planError}</p><button className="btn" onClick={hub.refresh}>Try again</button>
   </section>;
   return <PluginBoundary name={plugin.name}>
-    <Screen key={hub.pluginTarget?.key} name={plugin.name} props={{ ...props, setView, target: hub.pluginTarget?.id }} />
+    <Screen key={hub.pluginTarget?.key} name={plugin.name} props={{ ...props, setView, confirmPurge, target: hub.pluginTarget?.id }} />
+    {removal && <Editor title="Delete forever?" submit="Delete forever" danger disabled={hub.busy}
+      close={() => confirmPurge(undefined)} save={async () => {
+        let error = "Wait for the current change to finish.";
+        if (!await hub.change(removal.purge, "Deleted for good.", message => { error = message; })) throw new Error(error);
+      }}>
+      <p>“{removal.title}”{removal.related} will be removed for good. This can't be undone.</p>
+      {removal.detail && <p>{removal.detail}</p>}
+    </Editor>}
   </PluginBoundary>;
 }
 
