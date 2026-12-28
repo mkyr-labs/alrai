@@ -50,7 +50,7 @@
       "arguments": {}, "required": []
     },
     "overview": {
-      "description": "Short list of open deals and clients with IDs, versions, dates and totals by currency. Use view due for deadlines including client follow-ups. For a named deal or client always set query. Report omitted counts. No contacts or notes.",
+      "description": "Open deals and clients with IDs, versions, dates and currency totals. Use view due for deadlines. For a name set query. Match a chosen client by clue, never list position. The clue can name a closed deal. Report omitted counts. No contacts or notes.",
       "tool": true, "requiresApproval": false, "readOnly": true,
       "arguments": {
         "client": {"type": "string", "description": "One client ID or unambiguous name."},

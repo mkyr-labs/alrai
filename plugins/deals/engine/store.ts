@@ -9,6 +9,10 @@ import {
 } from './fields.ts'
 
 const file = 'deals/deals.sqlite'
+type Choice = ClientRow & { clue?: string }
+const choiceName = (c: Choice) => c.clue ? c.name + ' · ' + c.clue : c.name
+const startsWithName = (c: ClientRow, name: string) => (matchName(c.name) + ' ').startsWith(name + ' ')
+
 export function withDeals<T>(home: string, readOnly: boolean, run: (store: Store) => T) {
   let db: DatabaseSync | undefined
   try {
@@ -165,18 +169,34 @@ class Store {
     return { clients, currency }
   }
 
+  // Use one stable order and the same public clues in the question, ID lookup
+  // and approval. The local picker's email hint must never enter chat.
+  private chatClients() {
+    const clients: Choice[] = this.clients()
+    const latest = this.source?.prepare(`SELECT title FROM deals
+      WHERE client=? AND deletedAt IS NULL ORDER BY rowid DESC LIMIT 1`)
+    for (const group of Map.groupBy(clients, c => matchName(c.name).split(' ')[0]).values()) {
+      if (group.length < 2) continue
+      for (const c of group) {
+        const title = latest?.get(c.id)?.title
+        c.clue = typeof title === 'string' ? title : c.followUp ? 'follow up ' + displayDate(c.followUp, this.today)
+          : c.kind || 'no deals yet'
+      }
+      for (const same of Map.groupBy(group, c => matchName(choiceName(c))).values()) {
+        if (same.length > 1) same.forEach((c, i) => { c.clue += ' (' + (i + 1) + ')' })
+      }
+    }
+    return clients
+  }
+
   private client(reference: string) {
     const ref = text(reference, 'the client ID or name').replace(/^deals:/, '')
     let key = ref
     if (!/^c[a-f0-9]{32}$/.test(ref)) {
       const name = matchName(ref)
-      const rows = this.clients(ref).filter(row => matchName(row.name) === name || matchName(row.name).startsWith(name + ' '))
+      const rows = this.chatClients().filter(row => startsWithName(row, name))
       if (rows.length > 1) {
-        const choices = rows.slice(0, 10).map((c, i) => {
-          const recent = this.rows<{ title: string }>('SELECT title FROM deals WHERE client=? AND deletedAt IS NULL ORDER BY rowid DESC LIMIT 1', c.id)[0]
-          const clue = recent?.title || (c.followUp && 'follow up ' + displayDate(c.followUp, this.today)) || c.kind || 'no deals yet'
-          return (i + 1) + '. ' + c.name + ' · ' + clue
-        })
+        const choices = takeWhole(rows, 10, 3400).map((c, i) => (i + 1) + '. ' + choiceName(c))
         if (rows.length > choices.length) choices.push('And ' + (rows.length - choices.length) + ' more. Try a longer name.')
         throw new DealsError('Which client?\n' + choices.join('\n'))
       }
@@ -189,13 +209,12 @@ class Store {
 
   private label(row: Entry) {
     const key = 'client' in row ? row.client : row.id
-    const { name, kind } = this.rows<Client>('SELECT name,kind FROM clients WHERE id=?', key)[0]!
-    const siblings = this.clients(name).filter(c => matchName(c.name) === matchName(name))
-    const index = siblings.findIndex(c => c.id === key)
-    const client = siblings.length > 1 && index >= 0 ? name + ' (' + (index + 1) + ')' : name
-    if ('title' in row) return row.title + ' · ' + client
+    const owner: Choice = this.chatClients().find(c => c.id === key)
+      ?? this.rows<ClientRow>('SELECT name,kind FROM clients WHERE id=?', key)[0]!
+    const client = choiceName(owner)
+    if ('title' in row) return row.title + ' · ' + (owner.clue === row.title ? owner.name : client)
     if ('note' in row) return client + ' · ' + row.note
-    return kind ? client + ' · ' + kind : client
+    return !owner.clue && owner.kind ? client + ' · ' + owner.kind : client
   }
 
   detail(ref: string) {
@@ -236,11 +255,15 @@ class Store {
     const dueIds = new Set(urgent.map(d => d.id))
     const rows = view === 'due' ? urgent : [...urgent, ...matches.filter(d => !dueIds.has(d.id))]
     const owners = new Set(rows.map(d => d.client))
-    const people = this.clients().filter(c => (!key || c.id === key) &&
+    const people = this.chatClients().filter(c => (!key || c.id === key) &&
       (owners.has(c.id) || (view !== 'paid' && view !== 'lost' && matchName(c.name).includes(filter))))
     const dueClients = this.dueClients(people.filter(c => !filter || matchName(c.name).includes(filter)))
     const duePeople = new Set(dueClients.map(c => c.id))
-    const contacts = view === 'due' ? dueClients : [...dueClients, ...people.filter(c => !duePeople.has(c.id))]
+    // Keep name matches in question order ahead of substring and title hits.
+    // An overdue reminder must never move Sam #2 into Sam #1's position.
+    const contacts = view === 'due' ? dueClients : filter
+      ? [...people.filter(c => startsWithName(c, filter)), ...people.filter(c => !startsWithName(c, filter))]
+      : people
     const clients = takeWhole(contacts, 12, 3400)
     const selected = takeWhole(rows, 16, 8000)
     const shown = new Set(selected.map(d => d.id))

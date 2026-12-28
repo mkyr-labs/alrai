@@ -63,7 +63,7 @@ Register a local stdio MCP server named `deals` using `node` with the absolute p
 
 The connector can read `overview` immediately. It shows a short list of clients and open deals, with urgent deals first, then the newest. It includes IDs, versions, dates, stage totals for all matches and counts of results left out. Set `query` to part of a name or title. Choose the `due`, `paid`, `lost` or `all` view as needed. Chat lists and searches omit email, phone, notes and timeline entries.
 
-If you explicitly ask chat for one client's email address or phone number, the `contact` tool can share just that field with your AI provider. If several names match, it asks which client you mean using names and recent deal titles. The connector cannot read saved notes or timeline entries.
+If you explicitly ask chat for one client's email address or phone number, the `contact` tool can share just that field with your AI provider. If several names match, the question, client lookup and approval show the same clue. It can be a recent deal title, even after the deal closes, or a follow-up date. The connector cannot read saved notes or timeline entries.
 
 When adding a client in chat, you can include an email address, phone number and notes in your request. Check these fields in the approval summary before saving. To keep them off your AI provider, enter them locally instead.
 

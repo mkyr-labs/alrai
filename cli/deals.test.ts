@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setClock } from '@alrai/kit'
-import type { Client, ClientDetail, Deal, Group } from '@alrai/deals'
+import { deals, type Client, type ClientDetail, type Deal, type Group, type Request } from '@alrai/deals'
 import { run } from './run.ts'
 
 function fixture(t: TestContext) {
@@ -40,6 +40,23 @@ test('two Sams stay separate and an ambiguous name cannot select a client or log
   assert.equal(b.email, 'two@example.invalid')
   assert.deepEqual(a.timeline.map(i => i.note), ['Call about sponsorship'])
   assert.deepEqual(b.timeline, [])
+})
+
+test('a same-name choice keeps its client ID and clue from the question through approval', async t => {
+  const go = fixture(t)
+  const first = await go<Client>('client-add', 'Sam')
+  const second = await go<Client>('client-add', 'Sam', '--follow-up', '2027-01-01')
+  await go('add', 'Spring campaign', '--client', first.id, '--stage', 'paid', '--value', '500', '--currency', 'USD')
+  await assert.rejects(go('contact', 'Sam', 'email'), /1\. Sam · Spring campaign\n2\. Sam · follow up Fri, Jan 1/)
+  const { clients } = await go<{ clients: { id: string, version: number, clue: string }[] }>('overview', '--query', 'Sam')
+  assert.deepEqual(clients.map(c => [c.id, c.clue]), [[first.id, 'Spring campaign'], [second.id, 'follow up Fri, Jan 1']])
+  const chosen = clients[0]!
+  const request = deals(process.env.ALRAI_HOME!, { command: 'propose',
+    change: { command: 'log', client: chosen.id, version: chosen.version, note: 'Called' } })
+  assert.equal((await go<Request[]>('pending'))[0]?.summary, 'Log for Sam · Spring campaign · Called')
+  await go('approve', request.id)
+  assert.equal((await go<ClientDetail>('client', first.id)).timeline[0]?.note, 'Called')
+  assert.deepEqual((await go<ClientDetail>('client', second.id)).timeline, [])
 })
 
 test('deal values and stage totals stay exact in minor units, separately for each currency', async t => {
