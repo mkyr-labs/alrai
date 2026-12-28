@@ -103,7 +103,7 @@
       "required": ["id"]
     },
     "delete": {
-      "description": "Move a note to Trash for later restore. For permanent deletion, explain that only the member can delete for good in Trash. Do not propose a change for that request.",
+      "description": "Move a note to Trash. It can be restored. For permanent deletion, explain that only the member can delete for good in Trash. Do not propose a change for that request.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": { "type": "string" },

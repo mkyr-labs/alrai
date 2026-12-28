@@ -182,11 +182,14 @@ export function list(home: string, db: DB | undefined, filters: Filters, query?:
 export function purge(home: string, db: DB, key: string, version?: string) {
   const file = filename(key, true)
   const path = pathIn(home, file)
-  if (!existsSync(path)) throw new Error('Move it to Trash first.')
+  if (!lstatSync(path, { throwIfNoEntry: false })?.isFile()) throw new Error('Move it to Trash first.')
+  // The index and requests use exact filenames, even on case-insensitive disks.
+  if (!readdirSync(pathIn(home, folder(true))).includes(key + '.md')) throw new Error('Use the exact note ID from Trash.')
   if (version !== undefined && open(home, key, true).note.version !== version) throw new NoteChanged()
-  db.prepare('DELETE FROM notes WHERE file=?').run(file)
-  // A hand-created live note may have the same filename. Keep its requests.
-  const live = existsSync(pathIn(home, filename(key, false)))
+  // A manual move can leave a stale active index entry. Preserve a same-name live note.
+  const active = filename(key, false)
+  const live = existsSync(pathIn(home, active))
+  db.prepare('DELETE FROM notes WHERE file=? OR file=?').run(file, live ? null : active)
   db.prepare(`DELETE FROM requests WHERE json_extract(proposal,'$.id')=?
     AND (?=0 OR json_extract(proposal,'$.command')='restore')`).run(key, Number(live))
   unlinkSync(path)

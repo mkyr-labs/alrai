@@ -42,7 +42,7 @@
 .notes-row:is([aria-selected=true], [aria-current=true])::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; background: var(--text); }
 .notes-row > div, .notes-row span { display: flex; align-items: center; gap: 6px; }
 .notes-preview { width: 100%; text-align: left; color: inherit; display: block; min-height: 44px; }
-.notes-trash-actions { margin-top: 6px; }
+.notes-trash-actions { margin-top: 6px; color: var(--text); }
 .notes-trash-actions .btn { padding-inline: 8px; }
 .notes-trash-detail { display: none; }
 .notes-row svg { width: 14px; height: 14px; }
