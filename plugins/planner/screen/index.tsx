@@ -8,17 +8,24 @@ import "./planner.css";
 
 const modes = ["Day", "Week", "Month", "To-dos"] as const;
 type Mode = typeof modes[number];
-type Props = {
-  plan: View; at: string; selected: string; select: (day: string) => void; mode: Mode; switchMode: (view: Mode) => void;
-  focus?: Entry; close: () => void; busy: boolean; Editor: EditorComponent;
-  open: (item: Entry) => void; save: (change: Change) => Promise<void>; toggle: (item: Entry) => void;
+export type ScreenProps = {
+  at: string; busy: boolean; Editor: EditorComponent;
+  run: (command: string, args?: Record<string, unknown>) => Promise<unknown>;
+  refresh: () => Promise<void>;
+  change: (job: () => Promise<unknown>, message?: string) => Promise<boolean>;
+  setNotice: (text: string, undo?: () => void) => void;
+  calendar: {
+    plan: Omit<View, "pending">; selected: string; select: (day: string) => void; mode: Mode; switchMode: (view: Mode) => void;
+    focus?: Entry; close: () => void; open: (item: Entry) => void;
+  };
 };
 
 function label(day: string, format: Intl.DateTimeFormatOptions) {
   return date(day).toLocaleDateString("en-US", format);
 }
 
-export default function Planner({ plan, at, selected, select, mode, switchMode, focus, open, close, save, toggle, busy, Editor }: Props) {
+export default function Planner({ calendar, at, run, refresh, setNotice, change, busy, Editor }: ScreenProps) {
+  const { plan, selected, select, mode, switchMode, focus, open, close } = calendar;
   const [creating, create] = useState<string>();
   const today = localDay(at);
   const day = selected || today;
@@ -37,6 +44,24 @@ export default function Planner({ plan, at, selected, select, mode, switchMode, 
     : displayDate(day, today);
   const offset = (n: number) => select(monthView ? month(day, n) : shift(day, n * (week ? 7 : 1)));
   const showDay = (value: string) => { select(value); switchMode("Day"); };
+  const apply = (change: Change) => run("save", { change }) as Promise<Entry>;
+  async function save(change: Change) {
+    const result = await apply(change);
+    if (change.command !== "delete" && (change.command !== "edit" || result.repeat === "none")) {
+      select(result.day === today ? "" : result.day);
+      if (!result.day) switchMode("To-dos");
+    }
+    await refresh();
+    setNotice(change.command === "delete" ? "Deleted." : "Saved to Planner.");
+  }
+  async function toggle(item: Entry, reverting = false) {
+    let updated: Entry;
+    const saved = await change(async () => {
+      updated = await apply({ command: "done", id: item.id, version: item.version, occurrence: item.day, done: !item.done });
+    });
+    if (saved) setNotice(reverting ? "Change undone." : item.done ? "To-do reopened." : "To-do completed.",
+      reverting ? undefined : () => toggle(updated, true));
+  }
 
   return <section className="card plan-screen">
     <header>

@@ -3,14 +3,15 @@ import { displayDate, displayTime } from "@alrai/kit/day";
 import { Entry, Recent } from "./Chat";
 import { day, type Hub } from "./model";
 import { Review } from "./Review";
-import { PlanReview } from "./PlanReview";
+import { PluginReview } from "./Plugins";
 
 export function Home({ hub }: { hub: Hub }) {
   const { pages, facts, suggestions, chats, at, weekStart } = hub.data;
   const now = new Date(at);
   const greeting = now.getHours() < 12 ? "morning" : now.getHours() < 18 ? "afternoon" : "evening";
   const recent = facts.filter(f => !f.validUntil && day(f.created) >= weekStart && day(f.created) <= day(at));
-  const { pending, todos } = hub.data.plan;
+  const { pending, calendar } = hub.data;
+  const { todos } = hub.data.plan;
   const local = day(at);
   const overdue = todos.filter(t => t.day && t.day < local && !t.done);
   // Preserve the planner's time order within each group. Finished work comes last.
@@ -51,7 +52,7 @@ export function Home({ hub }: { hub: Hub }) {
       </div>}
     </div>
     <div className="chips">
-      <button className="btn" onClick={() => hub.openPlan()}>Plan my day</button>
+      {calendar && <button className="btn" onClick={() => hub.openPlan()}>Plan my day</button>}
       {prompts.map(prompt =>
         <button className="btn" key={prompt} onClick={() => hub.ask(prompt)}>{prompt}</button>)}
     </div>
@@ -59,12 +60,12 @@ export function Home({ hub }: { hub: Hub }) {
       <section className="card box">
         <h2 className="caption">Needs your OK {count > 0 && <span className="count">{count}</span>}
           <button onClick={() => hub.navigate("approvals")}>See all</button></h2>
-        {pending.slice(0, 2).map(item => <PlanReview key={item.id} item={item} hub={hub} />)}
+        {pending.slice(0, 2).map(request => <PluginReview key={request.plugin + request.item.id} request={request} hub={hub} />)}
         {suggestions.slice(0, Math.max(0, 2 - pending.length)).map(item => <Review key={item.id} item={item} hub={hub} />)}
         {!count && <p className="hint">No changes waiting. You’ll see suggestions for your Map and plan here.</p>}
       </section>
       <section className="card box">
-        <h2 className="caption">Today<button onClick={() => hub.openPlan()}>Open Planner</button></h2>
+        <h2 className="caption">Today{calendar && <button onClick={() => hub.openPlan()}>Open {calendar.name}</button>}</h2>
         {today.slice(0, 6).map(item => <button key={item.id} className="learn" onClick={() => hub.openPlan(item)}>
           {item.day < local ? <time className="home-overdue">Overdue</time> : <time>{displayTime(item.time) || "To-do"}</time>}
           <span>{item.done ? <s>{item.title}</s> : item.title}</span>

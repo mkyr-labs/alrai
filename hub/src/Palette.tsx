@@ -6,12 +6,6 @@ import type { Result } from "../shared";
 import { errorText, type Hub } from "./model";
 import { pages, pageIds, sections, sectionIds, type Destination } from "./navigation";
 
-const shortcuts = [
-  { id: "chat", title: "Chat", icon: "chat" as const, group: "Go to" },
-  ...pageIds.map(id => ({ id, title: pages[id].title, icon: id, group: "Go to" })),
-  ...sectionIds.map(id => ({ id, ...sections[id], group: "Settings" })),
-];
-
 type Props = {
   close: () => void;
   navigate: (id: Destination) => void;
@@ -42,10 +36,18 @@ export function Palette({ close, navigate, hub }: Props) {
     if (chat) return hub.date(chat.at) + " · " + (sourceFor(address) ? "Open original chat" : plain(chat.preview));
     return address.startsWith("memory:") ? memoryText(text.replace(/^\d{4}-\d\d-\d\d /gm, "")) : plain(text);
   }
+  const shortcuts = [
+    { id: "chat", title: "Chat", icon: "chat" as const, group: "Go to" },
+    ...pageIds.map(id => ({ id, title: pages[id].title, icon: id, group: "Go to" })),
+    ...hub.data.plugins.filter(p => p.screen).map(p => ({
+      id: "plugin/" + p.id, title: p.name, icon: "manage" as const, group: "Go to",
+    })),
+    ...sectionIds.map(id => ({ id, ...sections[id], group: "Settings" })),
+  ];
   const matches = [
     ...results.map(({ address, title, item }) => ({
-      id: address, title: item ? title : heading(address), group: item ? "Planner" : "In your files",
-      icon: item ? "planner" as const : address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
+      id: address, title: item ? title : heading(address), group: item ? hub.data.calendar!.name : "In your files",
+      icon: item ? "manage" as const : address.startsWith("chat:") ? "chat" as const : address.startsWith("map:") ? "note" as const : "memory" as const,
     })),
     ...shortcuts.filter(({ title, group }) =>
       (group + " " + title).toLowerCase().includes(term.toLowerCase())).slice(0, 6),
@@ -132,7 +134,8 @@ export function Palette({ close, navigate, hub }: Props) {
           <div key={id} role="presentation">
             {group !== matches[i - 1]?.group && <h3>{group}</h3>}
             <button role="option" aria-selected={index === i} id={id} onClick={() => open(id)}>
-              <span><Icon name={icon} /></span><div>{results[i]?.item?.done ? <s>{title}</s> : title}
+              <span><Icon name={icon} path={results[i]?.item ? hub.data.calendar?.icon :
+                hub.data.plugins.find(p => id === "plugin/" + p.id)?.icon} /></span><div>{results[i]?.item?.done ? <s>{title}</s> : title}
                 {results[i] && <small>{results[i].item?.done && "Done · "}{preview(results[i])}</small>}</div>
             </button>
           </div>
