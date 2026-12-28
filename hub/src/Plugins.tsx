@@ -62,7 +62,7 @@ export function PluginReview({ hub, request }: { hub: Hub; request: Pending }) {
   const { run, busy, change } = props;
   return <section className="card approval plan-review">
     <h3 className="caption">Needs your OK · {name}</h3>
-    <p>{item.summary || "This change has no preview. Cancel it and try again."}</p>
+    <p className="plugin-summary">{item.summary || "This change has no preview. Cancel it and try again."}</p>
     <div>
       {item.summary && <button className="btn primary" disabled={busy}
         onClick={() => change(() => run("approve", { id: item.id }), name + " updated.")}>Approve</button>}

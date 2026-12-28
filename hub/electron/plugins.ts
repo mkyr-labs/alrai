@@ -99,9 +99,6 @@ export function discover(home: string, manifests: Record<string, Manifest>,
   }
 
   const installed = Object.values(manifests);
-  const list = installed.map(({ id, name, version, icon, screen, calendar, review }) => ({
-    id, name, version, icon, screen, calendar, review,
-  }));
   function bind(id: string): Run {
     const plugin = plugins.get(id);
     if (!plugin) throw new Error("Plugin not installed.");
@@ -114,6 +111,9 @@ export function discover(home: string, manifests: Record<string, Manifest>,
   const catalog = installed.flatMap(({ id, commands }) =>
     Object.entries(commands).filter(([command, spec]) => spec.tool === true && !decisions.has(command))
       .map(([command, spec]) => ({ ...spec, plugin: id, command })));
+  const list = installed.map(({ id, name, version, icon, screen, calendar, review }) => ({
+    id, name, version, icon, screen, calendar, review, chat: catalog.some(tool => tool.plugin === id),
+  }));
 
   async function tool(plugin: string, command: string, args: Args, session: string, turn: string) {
     const spec = catalog.find(c => c.plugin === plugin && c.command === command);

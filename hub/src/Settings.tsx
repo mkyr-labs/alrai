@@ -290,10 +290,12 @@ export function Settings({ section, navigate, appearance, hub }: SettingsProps) 
             <section className="card">
               {(plugin ? [plugin] : plugins).map(p => <div key={p.id} className="preference">
                 <span className="provider-icon"><Icon name="manage" path={p.icon} /></span>
-                <div><strong>{p.name}</strong><small>Version {p.version}{!p.screen && " · No screen"}</small></div>
+                <div><strong>{p.name}</strong><small>Version {p.version}{p.chat && " · Available in chat"}</small></div>
                 {!plugin && <button className="btn" onClick={() => navigate(`settings/${p.id}`)}>Details</button>}
                 {p.screen && <button className={plugin ? "btn primary" : "btn"}
                   onClick={() => hub.navigate(`plugin/${p.id}`)}>Open {p.name}</button>}
+                {!p.screen && p.chat && <button className={plugin ? "btn primary" : "btn"}
+                  onClick={() => hub.showChat()}>Open chat</button>}
               </div>)}
               {plugin && <div className="preference">
                 <div><strong>Needs your OK</strong><small>{waiting ? waiting + (waiting === 1 ? " change" : " changes") + " waiting" : "Nothing waiting"}</small></div>
