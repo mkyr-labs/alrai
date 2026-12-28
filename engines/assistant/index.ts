@@ -35,7 +35,15 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
   if (!query.scope && contact) query.scope = 'party'
   query.subject = payments && query.scope === 'all' ? '' : query.scope === 'party' && contact ? contact :
     requested && quoted(question, requested) ? requested : shortName || contact || (referenced ? requested : '')
-  if (payments && query.scope === 'party' && !query.subject) return 'Which person or company do you mean?'
+  if (payments && query.scope === 'party' && !query.subject) {
+    // Older receipts can have a named party only in the approved line.
+    const picked = query.matches?.length === 1 && facts.find(f => f.id === query.matches![0] &&
+      !f.person && f.kind === 'payment' && f.flow === query.operation)
+    const words = itemWords(question)
+    const names = picked && picked.text.split(/[^\p{L}]+/u).filter(w => words.includes(w.toLowerCase()) && quoted(question, w))
+    if (!names || names.length !== 1) return 'Which person or company do you mean?'
+    query.subject = names[0]
+  }
   // A named payout may refer to a billing month, even though the
   // transfer arrived later. Validate the pick against active transfers.
   if (payments && query.scope === 'topic' && query.matches?.length === 1 && facts.some(f =>
@@ -162,7 +170,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     answer = clarification ?? result?.answer ?? financeNotice
     const known = new Set(context.facts.map(f => f.id))
     for (const f of versions) if (!known.has(f.id) && result?.ids.includes(f.id)) context.facts.push(f)
-  } else if (checkFigure && (versions.length || pages.length)) {
+  } else if (checkFigure) {
     answer = verifyAmount(message, draft, versions, at, pages) ??
       (possibleTotal(message, draft, context.facts, at) ? financeNotice : answer)
   }
@@ -212,7 +220,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   }
   const turn: Turn = {
     id: turnId, session: name, at, user: message, answer,
-    links: [...new Set([...notes.facts.map(f => f.about), ...context.facts.map(f => 'memory:' + f.id),
+    links: [...new Set([...context.facts.map(f => 'memory:' + f.id),
       ...context.facts.filter(f => notes.usedFacts?.includes(f.id)).map(f => f.about),
       ...context.pages.filter(p => notes.usedPages?.includes(p.address)).map(p => p.address)])]
   }

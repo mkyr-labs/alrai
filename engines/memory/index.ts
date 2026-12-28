@@ -482,6 +482,7 @@ export class Memory {
       this.settle(turn, notes)
       for (const item of notes.facts) {
         const key = this.observe(turn, item, context, map)
+        if (!turn.links.includes(item.about)) turn.links.push(item.about)
         if (key) mention.run(turn.id, key)
         else if (item.kind === 'payment' || item.kind === 'undated') notes.paymentIssue ??= 'target'
         else notes.missingFact = item.quote.slice(0, 100)
@@ -526,6 +527,12 @@ export class Memory {
   }
 
   private observe(turn: Turn, item: Observation, context: Context, map: Page[]) {
+    // A subject page can describe a client or service. File the receipt
+    // itself on the member's unique Income page when one exists.
+    if (item.kind === 'payment' && item.flow === 'income' && !item.amount?.startsWith('-') && item.action === 'add') {
+      const income = map.filter(p => p.address.endsWith('/income'))
+      if (income.length === 1) item.about = income[0]!.address
+    }
     const about = mapPath(item.about)
     if (!quoted(turn.user, item.quote)) return
     const at = turn.at
@@ -542,7 +549,7 @@ export class Memory {
       f.id === item.replaces && f.about === about && !f.flow)?.text || item.oldLine : ''
     const current = all.filter(f => f.about === about && (!f.validUntil || !payment && f.validUntil > start))
     let target = !schedule ? current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id) &&
-      ((!!f.flow || f.kind === 'payment' || f.kind === 'undated') === payment || payment && f.kind === 'event')) : undefined
+      ((!!f.flow || f.kind === 'payment' || f.kind === 'undated') === payment || payment && (f.kind === 'event' || f.kind === 'unpaid'))) : undefined
     const change = !schedule && (item.action === 'change' || item.action === 'remove')
     const additional = item.action === 'add' && !target
     let key = target?.key ?? normalize(item.key)
@@ -728,6 +735,10 @@ export class Memory {
   }
 
   decide(key: string, decision: 'accept' | 'reject', edited?: string) {
+    return this.decideCard(key, decision, edited).about
+  }
+
+  decideCard(key: string, decision: 'accept' | 'reject', edited?: string) {
     const change = transaction(this.db, () => {
       const s = this.db.prepare("SELECT * FROM suggestions WHERE id=? AND status IN ('pending','unclear')").get(key) as unknown as Suggestion
       if (!s) throw new Error('No pending suggestion with that ID.')
@@ -808,7 +819,7 @@ export class Memory {
     })
     traceDecision(this.home, key, decision, edited !== undefined)
     this.refresh()
-    return change.about
+    return { about: change.about, fact: change.fact }
   }
 
   forget(key: string) {

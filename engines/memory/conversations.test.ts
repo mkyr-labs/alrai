@@ -2617,3 +2617,186 @@ replay('correct the payer without adding a transfer', 11, async (t, check) => {
       result.answer.includes('Which payment did you mean?'), result)
   }
 })
+
+// Hana's trace kept the labels, picks and source spans. Wording and Map
+// targets below come from the corresponding saved facts and cards.
+const august = (day: number) => '2027-08-' + String(day).padStart(2, '0')
+const hanaIncome = 'map:finance/income'
+const chart = 'map:business/chart-reviews'
+const discord = 'map:business/discord'
+
+replay('Hana payments and lookups', 17, async (t, check) => {
+  const { home, memory, page, accept, send } = trial(t)
+  page('finance/income', 'Income: prop-firm payouts, Discord subscriptions, template sales, chart reviews.')
+  page('business/chart-reviews', 'Chart reviews. Chart review: 90 EUR, 30 min. 3-review bundle 240.')
+  page('team', 'Marlene Roth (video editor).')
+  const jonas = 'Jonas Keller paid his 25 for discord this morning'
+  const first = await send(august(10), jonas, [fact(jonas, '25', 'Jonas Keller', 'expense', 'this morning',
+    { action: 'new', about: discord, text: 'Jonas Keller paid 25 for his Discord membership.' })], { scope: 'topic' })
+  check('11 direction', memory.facts()[0]?.flow === 'income', memory.facts()[0]?.flow)
+  check('11 new card', first.answer.includes('Waiting for your OK') && memory.suggestions().length === 1)
+  accept()
+  const juni = 'Juni paid me 90 for her chart review yesterday'
+  await send(august(11), juni, [fact(juni, '90', 'Juni', 'income', 'yesterday', { action: 'new', currency: 'EUR', about: chart })],
+    { operation: 'income', scope: 'topic', subject: 'chart review' })
+  accept()
+  const list = (day: number, matches: number[], session: string) => send(august(day), 'list the payments from Juni Hofer', [],
+    { type: 'request', operation: 'recall', scope: 'party', subject: 'Juni Hofer', matches },
+    k => marker('INCOME', 'Juni Hofer', 'party', { matches: k.filter(f => f.person === 'Juni').map(f => f.id) }), session)
+  const single = await list(11, [1], 'juni')
+  both(check, '20 short payer, full lookup', single, includes(august(10), '90'))
+  check('20 no approval reminder', !single.answer.includes('Waiting for your OK'))
+  const mira = 'Mira Adler hat vor zwei Tagen 90 Euro fuer ihre Chart Review bezahlt'
+  await send(august(15), mira, [fact(mira, '90', 'Mira Adler', 'income', 'vor zwei Tagen', { about: chart, currency: 'EUR' })],
+    { scope: 'party', language: 'de', subject: 'Mira Adler' })
+  accept()
+  const again = 'Juni paid another 90 for a second review'
+  await send(august(16), again, [fact(again, '90', 'Juni', 'income', '', { action: 'new', about: chart })], { scope: 'all' })
+  const yes = 'no, its another one. second review, different day'
+  await send(august(16), yes, [fact(yes, '90', '', 'income', '', { action: 'new', about: chart })],
+    { confirmation: 'new', operation: 'income', scope: 'party' })
+  accept()
+  const mai = 'Mai Capital'
+  const request = 'Mai Capital payout 2 requested, 1200 USD, not landed yet'
+  await send(august(17), request, [fact(request, '1200', mai, 'unpaid', '', { currency: 'USD', about: hanaIncome })],
+    { scope: 'party', subject: mai })
+  accept()
+  const ruben = 'Ruben paid 90 for a review just now'
+  await send(august(17), ruben, [fact(ruben, '90', 'Ruben', 'income', 'just now', { action: 'new', about: chart })],
+    { operation: 'income', scope: 'party', subject: 'Ruben' })
+  accept()
+  const sophie = 'Sophie renewed her discord last Thursday, 25'
+  await send(august(17), sophie, [fact(sophie, '25', 'Sophie', 'income', 'last Thursday', { action: 'new', about: discord })],
+    { operation: 'income', scope: 'topic' })
+  accept()
+  const broker = 'the broker paid the 600 for the stream sponsorship today'
+  await send(august(18), broker, [fact(broker, '600', 'the broker', 'income', 'today', { action: 'new', about: 'map:business' })],
+    { operation: 'income', scope: 'topic', subject: 'stream sponsorship' })
+  check('75 income link', !!memory.visibleTurns('work').at(-1)?.links.includes(hanaIncome))
+  check('75 income card', memory.suggestions()[0]?.about === hanaIncome, memory.suggestions()[0]?.about)
+  accept()
+  const thanks = 'thanks Marlene for the stream edits', expense = 'i sent you the 150 today'
+  await send(august(18), thanks + ', ' + expense, [
+    fact(thanks, '', '', 'detail', '', { text: 'Marlene Roth is the video editor.', action: 'keep', about: 'map:team' }),
+    fact(expense, '150', '', 'expense', 'today', { text: 'I paid Marlene Roth 150 for stream edits.' })
+  ], { type: 'mixed', operation: 'expense', scope: 'party', subject: 'stream edits' })
+  accept()
+  const two = (s: string) => includes(august(10), august(16))(s) && s.match(/90/g)?.length === 2
+  both(check, '81', await list(19, [1, 2], 'juni'), two)
+  const tom = 'Tom paid his discord 25 today'
+  await send(august(19), tom, [fact(tom, '25', 'Tom', 'income', '', { about: discord })], { scope: 'party', subject: 'Tom' })
+  accept()
+  const landed = 'Mai Capital payout 2 landed today, 1200 usd'
+  await send(august(20), landed, k => [fact(landed, '1200', mai, 'income', 'today', { action: 'detail', currency: 'USD',
+    replaces: k.find(f => f.text === request)?.id })], { operation: 'income', scope: 'party', subject: mai })
+  check('63 → 85 update', memory.suggestions()[0]?.beforeText === request, memory.suggestions()[0]?.action)
+  accept()
+  check('85 one line', !memory.facts().some(f => f.kind === 'unpaid') &&
+    readPage(home, hanaIncome)?.text.match(/1200/g)?.length === 1)
+  both(check, '100', await list(23, [], 'exam'), two)
+  both(check, '77 → 109', await send(august(23), 'What did I pay Marlene and when?', [],
+    { operation: 'expense', scope: 'party', matches: [1] },
+    k => marker('EXPENSE', '', 'party', { matches: k.filter(f => f.flow === 'expense').map(f => f.id) }), 'exam'),
+  includes('Marlene', '150', august(18)))
+  const all = await send(august(23), 'How much did I make in August?', [],
+    { operation: 'income', scope: 'topic', matches: [1, 2, 3, 5, 8, 9, 11, 12, 13, 14, 15, 16, 18, 19, 20] },
+    k => marker('INCOME', '', 'all', { total: true, matches: k.filter(f => ['Tom', 'Sophie', 'Elif', 'Jonas Keller', 'the broker'].includes(f.person!)).map(f => f.id) }), 'exam')
+  both(check, '111 overview ignores partial picks', all, includes('Ruben', '1,200', '600', 'broker', august(16), august(17), 'Money'))
+  both(check, '111 incoming', all, includes('From Jonas Keller'))
+  both(check, '111 every stored payment once', all, s => s.match(/^• /gm)?.length === memory.facts().filter(f => f.flow).length)
+  both(check, '112', await send(august(23), 'Wann hat Mira Adler bezahlt und wie viel?', [],
+    { operation: 'recall', scope: 'party', language: 'de', subject: 'Mira Adler', matches: [1] },
+    marker('INCOME', 'Mira Adler', 'party', { language: 'de', matches: [1] }), 'exam'), includes('Zahlungen', 'Mira Adler', august(13)))
+  both(check, '113', await send(august(23), 'Wie viel kostet eine Chart Review und wie lange dauert sie?', [],
+    { operation: 'recall', scope: 'topic', language: 'de', subject: 'Chart Review' },
+    marker('PRICE', 'Chart Review', 'topic', { language: 'de' }), 'exam'), includes('90', '30 Minuten'))
+  const another = 'Juni König paid me 50 today'
+  await send(august(23), another, [fact(another, '50', 'Juni König', 'income', 'today')])
+  both(check, 'conflicting surname', await list(23, [], 'exam'), text => !/90|50/.test(text))
+})
+
+replay('Hana currency and sale evidence', 8, async (t, check) => {
+  const { memory, accept, send } = trial(t)
+  const initial = 'Mai Capital paid 1850 USD today'
+  await send(august(9), initial, [fact(initial, '1850', 'Mai Capital', 'income', 'today', { currency: 'USD' })])
+  accept()
+  const msg = 'gestern hat Elif 25 fuer discord bezahlt'
+  const reply = 'Elif hat gestern, am 12. August, 25 USD für ihre Discord-Mitgliedschaft bezahlt.'
+  const result = await send(august(13), msg, [fact(msg, '25', 'Elif', 'income', 'gestern',
+    { action: 'new', about: discord, currency: 'USD', text: 'Elif zahlte 25 USD für ihre Discord-Mitgliedschaft.' })],
+    { scope: 'party', language: 'de' }, reply)
+  both(check, '31 unverified currency in reply', result, s => s.includes('25') && !s.includes('USD'))
+  const card = memory.suggestions()[0]
+  check('31 unknown currency', !memory.facts().find(f => f.person === 'Elif')?.currency &&
+    !!card && !card.afterText.includes('USD'), card?.afterText)
+  const fix = 'nein, Elif zahlt in euro, nicht dollar'
+  const answer = await send(august(13), fix, k => [fact('Elif zahlt in euro, nicht dollar', '25', 'Elif', 'income', '',
+    { action: 'correction', replaces: k.find(f => f.person === 'Elif')?.id, about: discord, currency: 'EUR' })],
+  { type: 'correction', scope: 'party', language: 'de' })
+  const rows = memory.facts().filter(f => f.person === 'Elif')
+  check('32 confirmed currency', rows.length === 1 && rows[0]?.currency === 'EUR' && localDay(rows[0].validFrom) === august(12) &&
+    !answer.answer.includes('Which payment'), [answer.answer, rows[0]?.currency])
+  check('32 one current card', memory.suggestions().length === 1 && /€|EUR/.test(memory.suggestions()[0]!.afterText))
+  accept()
+  const eur = 'Mai Capital payout landed today, 980 euros', correction = 'the Mai Capital payout was dollars, not euros'
+  await send(august(14), eur, [fact(eur, '980', 'Mai Capital', 'income', 'today',
+    { text: 'Mai Capital payout of 980 EUR received.', currency: 'EUR', action: 'new' })])
+  await send(august(14), correction, k => [fact(correction, '980', 'Mai Capital', 'income', '', { currency: 'USD',
+    action: 'correction', replaces: k.find(f => f.text.includes('980'))?.id })],
+  { type: 'correction', scope: 'party', subject: 'Mai Capital' })
+  check('43 → 44 selected currency change', memory.facts().filter(f => f.person === 'Mai Capital' && f.currency === 'USD').length === 2)
+  accept()
+  const q = 'sold 3 templates at 29 this morning'
+  const labels = { type: 'statement', operation: 'income', scope: 'topic' }
+  const old = await send(august(21), q, [fact(q, '29', '', 'sale', '', { quantity: '3', action: 'new', about: hanaIncome })], labels)
+  check('90 old amount is ambiguous', old.answer.includes('How much was it in total?') && !memory.suggestions().length,
+    [old.answer, memory.suggestions()[0]?.afterText])
+  await send(august(21), q, [fact(q, '', '', 'sale', '', { quantity: '3', unit_price: '29', total: '', action: 'new', about: hanaIncome })], labels)
+  const sale = memory.facts().find(f => f.amount === '8700')
+  check('90 explicit unit price', !!sale && localDay(sale.validFrom) === august(21) && !sale.currency, sale?.text)
+  check('90 card total', !!memory.suggestions()[0]?.afterText.includes('87'))
+})
+
+replay('Hana schedule and handover cards', 6, async (t, check) => {
+  const { home, memory, page, accept, send } = trial(t)
+  const prior = 'Weekly live stream Tuesdays at 18:00 with Tobi Kern.'
+  const move = 'ab jetzt streame ich dienstags um 16 Uhr'
+  const schedule = 'map:schedule'
+  await send(august(12), 'stream moved, from now on the live stream is Tuesdays 18:00',
+    [fact('stream moved, from now on the live stream is Tuesdays 18:00', '', '', 'detail', '',
+      { action: 'change', about: schedule, text: prior })], { type: 'correction', scope: 'topic' })
+  accept()
+  await send(august(17), move, k => [fact(move, '', '', 'detail', '', { action: 'change', about: schedule,
+    replaces: k.find(f => f.text.includes('18:00'))?.id, oldLine: prior, text: prior.replace('18:00', '16:00') })],
+  { type: 'correction', scope: 'topic', subject: 'stream', language: 'de' })
+  const change = memory.suggestions()[0]
+  check('61 clean clock change', change?.action === 'change' && change.afterText === prior.replace('18:00', '16:00'), change?.afterText)
+  accept()
+  const raw = trial(t)
+  await raw.send(august(12), prior, [fact(prior, '', '', 'detail', '', { about: schedule })])
+  raw.accept()
+  await raw.send(august(17), move, [fact(move, '', '', 'detail', '', { action: 'change', about: schedule,
+    replaces: '1', oldLine: prior })], { type: 'correction', scope: 'topic', subject: 'stream', language: 'de' })
+  check('61 echoed wording', raw.memory.suggestions()[0]?.afterText === prior.replace('18:00', '16:00'),
+    raw.memory.suggestions()[0]?.afterText)
+  raw.accept()
+  const extra = 'ab jetzt streame ich dienstags um 17 Uhr mit Emma'
+  await raw.send(august(18), extra, [fact(extra, '', '', 'detail', '', { action: 'change', about: schedule,
+    replaces: '1' })], { type: 'correction', scope: 'topic', subject: 'stream', language: 'de' })
+  check('61 additional details', !!raw.memory.suggestions()[0]?.afterText.includes('Emma'))
+  const before = 'Team: Lukas Weber (Discord moderator).'
+  page('team', before + ' Lukas Brandl (tax advisor).')
+  const left = 'Lukas Weber stepped down as discord mod.', next = 'Anna Pichler is taking over the moderation'
+  const who = (quote: string, name: string, text: string) => fact(quote, '', name, 'person', '',
+    { text, about: 'map:team', oldLine: before, action: 'change' })
+  await send(august(17), left + ' ' + next, [who(left, 'Lukas Weber', 'Lukas Weber is no longer a Discord moderator.'),
+    who(next, 'Anna Pichler', 'Anna Pichler is the Discord moderator.')], { scope: 'all' })
+  const cards = memory.suggestions()
+  check('67 one replacement', cards.length === 2 && cards.filter(s => s.beforeText === before).length === 1, cards.map(s => s.action))
+  const saved = cards.length === 2 && cards[0]!.beforeText !== cards[1]!.beforeText
+    ? cards.map(s => memory.decideCard(s.id, 'accept')) : []
+  const team = readPage(home, 'map:team')?.text ?? ''
+  check('67 both approved', includes('no longer', 'Anna Pichler', 'Lukas Brandl')(team), team)
+  check('67 accepted fact ID', saved.length === 2 &&
+    saved.every((s, i) => memory.visibleFacts().some(f => f.id === s.fact && f.text === cards[i]?.afterText)))
+})

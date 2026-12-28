@@ -16,7 +16,8 @@ alrai logout chatgpt | openrouter
 alrai memory suggestions | show | profile | episodes | reflect
 “Waiting for your OK” means Map changes are ready to review.
 Run alrai memory suggestions to see the cards and their IDs.
-alrai memory accept ID ["edited line"] | reject ID | forget ID
+alrai memory accept CARD_ID ["edited line"] | reject CARD_ID | forget FACT_ID
+Accept prints the fact ID. You can also find it in alrai memory show.
 alrai map list | show address | set address "page body" [links...]
 Use links like map:business/finance/income or finance/income. Bare names won't work.
 Create the linked page first so the link resolves. For example
@@ -91,8 +92,9 @@ export async function run(args: string[], provider?: Provider, onReply?: (reply:
           }
           case 'accept':
           case 'reject': {
-            const about = memory.decide(required(arg, 'a suggestion ID'), sub, value)
-            return output({ about }, (sub === 'accept' ? 'Saved to ' : 'Rejected change to ') + label(about))
+            const { about, fact } = memory.decideCard(required(arg, 'a suggestion ID'), sub, value)
+            if (sub === 'reject') return output({ about }, 'Rejected change to ' + label(about))
+            return output({ about, fact }, 'Saved to ' + label(about) + ' (fact ID ' + fact + ')')
           }
           case 'show':
           case 'profile': {

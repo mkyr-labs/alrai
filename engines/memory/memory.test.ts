@@ -358,7 +358,7 @@ test('a different currency keeps both purchases even with a correction label and
   assert.equal(memory.facts().length, 2)
 })
 
-test('ordinary words next to numbers keep the member currency while a familiar lowercase code works', async t => {
+test('ordinary words and prior payments cannot supply a missing currency while a familiar lowercase code works', async t => {
   const { memory } = fixture(t)
   const seed = 'Nova paid me £100 today.'
   await moneyChat(memory, seed, [payment(seed, '100')])
@@ -366,7 +366,7 @@ test('ordinary words next to numbers keep the member currency while a familiar l
     ['try 2 of the lens cost me 60', '60']] as const) {
     await moneyChat(memory, q, [payment(q, amount, '', 'expense')])
   }
-  assert.deepEqual(memory.facts().map(f => f.currency), ['GBP', 'GBP', 'GBP', 'GBP'])
+  assert.deepEqual(memory.facts().map(f => f.currency), [null, null, null, 'GBP'])
   for (const text of ['Paid 12 CAD', 'Paid 18 cad']) {
     await moneyChat(memory, text, [payment(text, text.slice(5, 7), '', 'expense')])
     assert.equal(memory.facts()[0]!.currency, 'CAD')

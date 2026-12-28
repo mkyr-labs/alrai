@@ -48,10 +48,7 @@ export function currencies(text: string, known?: ReadonlySet<string>) {
 }
 
 export function currencyFor(facts: Fact[]) {
-  const preference = facts.find(f => f.kind === 'currency' && f.currency)
-  if (preference) return preference.currency!
-  const known = new Set(facts.map(f => f.currency).filter(Boolean))
-  return known.size === 1 ? [...known][0]! : ''
+  return facts.find(f => f.kind === 'currency' && f.currency)?.currency ?? ''
 }
 
 // Parse punctuation, never the meaning of the surrounding sentence. Canonical
@@ -98,6 +95,13 @@ export const financeNotice = 'For totals, use the Money plugin.'
 export const unknownPrice = 'I don’t have a confirmed price for that.'
 
 const translations = {
+  de: {
+    waiting: 'warten noch auf deine Antwort.',
+    heading: 'Gespeicherte Zahlungen', none: 'Keine passenden Zahlungen gefunden.', unknown: 'Währung unbekannt',
+    income: 'Von', expense: 'An', refund: 'Erstattung von', returned: 'Erstattung an',
+    other: 'Weitere Zahlungen', total: 'Für Summen nutze das Money-Plugin.',
+    price: 'Dafür habe ich keinen bestätigten Preis.'
+  },
   es: {
     waiting: 'más pendientes de tu respuesta.',
     heading: 'Pagos que recuerdo', none: 'No recuerdo ningún pago que coincida.', unknown: 'moneda desconocida',
@@ -134,7 +138,7 @@ function* figures(text: string) {
   for (const [raw] of text.matchAll(/(?:(?:[£€$]|\b[A-Z]{3})\s*)?\d+(?:[.,]\d+)*(?:\s*(?:[£€$]|[A-Z]{3}\b))?/gi)) {
     const currency = currencies(raw)[0]
     const amount = numbers(raw)[0]?.amount
-    if (currency && amount) yield { currency, amount }
+    if (currency && amount) yield { currency, amount, raw }
   }
 }
 
@@ -233,8 +237,19 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
   }
   const keywords = new Set(itemWords(message))
   const related = (f: Fact) => itemWords(f.text).some(w => keywords.has(w))
-  for (const { currency, amount } of figures(draft)) {
-    if (numbers(message).some(v => v.amount === amount)) continue
+  const source = numbers(message)
+  const bare = !currencies(message).length && !/[?？]/.test(message) && !currencyFor(active)
+  let reply = draft
+  for (const { currency, amount, raw } of figures(draft)) {
+    if (source.some(v => !v.unit && v.amount === amount)) {
+      // Do not put an invented unit on the member's own bare amount.
+      if (bare && !lines.some(l => sameAmount({ amount, currency }, l.text) && currencies(l.text).includes(currency) &&
+          itemWords(l.text).some(w => keywords.has(w)))) {
+        reply = reply.replace(raw, raw.replace(/[£€$]|\b[A-Z]{3}\b/gi,
+          token => (units[token] ?? token.toUpperCase()) === currency ? '' : token).trim())
+      }
+      continue
+    }
     const map = lines.map(l => l.text).filter(text => sameAmount({ amount, currency }, text) &&
       itemWords(text).some(w => keywords.has(w)))
     const cited = active.filter(f => f.amount?.replace(/^-/, '') === amount && f.currency === currency && related(f))
@@ -266,6 +281,7 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
     const addressed = /^[^\n!]+!\s|^\p{Lu}\p{L}* \p{Lu}[\p{L}’-]*,/u.test(draft)
     if (inferred || refunds.length && !addressed) return unknownPrice
   }
+  if (reply !== draft) return reply
 }
 
 // A price can share a sentence with a capacity or other limit. Match
@@ -368,7 +384,11 @@ function offerLabel(line: string, query: Query) {
     value.split(/[£€$\d]/)[0]!.trim()
   const price = display(amount, first?.currency)
   if (!/\p{L}/u.test(subject) || heading.length > 1 && part.includes('. ')) return line
-  const terms = !basis(part, query) && part.match(/,\s*(\d+\s+\p{L}[^,]*)$/u)?.[1]
+  let terms = !basis(part, query) && part.match(/,\s*(\d+\s+\p{L}[^,]*)$/u)?.[1]
+  if (terms && query.language && locales.includes(query.language)) {
+    const minutes = terms.match(/^(\d+)\s*min\.?$/i)
+    if (minutes) terms = new Intl.NumberFormat(query.language, { style: 'unit', unit: 'minute', unitDisplay: 'long' }).format(Number(minutes[1]))
+  }
   return subject + ' — ' + price + basis(part, query) + (terms ? ', ' + terms : '')
 }
 
@@ -397,7 +417,8 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
   const result = (selected: typeof entries) => {
     if (!selected.length) return { answer: translation(query)?.price ?? unknownPrice, ids: [] }
     const text = [...new Set(selected.map(e => e.answer))].join('\n')
-    return { answer: text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
+    const title = query.language === 'de' ? (selected.length > 1 ? 'Preise' : 'Preis') + ' — ' : ''
+    return { answer: title + text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
   }
   const compatible = (entry: typeof entries[number]) => !unit || (duration(entry.text) ?? unit) === unit
   if (query.scope !== 'all' && matched.length === 1) return result(matched.filter(compatible))
@@ -463,11 +484,17 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const transfers = facts.filter(f => f.kind === 'payment' && f.amount)
   // A short name can be present in approved wording even if the
   // extracted full name was not in the original quote.
-  const party = (f: Receipt) => {
+  const firstName = subject?.split(' ')[0]
+  const shortPick = firstName && firstName !== subject && !facts.some(f =>
+    f.person?.toLowerCase().startsWith(firstName + ' ') && f.person.toLowerCase() !== subject) ? firstName : undefined
+  const party = (f: Receipt & { id?: string }) => {
     if (!subject || query.scope === 'all') return true
     if (f.person) {
       const name = f.person.toLowerCase()
       if (name === subject || name.startsWith(subject + ' ')) return true
+      // A full name can expand a picked first-name-only receipt.
+      // Never cross a different known surname, even on a model pick.
+      if (name === shortPick && f.id && matches.has(f.id)) return true
       // Only treat an explicit parenthesized name as an alias. Being
       // mentioned elsewhere on someone's receipt isn't sufficient.
       const text = f.text.toLowerCase()

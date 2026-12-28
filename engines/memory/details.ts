@@ -1,8 +1,8 @@
 import { localDay, terms } from '@alrai/kit'
 import { dayReply, paymentDay, period, receiptDescription, supportedDay } from './dates.ts'
 import { itemWords } from './items.ts'
-import { correctedTime, selectedTime, singleTime, statements } from './statements.ts'
-import { currencies, currencyReply, display, minor, numbers, orderTerms, withoutParty } from './money.ts'
+import { correctedTime, retimedRule, selectedTime, singleTime, statements } from './statements.ts'
+import { currencies, currencyReply, display, minor, numbers, orderTerms, sameAmount, withoutParty } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
 const words = (s: string) => s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.join(' ') ?? ''
@@ -172,6 +172,11 @@ export function ground(item: Observation, input: Source) {
     item.flow ||= transfer.flow
   }
   if (item.kind === 'payment') {
+    // A named payer at the start of the actual payment clause is
+    // incompatible with an outgoing label. Never reverse a correction.
+    if (item.flow === 'expense' && item.action === 'add' && !input.correction && item.person &&
+        words(item.quote).startsWith(words(item.person) + ' paid ') &&
+        !quoted(item.quote, 'paid by')) item.flow = 'income'
     const otherParty = item.person && transfer?.person &&
       !quoted(item.person, transfer.person) && !quoted(transfer.person, item.person)
     if (item.action === 'remove') {
@@ -204,7 +209,7 @@ export function ground(item: Observation, input: Source) {
   const quotedUnits = currencies(item.quote, input.knownCurrencies)
   const supplied = quotedUnits.filter(u => units.includes(u))
   if (!supplied.length && units.length === 1) supplied.push(units[0]!)
-  if (quotedUnits.length === 1 && supplied.length === 1 && !evidence.length && item.currency) item.kind = 'currency'
+  if (!transfer && quotedUnits.length === 1 && supplied.length === 1 && !evidence.length && item.currency) item.kind = 'currency'
   const requested = currencies(item.currency?.toUpperCase() ?? '')[0]
   // For a correction the classifier can distinguish the new currency
   // from a rejected one. Require its literal name, code or symbol.
@@ -246,7 +251,12 @@ export function ground(item: Observation, input: Source) {
   }
   const payerChange = input.correction && transfer?.kind === 'payment' && transfer.person && item.person &&
     !quoted(transfer.person, item.person) && quoted(message, item.person)
-  if (payerChange && transfer && !evidence.length) item.amount = transfer.amount
+  // A currency-only correction can cite the old amount by ID. The
+  // currency still needs independent evidence in this message.
+  if (transfer?.kind === 'payment' && !evidence.length && (payerChange ||
+      input.correction && item.currency && (!value || value === transfer.amount?.replace(/^-/, '')))) {
+    item.amount = transfer.amount
+  }
   const unitChange = transfer && input.correction && item.currency && (item.currency !== transfer.currency || item.when) &&
     item.amount === transfer.amount && (!item.when || !quoted(message, item.when) || period(item.when, at, true)?.from === localDay(transfer.validFrom))
   if (isPayment && item.currency && transfer?.currency && item.currency !== transfer.currency && !unitChange) {
@@ -293,6 +303,14 @@ export function ground(item: Observation, input: Source) {
     }
     if (completing) item.action = 'change'
     if (!correcting && !(refers && day === oldDay)) transfer = undefined
+    // An unpaid item has no receipt date. Bind its ID only after
+    // resolving the new transfer's day, never the day it was requested.
+    if (!transfer && item.intent === 'detail' && item.person && item.flow === 'income' && day && !input.returned) {
+      const party = words(item.person)
+      const charge = { amount: item.amount, currency: item.currency ?? null }
+      transfer = context.facts.find(f => f.kind === 'unpaid' && f.id === item.replaces &&
+        f.person && words(f.person) === party && sameAmount(charge, f.text))
+    }
     if (!transfer) Object.assign(item, { action: 'add', replaces: '', oldLine: '' })
     if (!day) item.kind = 'undated'
     item.validFrom = day
@@ -350,7 +368,10 @@ export function ground(item: Observation, input: Source) {
   const shortName = transfer?.kind === 'event' && transfer.person
   if (shortName && aliases.size === 2 &&
       [...aliases].some(name => words(name).startsWith(words(shortName) + ' '))) aliases.delete(shortName)
-  item.person = payerChange ? person : aliases.size === 1 ? [...aliases][0]! : person && quoted(sourceName, person) ? person : prior?.person ?? null
+  // A known short form must never erase a newly supplied surname.
+  const alias = aliases.size === 1 ? [...aliases][0] : undefined
+  const stated = person && quoted(sourceName, person) ? person : undefined
+  item.person = stated && (payerChange || !alias || quoted(stated, alias)) ? stated : alias ?? prior?.person ?? null
   item.role = item.role && quoted(message, item.role) ? item.role : null
   if (item.kind === 'percent' && item.amount) {
     const subject = new Set(terms(message).filter(w => w.length >= 4))
@@ -386,6 +407,9 @@ export function ground(item: Observation, input: Source) {
       !clockChange && (!monetary && differs(evidence, values) || differs(values, evidence)) ||
       currencies(item.text).some(u => u !== item.currency && !supplied.includes(u)) ||
       (item.amount && !values.some(n => n.amount === item.amount))) item.text = isPayment && short && input.singleFact ? message : item.quote
+  if (clockChange && prior && item.action === 'change' && item.text === item.quote) {
+    item.text = retimedRule(prior.text, item.quote) ?? item.text
+  }
   if ((item.kind === 'rate' || item.kind === 'percent') && prior?.amount &&
       item.amount && item.amount !== prior.amount && (!prior.currency || prior.currency === item.currency)) {
     const old = numbers(prior.text).find(v => v.amount === prior.amount)

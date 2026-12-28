@@ -44,7 +44,7 @@ export function changedDay(text: string, next: string) {
 
 // Compare wall times independently of spelling. Keep the member's
 // original spelling for the proposed line.
-const clock = /\b(?:([01]?\d|2[0-3])(?::([0-5]\d)|h([0-5]\d)|(?<=\d\d)h)|(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])m)\b/gi
+const clock = /\b(?:([01]?\d|2[0-3])(?::([0-5]\d)|h([0-5]\d)|(?<=\d\d)h|\s+Uhr)|(1[0-2]|0?[1-9])(?::([0-5]\d))?\s*([ap])m)\b/gi
 
 function times(text: string) {
   return [...text.matchAll(clock)].map(m => ({
@@ -104,6 +104,22 @@ export function selectedTime(before: string, quote: string, next: string, effect
   const date = effective && !otherNumbers(next) && extra && extra.split(' ').every(n =>
     effective.split('-').some(v => Number(v) === Number(n)))
   return (!!date || otherNumbers(next) === extra) && times(next).every(t => evidence.some(e => e.minute === t.minute))
+}
+
+// If the model echoed a time correction, retain the wording of the
+// selected weekly rule when its weekday and activity still match.
+export function retimedRule(before: string, quote: string) {
+  const minute = singleTime(quote)
+  if (minute === undefined || singleTime(before) === undefined || !/#[.!]?$/.test(quote.replace(clock, '#'))) return
+  const days = weeklyScope(quote), old = weeklyScope(before)
+  if (days.size !== 1 || old.size !== 1 || !old.has([...days][0]!)) return
+  // Leave added details (e.g. a new co-host or location) on the card.
+  const words = itemWords(quote.replace(clock, '')).filter(w => w.length >= 4 && !weeklyScope(w).size)
+  const activity = words.at(-1)
+  if (!activity || !itemWords(before).some(w => w.length >= 5 && activity.startsWith(w))) return
+  const time = [Math.floor(minute / 60), minute % 60].map(n => String(n).padStart(2, '0')).join(':')
+  const next = before.replace(clock, time)
+  if (selectedTime(before, quote, next)) return next
 }
 
 export function correctedTime(message: string, next: string) {
