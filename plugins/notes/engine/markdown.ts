@@ -21,9 +21,10 @@ export type Change =
 
 export function summary({ text, ...note }: Note): Summary {
   const preview = text.slice(0, 600)
-    .replace(/^\s*(?:\|?[\s:|-]+\||[-=]{3,})\s*$/gm, ' ')
+    .replace(/^[ \t]*(?:[ \t:|-]*\|[ \t:|-]*|[-=]{3,})[ \t]*$/gm, ' ')
     .replace(/^\s*(?:#{1,6}|[-*+>]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, '')
     .replace(/!?\[([^\]]*)\]\([^)]*(?:\)|$)/g, '$1')
+    .replace(/(?<!\w)_([^_\n]+)_(?!\w)/g, '$1')
     .replace(/[\x60*~]|_{2}/g, '').replace(/\|/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
   return { ...note, preview, detail: preview }
 }
