@@ -145,12 +145,12 @@
       }, "required": ["id", "version"]
     },
     "restore": {
-      "description": "Restore one item from the trash. Restore the client first.",
+      "description": "Restore one item from the trash by ID. Restore the client first. If omitted, the current version is captured for approval.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": {"type": "string"},
         "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."}
-      }, "required": ["id", "version"]
+      }, "required": ["id"]
     },
     "export": {
       "description": "Save deals, clients and interactions as CSV files on this PC. These files contain contact details and notes.",

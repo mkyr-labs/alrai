@@ -17,7 +17,7 @@ export type Input = Read | Change | Proposal | { command: 'approve' | 'cancel', 
 const commands = manifest.commands
 
 // Enforce the manifest at the engine boundary, including callers that don't
-// validate schema types. Only a direct CLI command may take the current version.
+// validate schema types. Direct CLI edits can omit a required version.
 function validate(input: Input, cli = false) {
   if (!input || typeof input.command !== 'string' || !Object.hasOwn(commands, input.command))
     throw new DealsError('Unknown Deals & clients command.')
