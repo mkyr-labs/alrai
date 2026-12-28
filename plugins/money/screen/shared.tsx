@@ -55,8 +55,8 @@ const dateFormat = new Intl.DateTimeFormat("en-US", { month: "short", day: "nume
 export const dayLabel = (day: string) => dateFormat.format(new Date(day + "T12:00:00"))
 
 // Keep only the visible rows and a buffer on either side mounted, even for long bank statements.
-export function Rows<T>({ items, height, render, label }: {
-  items: T[], height: number, render(item: T, index: number): ReactNode, label: string
+export function Rows<T>({ items, height, render, label, jump }: {
+  items: T[], height: number, render(item: T, index: number): ReactNode, label: string, jump?: { index: number }
 }) {
   const ref = useRef<HTMLDivElement>(null)
   const [top, setTop] = useState(0)
@@ -66,6 +66,17 @@ export function Rows<T>({ items, height, render, label }: {
     observer.observe(ref.current!)
     return () => observer.disconnect()
   }, [height])
+  useLayoutEffect(() => {
+    if (!jump) return
+    const list = ref.current!
+    list.scrollTop = jump.index * height - (list.clientHeight - height) / 2
+    setTop(Math.floor(list.scrollTop / height))
+    // The target may be outside the mounted rows until the next render.
+    const frame = requestAnimationFrame(() => {
+      list.querySelector<HTMLElement>(`[aria-posinset="${jump.index + 1}"] select`)?.focus()
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [jump, height])
   const start = Math.max(0, Math.min(top, items.length - size) - 8)
   const end = Math.min(items.length, top + size + 8)
   return <div ref={ref} className="money-scroll" aria-label={label} role="list"

@@ -15,6 +15,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
   const [currency, setCurrency] = useState("")
   const [suggest, setSuggest] = useState(true)
   const [choices, setChoices] = useState(new Map<number, string>())
+  const [jump, setJump] = useState<{ index: number, record: number }>()
   const locked = busy || reading
   const statement = result && "rows" in result ? result : undefined
   const askDirection = statement?.positiveOnly && !input.positive
@@ -22,7 +23,9 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
   const refunds = new Set(input.refunds?.split(",").map(Number))
   const matches = preview?.rows.filter(row => row.duplicate) ?? []
   const decision = (row: Preview["rows"][number]) => choices.get(row.record) ?? (row.exact ? "skip" : "")
-  const undecided = matches.filter(row => !decision(row)).length
+  const pending = matches.filter(row => !decision(row))
+  const undecided = pending.length
+  const next = pending.find(row => row.record > (jump?.record ?? 0)) ?? pending[0]
   const kept = matches.filter(row => decision(row) === "keep").map(row => row.record)
   const skipped = matches.filter(row => !row.exact && decision(row) === "skip").map(row => row.record)
   const count = preview ? preview.rows.length - matches.length + kept.length : 0
@@ -32,6 +35,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
       setInput(next)
       setResult(undefined)
       setChoices(new Map())
+      setJump(undefined)
     }
     setError("")
     try {
@@ -146,7 +150,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
             {kept.length === matches.length ? "Skip matches" : "Keep all"}</button>
         </div>}
         <div className="money-preview-grid money-head"><span>Row</span><span>Statement</span><span>Saved entry</span><span>Amount</span><span>Import</span></div>
-        <Rows items={preview.rows} height={preview.positiveOnly ? 112 : 84} label="CSV preview" render={row =>
+        <Rows items={preview.rows} height={preview.positiveOnly ? 112 : 84} jump={jump} label="CSV preview" render={row =>
           <div className={"money-preview-grid money-row" + (row.duplicate && decision(row) === "skip" ? " money-skip" : "")}>
             <span>{row.record}</span>
             <span className="money-name" title={[dayLabel(row.day), kindName(row), row.status, row.party, row.category, row.note].filter(Boolean).join(" · ")}>
@@ -173,10 +177,13 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
             </select> : <span>New</span>}
           </div>} />
         <footer className="money-confirm">
-          <span>{count} to import · {preview.rows.length - count - undecided} to skip{undecided ? " · " + undecided + " to review" : ""}</span>
-          <button className="btn primary" disabled={!count || locked || !!undecided} onClick={save}>
-            {undecided ? "Review matches" : count === 0 ? "Nothing to import" : count === 1 ? "Import 1 entry" : "Import " + count + " entries"}
-          </button>
+          <span>{count} to import · {preview.rows.length - count - undecided} to skip{undecided ? " · " + undecided + " to check" : ""}</span>
+          {next ? <button className="btn primary" disabled={locked}
+            onClick={() => setJump({ index: preview.rows.indexOf(next), record: next.record })}>
+            Review matches
+          </button> : <button className="btn primary" disabled={!count || locked} onClick={save}>
+            {count === 0 ? "Nothing to import" : count === 1 ? "Import 1 entry" : "Import " + count + " entries"}
+          </button>}
         </footer>
       </>}
     </>}
