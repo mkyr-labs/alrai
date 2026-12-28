@@ -46,7 +46,7 @@ export function text(value: unknown, label: string, limit = 200, optional = fals
   return value.trim()
 }
 
-export const matchName = (s: string) => s.normalize('NFC').toLowerCase().replace(/\s+/gu, ' ')
+export const matchName = (s: string) => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/gu, ' ')
 
 export function clientFields(input: Partial<ClientFields>): ClientFields {
   const { kind = '', phone = '', email = '', notes = '' } = input

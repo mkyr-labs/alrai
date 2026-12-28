@@ -1,6 +1,6 @@
-import { useState, type ComponentType, type ReactNode } from "react";
+import { useRef, useState, type ComponentType, type ReactNode } from "react";
 import {
-  closed, decimal, matchName, stages, type Change, type Client, type ClientRow, type DealRow, type Entry, type Interaction, type Stage,
+  closed, decimal, matchName, stages, type Change, type Client, type ClientDetail, type ClientRow, type DealRow, type Entry, type Interaction, type Stage,
 } from "../engine/fields";
 import { Icon, matches, title } from "./Lists";
 
@@ -10,7 +10,7 @@ export type EditorComponent = ComponentType<{
 }>;
 
 export type Form =
-  | { kind: "client"; client?: Client }
+  | { kind: "client"; client?: ClientDetail }
   | { kind: "deal"; deal?: DealRow; client?: ClientRow; stage?: Stage }
   | { kind: "log"; client: Client; entry?: Interaction }
   | { kind: "done"; deal: DealRow }
@@ -33,6 +33,7 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
   const client = form.kind === "client" ? form.client : undefined;
   const deal = form.kind === "deal" || form.kind === "follow" ? form.deal : undefined;
   const [remove, setRemove] = useState(form.kind === "delete" ? form.row : undefined);
+  const removed = useRef(false);
   const [note, setNote] = useState(form.kind === "log" ? form.entry?.note ?? "" : "");
   const [query, setQuery] = useState("");
   const [showAll, setShowAll] = useState(false);
@@ -58,9 +59,12 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
     const isClient = "name" in remove;
     const label = isClient ? labels.get(remove.id) ?? remove.name : "title" in remove ? remove.title : remove.note;
     return <Editor key="delete" title="Move to trash?" submit="Move to trash" danger disabled={busy}
-      close={() => form.kind === "delete" ? close() : setRemove(undefined)}
-      save={() => save({ command: isClient ? "client-delete" : "delete", ...target(remove) },
-        "Moved to trash.", row => ({ command: "restore", ...target(row) }))}>
+      close={() => removed.current || form.kind === "delete" ? close() : setRemove(undefined)}
+      save={async () => {
+        await save({ command: isClient ? "client-delete" : "delete", ...target(remove) },
+          "Moved to trash.", row => ({ command: "restore", ...target(row) }));
+        removed.current = true;
+      }}>
       <strong className="dl-copy">{label}</strong>
       <p>{isClient ? "The timeline stays with this client. Move any active deals to the trash first." : "You can restore this from Trash."}</p>
     </Editor>;
@@ -94,7 +98,10 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
         <label>Phone<input value={phone} onChange={e => setPhone(e.target.value)} type="tel" maxLength={80} /></label>
       </div>
       <label>Notes<textarea value={notes} onChange={e => setNotes(e.target.value)} rows={4} maxLength={5000} /></label>
-      {client && trash(client)}
+      {client && (client.deals.length ? <div className="dl-blocked">
+        <button type="button" className="dl-delete" disabled><Icon name="trash" />Move to trash</button>
+        <span>Has {client.deals.length} {client.deals.length === 1 ? "deal" : "deals"}. Move {client.deals.length === 1 ? "it" : "them"} to trash first.</span>
+      </div> : trash(client))}
     </Editor>;
   }
 

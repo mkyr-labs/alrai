@@ -89,10 +89,39 @@ export type Actions = {
   done: (deal: DealRow) => void;
 };
 
+function StagePicker({ deal, actions }: { deal: DealRow; actions: Actions }) {
+  const [choice, setChoice] = useState(deal.stage);
+  function commit(stage: Stage) {
+    if (stage !== deal.stage) actions.move(deal, stage);
+    setChoice(deal.stage);
+  }
+  return <label className="dl-stage" data-stage={choice}>
+    <i className="diamond" />{title(choice)}<span aria-hidden="true" />
+    <select aria-label={"Stage for " + deal.title} value={choice} disabled={actions.busy}
+      onBlur={() => setChoice(deal.stage)}
+      onKeyDown={event => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const index = stages.indexOf(choice);
+        const position = { ArrowUp: index - 1, ArrowDown: index + 1, ArrowLeft: index - 1, ArrowRight: index + 1,
+          Home: 0, End: stages.length - 1, PageUp: 0, PageDown: stages.length - 1 }[event.key];
+        if (position !== undefined) setChoice(stages[position] ?? choice);
+        else if (event.key === "Escape") setChoice(deal.stage);
+        else if (event.key === "Enter") commit(choice);
+        else if (event.key.length === 1 && event.key !== " ") {
+          setChoice(stages.find(stage => stage.startsWith(event.key.toLowerCase())) ?? choice);
+        } else return;
+        event.preventDefault();
+      }}
+      onChange={event => commit(event.target.value as Stage)}>
+      {stages.map(s => <option value={s} key={s}>{title(s)}</option>)}
+    </select>
+  </label>;
+}
+
 export function DealList({ rows, actions, mode = "pipeline" }: {
   rows: DealRow[]; actions: Actions; mode?: "pipeline" | "due" | "client";
 }) {
-  const { today, busy, edit, openClient, follow, move, done } = actions;
+  const { today, busy, edit, openClient, follow, done } = actions;
   return <div className={"dl-list dl-" + mode}>
     <div className="dl-row dl-labels"><span>Deal{mode !== "client" && " / Client"}</span>
       <span>Value</span><span>Stage</span><span>{mode === "due" ? "Due" : "Next date"}</span></div>
@@ -106,13 +135,7 @@ export function DealList({ rows, actions, mode = "pipeline" }: {
           {mode !== "client" && <button title={"Open " + client} onClick={() => openClient(d.client)}>{client}</button>}
         </div>
         <span className="dl-value">{amount(d)}</span>
-        <label className="dl-stage" data-stage={d.stage}>
-          <i className="diamond" />{title(d.stage)}<span aria-hidden="true" />
-          <select aria-label={"Stage for " + d.title} value={d.stage} disabled={busy}
-            onChange={e => move(d, e.target.value as Stage)}>
-            {stages.map(s => <option value={s} key={s}>{title(s)}</option>)}
-          </select>
-        </label>
+        <StagePicker key={d.stage} deal={d} actions={actions} />
         <div className="dl-dates">
           {visible.map(({ label, day }) =>
             <button key={label} className={"dl-when" + (day < today ? " late" : day === today ? " today" : "")}
