@@ -263,7 +263,7 @@ function pair(rows: BankRow[], existing: Saved[], found: Map<number, Match>) {
     owner.set(saved, row)
     const { source, ...match } = saved
     const differentIds = source?.startsWith('bank:') && row.source.startsWith('bank:') && source !== row.source
-    const sameName = !saved.party || similar(names.get(saved)!, shop(row.item.party))
+    const sameName = source === row.source || !saved.party || similar(names.get(saved)!, shop(row.item.party))
     found.set(row.record, { match, exact: key(match) === key(row.item) && sameName && !differentIds })
   }
   function reserve(lookup: (candidate: typeof candidates[number]) => string, preferShop = false) {

@@ -114,6 +114,19 @@ test('equal payments to different shops need review while a longer bank name sti
   assert.equal(money(home, { command: 'totals' })[0]?.spending, '46.36')
 })
 
+test('renaming a payee preserves the same bank row without auto-skipping a reused ID on another day', t => {
+  const home = fixture(t)
+  const csv = 'Date,Amount,Currency,Payee,Transaction ID\n2027-02-01,-10,EUR,AMZN MKTP DE,\n2027-02-01,-20,EUR,AMZN MKTP DE,123'
+  const input = { command: 'import', positive: 'in', csv } as const
+  money(home, input)
+  for (const { id, version } of money(home, { command: 'list' }))
+    money(home, { command: 'edit', id, version, party: 'Amazon' })
+  assert.deepEqual(money(home, input), { imported: 0, duplicates: 2 })
+  const next = money(home, { command: 'preview', positive: 'in', csv: csv.replaceAll('02-01', '02-02') })
+  assert.ok('rows' in next)
+  assert.deepEqual(next.pending, [2, 3])
+})
+
 test('equal purchases delayed by one to three days can move to another saved match', t => {
   const home = fixture(t)
   const day = (n: number) => '2027-02-' + String(n).padStart(2, '0')
