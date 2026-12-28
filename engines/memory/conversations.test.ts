@@ -1923,7 +1923,8 @@ replay('business diary surviving labels and exam', 16, async (t, check) => {
   s => includes('Ontvangen van', '450', '06-28')(s) && !s.includes('Payments'))
   for (const offers of [[], [commission, channel, 'Strategy call: €150 per call.', 'Price: course 249.', '3-call package 400.']]) {
     both(check, '44 product list ' + offers.length, await exam('what are all my prices?', '', [], 'all',
-      { offers }, { subject: 'prices' }, 'PRICE'), s => includes('150', '400', '249')(s) && !/Commission|sponsors|175|1200/.test(s))
+      { offers }, { subject: 'prices' }, 'PRICE'), s => includes('150', '400', '249')(s) && !/Commission|sponsors|1200/.test(s) &&
+        (!s.includes('175') || /150[^\n]*175 from 2027-09-01/.test(s) && s.match(/175/g)?.length === 1))
   }
 })
 
@@ -3732,4 +3733,158 @@ replay('Amara first sale and selected estimate', 7, async (t, check) => {
   await other.send('2027-09-30', unrelated, k => [pay(unrelated, k[0]!.id)], labels)
   check('a shared currency and one common word cannot settle a different debt',
     other.memory.facts().some(f => f.kind === 'unpaid') && other.memory.suggestions()[0]?.action === 'add')
+})
+
+const examDay = '2027-10-04'
+replay('Amara paired refunds and short names', 9, async (t, check) => {
+  const { send, accept } = trial(t)
+  const party = { scope: 'party', language: 'en' }
+  const lookup = (question: string, operation: string, pick: (f: Known) => boolean, refund = false, language = 'en', subject = '') => {
+    const labels = { ...party, language, operation: 'recall', request: question, subject, matches: [] as string[] }
+    return send(examDay, question, k => {
+      // Both calls picked both sides on 101 and 105. The short-name
+      // questions had picks only on the reply call.
+      if (refund || question.includes('greenwich')) labels.matches = k.filter(pick).map(f => f.id)
+      return []
+    }, labels,
+      k => marker(operation, subject, 'party', { language, refund, matches: k.filter(pick).map(f => f.id) }), 'exam')
+  }
+  const hannah = 'Hannah Brooks booked 6 seats at 45, 270, paid today'
+  await send('2027-09-21', hannah, [fact(hannah, '', 'Hannah Brooks', 'sale', 'today',
+    { quantity: '6', unit_price: '45', total: '270', action: 'new', about: amaraIncome })], party)
+  await send('2027-09-24', seat, [samSeat()], { ...party, operation: 'income', subject: 'Sam Okafor' })
+  const dinner = 'Sam Okafor paid 280 EUR for the birthday dinner deposit'
+  await send('2027-09-24', dinner, [fact(dinner, '280', 'Sam Okafor', 'income', '',
+    { action: 'new', currency: 'EUR', about: amaraIncome })], party)
+  const edit = "sorry that's 280 GBP not EUR, typo on my side"
+  await send('2027-09-24', edit, k => [fact(edit.slice(6), '280', '', 'income', '',
+    { action: 'correction', currency: 'GBP', about: amaraIncome, replaces: k.find(f => f.text.includes('280'))!.id })],
+    { ...party, type: 'correction', operation: 'income' })
+  accept()
+  const paid = 'I paid Fatou Diallo 120 for Saturday'
+  await send('2027-09-25', paid, [fact(paid, '120', 'Fatou Diallo', 'expense', 'Saturday', { action: 'new' })],
+    { operation: 'expense', scope: 'all' })
+  const club = 'Greenwich Garden Club'
+  const lunch = 'Greenwich Garden Club confirmed the 9 Oct lunch. they paid 540 yesterday'
+  await send('2027-09-26', lunch, [fact(lunch.slice(0, 48), '', club, 'event', '9 Oct', { action: 'change', quantity: '30' }),
+    fact(lunch.slice(49), '540', club, 'income', 'yesterday', { action: 'new', about: amaraIncome })],
+    { ...party, operation: 'income', subject: club })
+  await send('2027-09-28', hannahReturn, [returnedSeat()], { ...party, operation: 'expense', subject: 'Hannah Brooks' })
+  const back = 'Fatou Diallo gave me back 20 she had left over, yesterday'
+  await send('2027-09-28', back, [fact(back, '20', 'Fatou Diallo', 'refund', 'yesterday',
+    { text: 'Fatou Diallo returned 20 left over to me.' })], { ...party, subject: 'Fatou Diallo' })
+  const next = 'Sam Okafor paid another 45 for a second seat'
+  await send('2027-10-01', next, [fact(next, '45', 'Sam Okafor', 'income', '', { action: 'new', about: amaraIncome })], party)
+  accept()
+  const balance = 'thanks Sam, great to see you at the birthday dinner! he paid 300 for the dinner balance'
+  const saved = await send('2027-10-02', balance, [fact(balance.slice(53), '300', 'Sam Okafor', 'income', '',
+    { action: 'new', about: amaraIncome, text: 'Sam Okafor paid 300 for the birthday dinner balance.' })],
+    { ...party, type: 'mixed', operation: 'income' })
+  check('89 mixed thanks without a needless person question', !saved.answer.includes('Which person'), saved)
+  accept()
+  both(check, '99 Q5', await lookup('what did sam pay for the birthday dinner, what currency', 'INCOME',
+    f => f.text.includes('birthday dinner')), s => includes('2027-09-24', '£280')(s) && !s.includes('45'))
+  both(check, '101 Q7', await lookup('did I pay fatou diallo anything? did she pay me back anything', 'EXPENSE',
+    f => f.person === 'Fatou Diallo', true), includes('2027-09-25', '120', '2027-09-27', '20 ('))
+  both(check, '105 Q11', await lookup('hannah brooks, what did she pay me and did I refund her anything', 'INCOME',
+    f => f.person === 'Hannah Brooks', true), includes('2027-09-21', '270', '2027-09-28', '45 ('))
+  both(check, '108 Q14', await lookup('did sam pay me 45 on friday the 24th, once or twice', 'INCOME',
+    f => f.person === 'Sam Okafor' && f.text.includes('09-24') && f.text.includes('45')),
+    s => includes('2027-09-24', '45')(s) && s.match(/•/g)?.length === 1 && !s.includes('280'))
+  both(check, '120 Q26 only the refund', await lookup("Fatou Diallo m'a-t-elle rendu de l'argent ? Combien et quand ?",
+    'INCOME', f => f.flow === 'refund', true, 'fr', 'Fatou Diallo'), s => includes('2027-09-27', '20 (')(s) && !s.includes('120'))
+  both(check, '128 Q34', await lookup('did greenwich pay a 30% deposit before the full 540?', 'INCOME',
+    f => f.person === club && f.flow === 'income'), s => includes('2027-09-25', '540', 'earlier payment')(s) && !s.includes('30%'))
+  both(check, 'actual date boundary stays ambiguous', await lookup('did greenwich pay 540 before September?', 'INCOME',
+    f => f.person === club && f.flow === 'income'), includes('Which dates'))
+  const another = 'Sam Ruiz paid 62'
+  await send(examDay, another, [fact(another, '62', 'Sam Ruiz', 'income', '', { action: 'new' })])
+  both(check, 'ambiguous first name', await lookup('what did sam pay?', 'INCOME', () => false), includes('Which person'))
+})
+
+replay('Amara menu terms and scheduled prices', 6, async (t, check) => {
+  const { page, send, accept } = trial(t)
+  const menu = 'Canape menu: 18 GBP per guest, min 20 guests.'
+  const dinner = 'Sit-down dinner: 42 per guest, min 30 guests.'
+  const deposit = 'Deposit 30% to confirm, rest after the event.'
+  const rule = 'I take orders from 15 guests now, not 20.'
+  const income = 'Catering events (30% deposit, rest after the event), cooking classes (seat price), blog affiliate payouts (monthly).'
+  page('business/catering/menus', ['Menus.', menu, dinner, deposit].join(' '))
+  page('business/finance/income', 'Income. ' + income + ' Mostly GBP, some EUR.')
+  page('business/classes', 'Cooking classes. class seat 45. Kitchen in Peckham, max 8 seats.')
+  const ask = (date: string, q: string, subject: string, offers: string[], pick = false) => send(date, q, [],
+    { type: q === 'class seat price' ? 'request' : 'question', operation: 'rate', scope: subject ? 'topic' : 'all',
+      language: 'en', request: q, subject: q.includes('november') ? 'class seat price' : '',
+      period: q.includes('this month') ? 'this month' : '' },
+    k => marker('PRICE', subject, subject ? 'topic' : 'all',
+      { language: 'en', offers, matches: pick ?
+        k.filter(f => f.kind === (subject === 'per guest' ? 'preference' : 'rate')).map(f => f.id) : [] }), 'prices')
+  const guest = 'what do I charge per guest this month?'
+  const menus = (s: string) => includes('18', 'min 20 guests', '42', 'min 30 guests')(s) && !s.includes('orders')
+  both(check, '6 per guest keeps both minimums', await ask('2027-09-20', guest, 'per guest', [menu]), menus)
+  const preference = fact(rule.slice(0, -1), '', '', 'preference', '', { key: 'minimum order', quantity: '15',
+    about: 'map:business/catering/menus' })
+  await send('2027-09-25', preference.quote, [preference], { scope: 'topic' })
+  accept()
+  page('business/catering/menus', ['Menus.', menu, dinner, deposit].join(' ') + '\n' + rule)
+  await send('2027-09-25', priceRise, [seatRate()], { scope: 'topic' })
+  accept()
+  both(check, '85 clean current price', await ask('2027-10-01', 'class seat price', 'class seat', [income]),
+    s => s.includes('45') && !/50|affiliate|30%/.test(s))
+  both(check, '92 per guest excludes rule note', await ask('2027-10-02', guest, 'per guest', [menu, rule], true), menus)
+  both(check, '112 Q18 now and from November', await ask(examDay,
+    "what's the class seat price now, and from november?", 'class seat', [], true),
+    s => /45[\s\S]*2027-11-01[^\n]*50/.test(s))
+  both(check, '113 Q19 whole sheet without raw notes', await ask(examDay, 'what are all my prices?', '', [menu, rule]),
+    s => menus(s) && includes('30%', '45 (50 from 2027-11-01)')(s) && !/affiliate|Kitchen/.test(s))
+  both(check, 'November only', await ask('2027-11-01', 'class seat price', 'class seat', [], true),
+    s => s.includes('50') && !s.includes('45'))
+})
+
+replay('Amara French topic across languages', 3, async (t, check) => {
+  const { send, page, accept } = trial(t)
+  const about = 'map:business/finance/spending'
+  page('business/finance/spending', 'Spending. Ingredients from the wholesaler, kitchen rent, oven, delivery driver, photographer.')
+  const rent = 'rent paid 900'
+  await send('2027-09-21', rent, [fact(rent, '900', '', 'expense', '',
+    { action: 'new', text: 'I paid 900 for rent.', about })], { operation: 'expense', scope: 'topic', subject: 'rent' })
+  const photo = "avant-hier j'ai payé 75 à Ruth pour les photos du menu"
+  await send('2027-09-30', photo, [fact(photo, '75', '', 'expense', 'avant-hier',
+    { action: 'new', text: 'J’ai payé Ruth Ayo 75 pour les photos du menu.', about })],
+    { operation: 'expense', scope: 'party', language: 'fr' })
+  accept()
+  // Unrelated short pages and episodes fill the same bounded context as the exam.
+  for (let i = 0; i < 22; i++) page('work/notes-' + i, 'Team notes. '.repeat(21))
+  const q = "Quand est-ce que j'ai payé le loyer, et combien ?"
+  const labels = { operation: 'expense', scope: 'topic', language: 'fr', request: q }
+  let visible = false
+  const ask = (pick: boolean) => send(examDay, q, [], labels, k => {
+    const id = k.find(f => f.text.includes('900'))?.id
+    visible = !!id
+    return marker('EXPENSE', 'loyer', 'topic', { language: 'fr', matches: pick && id ? [id] : [] })
+  }, 'exam')
+  const original = await ask(false)
+  check('119 Q25 rent available for translation', visible)
+  both(check, '119 empty picks preserve actual descriptions', original,
+    s => includes('2027-09-21', '900', 'rent')(s) && !/loyer[^\n]*75/i.test(s))
+  both(check, '119 selected translation', await ask(true),
+    s => includes('2027-09-21', 'loyer', '900')(s) && !s.includes('75'))
+})
+
+replay('Amara draft about a balance', 2, async (t, check) => {
+  const { send, accept } = trial(t)
+  const name = 'Easter & Co Events'
+  const paid = 'Easter & Co paid the remaining 1,260 today'
+  await send('2027-09-27', paid, [fact(paid, '1260', name, 'income', 'today',
+    { action: 'new', text: name + ' paid the remaining 1,260 for the catering event.', about: amaraIncome })],
+    { operation: 'income', scope: 'party' }, 'OK', 'clients')
+  accept()
+  const request = 'draft a reminder to Lundi Hall about the balance'
+  const draft = (text: string) => send('2027-09-27', request, [], { type: 'request', operation: 'recall',
+    request, scope: 'party', subject: 'Lundi Hall', language: 'en' }, '[DRAFT]' + text, 'writing')
+  const status = 'Easter & Co Events paid the remaining 1,260 today for the Lundi Hall event, so there’s no outstanding balance to chase.'
+  both(check, '57 unrelated payment status', await draft(status),
+    s => includes('Lundi Hall', 'balance', '?')(s) && !/Easter|1,260/.test(s))
+  const good = 'Hello Lundi Hall, could you confirm the remaining balance? Thank you.'
+  both(check, '57 preserve a usable draft', await draft(good), s => s === good)
 })

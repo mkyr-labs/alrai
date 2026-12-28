@@ -4,6 +4,7 @@ import type { Fact } from './types.ts'
 export const locales = ['en', 'de', 'fr', 'es', 'it', 'pt', 'nl']
 const calendarWords = (text: string) => text.toLowerCase().match(/[\p{L}\d]+/gu)?.join(' ') ?? ''
 const relative = new Map<string, { unit: Intl.RelativeTimeFormatUnit, delta: number }>()
+const present = new Set<string>()
 const dayLabels = new Set<string>()
 const shortMonths = new Map<string, number>()
 const months = new Map<string, number>(), weekdays = new Map<string, number>()
@@ -37,6 +38,7 @@ for (const locale of locales) {
   const day = new Intl.DateTimeFormat(locale, { weekday: 'long' })
   for (let i = 0; i < 7; i++) weekdays.set(day.format(new Date(2024, 0, 7 + i)).toLowerCase(), i)
   const formatRelative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
+  for (const unit of ['second', 'day'] as const) present.add(calendarWords(formatRelative.format(0, unit)))
   for (const unit of ['day', 'week', 'quarter', 'month', 'year'] as const) {
     for (const delta of unit === 'day' ? [0, -1, 1, -2] : [0, -1, 1]) {
       const label = formatRelative.format(delta, unit)
@@ -144,6 +146,11 @@ export function lookupText(text: string, descriptions: string[], subject = '') {
   })
 }
 
+export function asksForPresent(text: string) {
+  const phrase = ' ' + calendarWords(text) + ' '
+  return [...present].some(word => phrase.includes(' ' + word + ' '))
+}
+
 export function period(text: string, at: string, payment = false): Period | undefined {
   const range = interval(text, at, payment)
   if (range?.from && /\b(?:so far|to date|bisher)\b/i.test(text) && range.until > localDay(at)) {
@@ -243,14 +250,17 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
     wholeMonth ??= { from: calendar(target, month, 1), until: calendar(target, month + 1, 0) }
   }
   if (wholeMonth) return wholeMonth
-  const ordinal = lower.match(/\b(?:on|from)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/) ??
-    lower.match(/^(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\s*[.?!,]?\s*$/)
+  const weekday = words.map(w => weekdays.get(w)).find(d => d !== undefined)
+  const namedDay = payment && weekday !== undefined && lower.match(/(\p{L}+)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/u)
+  const ordinal = namedDay && weekdays.get(namedDay[1]!) === weekday ? namedDay[2] :
+    lower.match(/\b(?:on|from)\s+(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\b/)?.[1] ??
+    lower.match(/^(?:the\s+)?(\d{1,2})(?:st|nd|rd|th)\s*[.?!,]?\s*$/)?.[1]
   if (ordinal) {
-    const day = Number(ordinal[1])
+    const day = Number(ordinal)
     const target = new Date(y, m - Number(payment && day > today.getDate()), 1)
+    if (payment && weekday !== undefined && new Date(target.getFullYear(), target.getMonth(), day).getDay() !== weekday) return one('')
     return exact(target.getFullYear(), target.getMonth(), day)
   }
-  const weekday = words.map(w => weekdays.get(w)).find(d => d !== undefined)
   if (payment && weekday !== undefined) {
     let offset = (today.getDay() - weekday + 7) % 7
     if (/\b(next|nächsten)\b/i.test(text)) offset -= 7

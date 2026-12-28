@@ -1,9 +1,9 @@
 import { id, localDay, now, terms } from '@alrai/kit'
 import { selectedProvider, type Provider } from '@alrai/ai'
-import { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, itemWords, lookupText, Memory, needsDirection, period, possibleTotal, quoted, traceTurn, unknownPrice, verifyAmount, withoutParty,
+import { answerFromMemory, asksForPresent, currencies, currencyFor, currencyReply, financeNotice, itemWords, lookupText, Memory, needsDirection, period, possibleTotal, quoted, sameAmount, traceTurn, unknownPrice, verifyAmount, withoutParty,
   type Context, type Notes, type Query, type Turn } from '@alrai/memory'
 import { extract, sensitive } from './notes.ts'
-import { forChat, safeReply } from './replies.ts'
+import { forChat, paymentDraft, safeReply } from './replies.ts'
 import { reply, type PluginTools } from './tools.ts'
 
 const unconfirmed = 'I can’t confirm that on your Map.'
@@ -26,7 +26,11 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
   const referenced = requested && recent.slice(-3).some(t => quoted(t.user, requested))
   const contacts = [...new Set(facts.flatMap(f => f.person && (!payments || f.flow) ? [f.person] : []))]
     .sort((a, b) => b.length - a.length)
-  const candidates = contacts.filter(name => name.split(' ').some(w => w.length >= 4 && quoted(question, w)))
+  const candidates = contacts.filter(name => name.split(' ').some((w, index) =>
+    (w.length >= 4 || payments && query.scope === 'party' && !index && w.length >= 3) && quoted(question, w)))
+  if (payments && query.scope === 'party' && requested && quoted(question, requested) &&
+      candidates.filter(name => name.toLowerCase().startsWith(requested.toLowerCase() + ' ')).length > 1 &&
+      !candidates.some(name => quoted(question, name))) return 'Which person or company do you mean?'
   const explicit = requested && quoted(question, requested) && (itemWords(requested).length > 1 ||
     facts.some(f => f.person && quoted(f.text, requested) && quoted(f.text, f.person))) ? requested : undefined
   const contact = explicit && itemWords(explicit).length > 1 ? explicit :
@@ -57,6 +61,17 @@ function prepareQuery(query: Query, facts: Context['facts'], recent: { user: str
   if (calendar !== item && !range) query.period = ''
   const phrase = payments && query.period
   const verified = phrase && quoted(item, phrase) ? period(phrase, at, true) : undefined
+  // A comparison with a known receipt can say "before" without
+  // specifying a date. Keep real date boundaries ambiguous.
+  if (payments && party && !phrase && range?.from === '' && query.matches?.length === 1 &&
+      /\bbefore\b/i.test(item) && !period(item.replace(/\bbefore\b/i, ''), at, true)) {
+    const anchor = facts.find(f => f.id === query.matches![0] && f.kind === 'payment' && f.flow === query.operation &&
+      f.person === party && sameAmount(f, item))
+    if (anchor) {
+      query.until = localDay(anchor.validFrom)
+      return
+    }
+  }
   // A normalized model label (e.g. "Q1 2027") may not be a verbatim
   // substring. A complete period in the member's question is sufficient.
   if (payments && (range?.from === '' || !range && phrase && calendar === item && !verified?.from)) return 'Which dates should I use?'
@@ -149,9 +164,12 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   // A selected receipt's date or hyphenated product size is not
   // evidence that the member is reporting another payment.
   const digits = unclassified?.replace(/\b\d+[-‑]\p{L}+/gu, '').match(/\d+/g)
-  const day = unclassified && command?.matches?.length && digits?.length === 1 && !currencies(unclassified).length
+  const day = unclassified && command?.matches?.length && digits?.length && !currencies(unclassified).length
     ? period(unclassified, at, true)?.from : undefined
-  const statedDay = day && Number(day.slice(-2)) === Number(digits?.[0])
+  const statedDay = day && (digits?.length === 1 && Number(day.slice(-2)) === Number(digits[0]) ||
+    digits?.length === 2 && digits.some(n => Number(day.slice(-2)) === Number(n)) &&
+    context.facts.some(f => command?.matches?.includes(f.id) && f.kind === 'payment' &&
+      day === localDay(f.validFrom) && sameAmount(f, message)))
   const statement = unclassified && digits?.length && !statedDay && (!/[?？]/.test(message) ||
     currencies(unclassified).length > 0 && /[,.;!]\s+[^?？]+[?？]/.test(unclassified))
   const lookup = statement ? undefined : command
@@ -162,11 +180,20 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const pages = lookup?.operation === 'rate' || checkFigure ? memory.pricePages(map, period(withoutParty(message, lookup?.subject), at)?.until) : []
   let answer = privateTurn ? 'Please keep passwords, keys and card numbers private.' :
     marker === '[STATUS]' ? approval(memory, context.facts, message) : safeReply(draft.replace(/\s*\[(?:SOCIAL|DRAFT)\]\s*/g, ''), prose ? 'draft' : 'reply')
+  if (!privateTurn && marker.startsWith('[DRAFT]')) answer = paymentDraft(message, answer, facts)
   let lookupIds: string[] | undefined
   if (statement) answer = 'Understood.'
   else if (lookup) {
     const clarification = prepareQuery(lookup, facts, recent, at)
     const result = clarification ? undefined : answerFromMemory(lookup, versions, at, message, currency, pages, memory.openPayments())
+    if (result && lookup.operation === 'rate' && lookup.from && lookup.from > today && asksForPresent(message)) {
+      const current = answerFromMemory({ ...lookup, from: undefined, until: undefined, matches: [] },
+        versions, at, message, currency, memory.pricePages(map, today))
+      if (current && current.answer !== result.answer) {
+        result.answer = today + ' — ' + current.answer + '\n' + lookup.from + ' — ' + result.answer
+        result.ids.push(...current.ids)
+      }
+    }
     lookupIds = result?.ids
     answer = clarification ?? result?.answer ?? financeNotice
     const known = new Set(context.facts.map(f => f.id))
@@ -202,9 +229,12 @@ export async function chat(memory: Memory, message: string, session?: string, pr
       notes.query?.operation === 'remember') delete notes.query
   const query = notes.query
   if (query && lookup && (!notes.facts.length || query.request === message)) {
+    const fallback = lookup.scope === 'topic' && !lookup.matches?.length && query.operation === lookup.operation &&
+      query.scope === 'topic' && query.matches?.length ? query.matches : undefined
     query.operation = lookup.operation
     if (lookup.scope || lookup.subject || lookup.matches) Object.assign(query, lookup)
     else if (lookup.from || lookup.until) query.period = lookup.period
+    if (fallback) query.matches = fallback
   }
   if (query?.operation === 'status' || marker === '[STATUS]') {
     // The extraction classifier sometimes mistakes a business status

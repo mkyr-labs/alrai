@@ -19,8 +19,8 @@ export { turns, sessions } from './sessions.ts'
 export { continuesReceipt, ground, quoted, statedAmount } from './details.ts'
 export { itemWords } from './items.ts'
 export { hasSchedule } from './statements.ts'
-export { answerFromMemory, currencies, currencyFor, currencyReply, display, financeNotice, measureText, minor, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
-export { period, lookupText, dayReply, addedDay } from './dates.ts'
+export { answerFromMemory, currencies, currencyFor, currencyReply, display, financeNotice, measureText, minor, possibleTotal, sameAmount, unknownPrice, verifyAmount, withoutParty } from './money.ts'
+export { period, asksForPresent, lookupText, dayReply, addedDay } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
 
@@ -195,22 +195,25 @@ export class Memory {
   pricePages(map: Page[], day = localDay(now(this.home))) {
     // Approved dated lines are for the member to read. The new price
     // has its own typed record. Use only its predecessor before the date.
-    const dated = this.db.prepare(`SELECT s.about,s.beforeText,s.afterText,f.validFrom FROM suggestions s
+    const dated = this.db.prepare(`SELECT s.fact,s.about,s.beforeText,s.afterText,f.validFrom FROM suggestions s
       JOIN facts f ON f.id=s.fact WHERE f.kind='rate' AND f.validFrom>f.created
       AND s.status='accepted' AND s.action='change' AND s.afterText<>f.text`).all()
     const changes = this.suggestions().filter(s => s.action === 'change' && s.beforeText)
     return map.map(page => {
       let text = page.text
+      const scheduled = new Map<string, string>()
       for (const row of dated) {
         const old = String(row.afterText)
         if (page.address === row.about && matchStatement(text, [old])) {
-          text = substitute(text, old, (day || localDay(now(this.home))) < localDay(String(row.validFrom)) ? String(row.beforeText) : '')
+          const before = (day || localDay(now(this.home))) < localDay(String(row.validFrom)) ? String(row.beforeText) : ''
+          if (before) scheduled.set(before, String(row.fact))
+          text = substitute(text, old, before)
         }
       }
       for (const s of changes) {
         if (page.address === s.about && matchStatement(text, [s.beforeText])) text = substitute(text, s.beforeText, '')
       }
-      return { ...page, text }
+      return { ...page, text, scheduled }
     })
   }
 

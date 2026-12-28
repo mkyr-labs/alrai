@@ -97,6 +97,7 @@ export const unknownPrice = 'I don’t have a confirmed price for that.'
 
 const translations = {
   de: {
+    choose: 'Welche Zahlung meinst du?',
     pending: 'Freigabe ausstehend',
     waiting: 'warten noch auf deine Antwort.',
     heading: 'Gespeicherte Zahlungen', none: 'Keine passenden Zahlungen gefunden.', unknown: 'Währung unbekannt',
@@ -105,6 +106,7 @@ const translations = {
     price: 'Dafür habe ich keinen bestätigten Preis.'
   },
   es: {
+    choose: '¿A qué pago te refieres?',
     pending: 'Pendiente de aprobación',
     waiting: 'más pendientes de tu respuesta.',
     heading: 'Pagos que recuerdo', none: 'No recuerdo ningún pago que coincida.', unknown: 'moneda desconocida',
@@ -113,6 +115,7 @@ const translations = {
     price: 'No tengo un precio confirmado.'
   },
   nl: {
+    choose: 'Welke betaling bedoel je?',
     pending: 'Wacht op goedkeuring',
     waiting: 'wachten nog op je antwoord.',
     heading: 'Betalingen die ik onthouden heb', none: 'Ik heb geen bijpassende betalingen gevonden.', unknown: 'valuta onbekend',
@@ -121,6 +124,7 @@ const translations = {
     price: 'Ik heb daar geen bevestigde prijs voor.'
   },
   fr: {
+    choose: 'De quel paiement s’agit-il ?',
     pending: 'En attente d’approbation',
     waiting: 'en attente de ta réponse.',
     heading: 'Paiements mémorisés', none: 'Aucun paiement correspondant.', unknown: 'devise inconnue',
@@ -129,6 +133,7 @@ const translations = {
     price: 'Je n’ai pas de tarif confirmé.'
   },
   pt: {
+    choose: 'A que pagamento te referes?',
     pending: 'Aguardando aprovação',
     waiting: 'a aguardar a tua resposta.',
     heading: 'Pagamentos registados', none: 'Nenhum pagamento correspondente.', unknown: 'moeda desconhecida',
@@ -337,7 +342,8 @@ export function priceChange(body: string, item: Observation) {
 
 // A page can mix products, rates, appointments and receipts in one
 // paragraph. Only complete, independently verified statements qualify.
-function mapPrices(pages: Context['pages'], versions: Fact[], overview = false, offers: string[] = []) {
+type PricePage = Context['pages'][number] & { scheduled?: Map<string, string> }
+function mapPrices(pages: PricePage[], versions: Fact[], overview = false, offers: string[] = []) {
   const recorded = new Set(versions.flatMap(f => statements(f.text)
     .filter(p => f.kind !== 'rate' || sameAmount(f, p.source) || f.validFrom > f.created && /^\d/.test(p.source))
     .map(p => p.source)))
@@ -345,16 +351,29 @@ function mapPrices(pages: Context['pages'], versions: Fact[], overview = false, 
   const picked = new Set(offers.map(line => line.trim().replace(/[.!;]$/, '')))
   return pages.flatMap(page => {
     const sheet = ratePages.has(page.address) || /(?:^|[:/])(?:prices|products|offers)(?:\/|$)/.test(page.address)
-    return statements(page.text).flatMap(({ source, line }) => {
+    const parts = statements(page.text)
+    // Handwritten menus can name the currency on just the first price.
+    // Require adjoining, labelled services with the same billing basis.
+    const grouped = new Set<string>()
+    const anchors = new Map<string, string>()
+    for (const { source, line } of parts) {
+      if (recorded.has(source) || !/^[^:\d]+:\s*(?:[£€$]|[A-Z]{3}\s*)?\d/.test(source)) continue
+      const unit = basis(source, { operation: 'rate' })
+      if (unit && anchors.get(line) === unit) grouped.add(line)
+      if (unit && !figures(source).next().done) anchors.set(line, unit)
+    }
+    return parts.flatMap(({ source, line }) => {
       if (recorded.has(source)) return []
       const selected = picked.has(source.replace(/[.!;]$/, ''))
       const bare = plainOffer(source)
       const own = source.includes(': ') && bare?.name.toLowerCase() === label(page.address).split(' → ').at(-1)?.toLowerCase()
-      if (!selected && overview && !sheet && !own) return []
+      const menu = grouped.has(line) && (source.includes(': ') && basis(source, { operation: 'rate' }) === anchors.get(line) ||
+        /^\D+\d+(?:[.,]\d+)?\s*%/.test(source))
+      if (!selected && overview && !sheet && !own && !menu) return []
       // A trailing abbreviated qualifier can look like a sentence break.
       const whole = overview && line.trim().startsWith(source) && /,\s*\p{L}{1,4}\.$/u.test(source)
-      const entry = { text: whole ? line.trim() : source, about: page.address, selected }
-      if (!figures(source).next().done || /\d/.test(source) && duration(source)) return [entry]
+      const entry = { text: whole ? line.trim() : source, about: page.address, selected, menu, next: page.scheduled?.get(source) }
+      if (menu || !figures(source).next().done || numbers(source).some(n => !n.unit) && duration(source)) return [entry]
       if (bare && (sheet || selected || own || source.includes(': ') && !overview)) return [entry]
       // An offer can describe a billing basis without quoting a figure.
       // A selected page introduction alone is not a service or a price.
@@ -395,7 +414,7 @@ function plainOffer(line: string) {
   if (!match || !/\p{L}/u.test(match[1]!) || /[£€$]/.test(match[1]!)) return
   const name = match[1]!.split(/:\s+/).at(-1)!.trim()
   const amount = minor(match[2]!)
-  if (!amount || !/\p{L}/u.test(name) || /\d{4}-\d\d-\d\d/.test(name)) return
+  if (!amount || !/\p{L}/u.test(name) || /\d{4}-\d\d-\d\d|\d.*[,;]/.test(name)) return
   return { name, amount }
 }
 
@@ -425,7 +444,7 @@ function offerLabel(line: string, query: Query) {
   return subject + ' — ' + price + basis(part, query) + (terms ? ', ' + terms : '')
 }
 
-function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>, message: string, currency: string) {
+function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>, message: string, currency: string, future: Fact[]) {
   const rates = facts.filter(f => f.kind === 'rate' && f.amount)
   // Only fold a handwritten price into a fact when the same page,
   // property, unit and amount identify it. Equal prices alone are common.
@@ -435,12 +454,13 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
       duration(l.text) === duration(f.text) && property.length && property.every(w => terms(l.text).includes(w)))
     const link = matches.length === 1 ? matches[0] : undefined
     const unit = link && currencies(link.text)[0]
-    return { ...rateLabel(f, query, unit || currency), id: f.id, person: f.person, link }
+    return { ...rateLabel(f, query, unit || currency), id: f.id, person: f.person, link, next: f.replacedBy ?? link?.next }
   })
   const entries = [
     ...typed,
     ...lines.filter(l => !typed.some(t => t.link === l))
-      .map(link => ({ text: link.text, answer: offerLabel(link.text, query), id: '', person: '', link }))
+      .map(link => ({ text: link.text, answer: link.menu ? link.text : offerLabel(link.text, query),
+        id: '', person: '', link, next: link.next }))
   ]
   const party = query.scope === 'party' && query.subject
   const unit = query.unit ?? duration(message)
@@ -449,14 +469,21 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
   const matched = entries.filter(e => e.id && query.matches?.includes(e.id))
   const result = (selected: typeof entries) => {
     if (!selected.length) return { answer: translation(query)?.price ?? unknownPrice, ids: [] }
-    const text = [...new Set(selected.map(e => e.answer))].join('\n')
+    const ids = selected.flatMap(e => e.id ? [e.id] : [])
+    const text = [...new Set(selected.map(e => {
+      if (query.scope !== 'all' || query.from || !e.next) return e.answer
+      const next = future.find(f => f.id === e.next)
+      if (!next?.amount) return e.answer
+      ids.push(next.id)
+      return e.answer + ' (' + display(next.amount, next.currency || currency) + ' from ' + localDay(next.validFrom) + ')'
+    }))].join('\n')
     const title = query.language === 'de' ? (selected.length > 1 ? 'Preise' : 'Preis') + ' — ' : ''
-    return { answer: title + text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
+    return { answer: title + text, ids }
   }
   const compatible = (entry: typeof entries[number]) => !unit || (duration(entry.text) ?? unit) === unit
   if (query.scope !== 'all' && matched.length === 1) return result(matched.filter(compatible))
   const chosen = entries.filter(e => e.link?.selected)
-  if (query.scope === 'topic' && chosen.length === 1) return result(chosen.filter(compatible))
+  if (query.scope === 'topic' && chosen.length === 1 && !basis(query.subject ?? '', query)) return result(chosen.filter(compatible))
   if (/\b(?:should|could) I (?:charge|price)\b/i.test(message)) {
     return { answer: 'What’s included, how long will it take and what would you like to earn per hour?', ids: [] }
   }
@@ -492,14 +519,14 @@ export function orderTerms(f: Pick<Fact, 'text' | 'amount'>) {
 }
 
 export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string,
-  pages: Context['pages'] = [], open: Receipt[] = []) {
+  pages: PricePage[] = [], open: Receipt[] = []) {
   const facts = selectVersions(versions, at, query.until || query.from)
   if (query.operation === 'rate') {
-    const current = prices(query, facts, mapPrices(pages, versions, query.scope === 'all', query.offers), message, currency)
+    const future = versions.filter(f => f.kind === 'rate' && f.amount && f.validFrom > at && !f.validUntil)
+    const current = prices(query, facts, mapPrices(pages, versions, query.scope === 'all', query.offers), message, currency, future)
     if (query.scope === 'party' && query.subject && !query.from && current.answer !== unknownPrice) {
-      const future = versions.filter(f => f.kind === 'rate' && f.amount && f.validFrom > at && !f.validUntil &&
-        f.person?.toLowerCase() === query.subject!.toLowerCase())
       for (const f of future) {
+        if (f.person?.toLowerCase() !== query.subject.toLowerCase()) continue
         current.answer += '\n' + localDay(f.validFrom) + ' — ' + rateLabel(f, query, currency).answer
         current.ids.push(f.id)
       }
@@ -554,7 +581,12 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const dated = transfers.filter(f => inPeriod(f) || settled.has(f.id))
   const refunds = query.refund ?? refundWord.test(message)
   const earnings = query.operation === 'income' && !topic && query.scope !== 'party' && !subject
-  const included = (f: Receipt) => refunds ? isRefund(f) :
+  // The return flag alone requests only refunds. A pair of verified
+  // picks for the same party also requests the original transaction.
+  const paired = refunds && query.scope === 'party' && dated.some(f => matches.has(f.id) && party(f) &&
+    isRefund(f) && (f.flow === 'refund' ? query.operation === 'expense' : query.operation === 'income'))
+  const included = (f: Receipt & { id?: string }) => refunds ? isRefund(f) ||
+    !!(paired && f.id && matches.has(f.id) && party(f) && f.flow === query.operation) :
     !((earnings || query.refund === false) && isRefund(f)) &&
     (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund')
   const direction = dated.filter(included)
@@ -563,6 +595,8 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   // Use direct evidence for named items even when a classifier missed
   // the ID. A session's ranking must never decide whether a receipt exists.
   const words = itemWords(message, [topic ? '' : subject, query.period].join(' ')).filter(w => !period(w, at)?.from)
+  const subjectWords = itemWords(subject || '')
+  const wordsFor = translation(query)
   const previous = new Map(versions.filter(f => f.replacedBy && f.flow).map(f => [f.replacedBy, f]))
   const score = (f: Fact) => {
     // Keep an item's identity across a correction, never its old amount.
@@ -570,10 +604,11 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     for (let old = previous.get(f.id); old; old = previous.get(old.id)) {
       for (const word of itemWords(old.text)) description.add(word)
     }
-    return words.filter(w => description.has(w)).length
+    // Sharing a translated payment verb is not evidence for the item.
+    const wanted = topic && wordsFor && subjectWords.length ? subjectWords : words
+    return wanted.filter(w => description.has(w)).length
   }
   const requested = topic && query.subject ? numbers(query.subject).filter(n => !n.unit) : []
-  const subjectWords = itemWords(subject || '')
   // Orders may abbreviate a product. Check its unit price and item
   // before grouping it with another receipt that names the full product.
   const orderPrices = new Set(topic && !requested.length && subjectWords.length > 1 ?
@@ -611,20 +646,26 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const item = withoutParty(message, query.scope === 'party' ? query.subject : '')
   const named = narrow && lookupText(item, versions.filter(f => f.flow).map(f => f.text)) !== item
   // A party lookup can identify one receipt by its amount. Require the
-  // member's figure and a single matching pick, never an ID alone.
-  const picked = ids.length === 1 && ids[0]
-  const specific = query.scope === 'party' && picked && candidates.includes(picked) &&
+  // member's figure. A pending and approved receipt can both match
+  // the same amount, without including the day's other payments.
+  const picked = ids[0]
+  const specific = query.scope === 'party' && picked && ids.every(f => f.amount === picked.amount && candidates.includes(f)) &&
     numbers(item.replace(query.period || '', '')).some(n => n.amount === picked.amount?.replace(/^-/, ''))
   // A picked same-party receipt can describe the item in another
   // language. Keep it alongside direct matches, even with no shared words.
   const relevant = candidates.filter((f, i) => best && scores[i] === best || matches.has(f.id))
-  const items = specific ? ids : topic ? (ids.length ? ids : direct) : narrow && (direct.length || named) ? relevant : candidates
+  // With no translated pick, ask once using the actual dated receipts.
+  // Never label an unrelated amount with the member's search term.
+  const clarify = wordsFor && topic && subjectWords.length && !best && !ids.length && !requested.length &&
+    !refunds && !query.total && candidates.length > 0 && candidates.length <= 12
+  const before = specific && query.until && !query.from
+  const items = clarify || before ? candidates : specific ? ids : topic ? (ids.length ? ids : direct) :
+    narrow && (direct.length || named) ? relevant : candidates
   const overview = earnings && !refunds && query.from && query.until && query.from !== query.until
   const signature = (f: Fact) => [localDay(f.validFrom), f.flow, f.currency, f.amount, f.person].join('|')
   const counts = new Map<string, number>()
   for (const f of items) counts.set(signature(f), (counts.get(signature(f)) ?? 0) + 1)
-  const wordsFor = translation(query)
-  const lines = items.length ?
+  const lines = clarify && wordsFor ? [wordsFor.choose] : items.length ?
     [wordsFor?.heading ?? (overview && items.length ? 'Incoming payments' : 'Payments I remember')] :
     [wordsFor?.none ?? 'I don’t remember any matching payments.']
   for (const f of items) {
@@ -636,7 +677,7 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     const action = f.flow === 'refund' ? 'Refund from' : f.amount!.startsWith('-') ? 'Refund to' :
       f.flow === 'income' ? 'From' : 'To'
     const person = f.person || (query.scope === 'party' && query.subject)
-    const showItem = counts.get(signature(f))! > 1
+    const showItem = clarify || counts.get(signature(f))! > 1
     const order = orderTerms(f)
     const quantity = order ? ' (' + order.count + ' × ' + display(order.unit, code) +
       (order.discount ? ', −' + order.discount + '%' : order.fixed ? ', −' + display(order.fixed, code) : '') + ')' : ''
@@ -665,6 +706,7 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     const detail = line.includes(amount) ? line : amount + ' — ' + (refunds ? text : label || text)
     lines.push(bullet + day + ' — ' + detail + (line ? '' : quantity))
   }
+  if (before && !items.some(f => localDay(f.validFrom) < query.until!)) lines.push('I don’t remember an earlier payment.')
   const total = query.total ?? (/\b(?:totals?|sum)\b/i.test(message) ||
     !refunds && !subject && !topic && query.from && /\bhow much\b/i.test(message))
   const waiting = open.filter(f => inPeriod(f) && included(f) && (topic

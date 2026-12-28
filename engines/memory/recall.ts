@@ -108,6 +108,12 @@ export function recall(memory: Memory, question: string, budget: number, related
   const areas = new Set(matches.map(r => r.f.about))
   const priority = (p: Page) => 4 * overlap(label(p.address)) + overlap(p.text) + Number(areas.has(p.address))
   addPairs(matches, map.filter(priority).sort((a, b) => priority(b) - priority(a)))
+  // A translated item can share only a verb with other receipts on
+  // the same page. Give their IDs a chance before unrelated pages.
+  const paymentPages = new Set(matches.filter(r => r.f.flow).map(r => r.f.about))
+  const indirect = ranked.filter(r => !r.direct).sort((a, b) => b.rank - a.rank || b.used.localeCompare(a.used))
+  const sibling = (f: Fact) => f.kind === 'payment' && paymentPages.has(f.about)
+  for (const { f } of indirect) if (sibling(f)) addFact(f)
   // An overview may have no shared words with a hand-written page.
   // Give short, independent pages a chance before filling the budget
   // with indirect chat history and subjects already covered by facts.
@@ -126,7 +132,7 @@ export function recall(memory: Memory, question: string, budget: number, related
     if (result.episodes.length >= 5) break
   }
   // Leave search hits first, then use otherwise empty space for general planning questions.
-  addPairs(ranked.filter(r => !r.direct).sort((a, b) => b.rank - a.rank || b.used.localeCompare(a.used)),
+  addPairs(indirect.filter(r => !sibling(r.f)),
     map.filter(p => !priority(p) && p.text.trim() && !result.pages.some(page => page.address === p.address))
       .sort((a, b) => score(b.address) - score(a.address) || b.modified - a.modified))
   return result
