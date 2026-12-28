@@ -145,7 +145,7 @@
       }, "required": ["id", "version"]
     },
     "export": {
-      "description": "Save a local CSV of current deal IDs, client IDs, amounts, stages and dates.",
+      "description": "Save deals, clients and interactions as CSV files on this PC. These files contain contact details and notes.",
       "tool": true, "requiresApproval": true,
       "arguments": {}, "required": []
     },

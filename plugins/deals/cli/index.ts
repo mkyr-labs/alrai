@@ -99,7 +99,7 @@ export function runDeals(home: string, args: string[], json: boolean) {
   }
   if ('deals' in result && result.deals) return result.deals.map(d =>
     (d.followUp < result.today ? 'Overdue  ' : 'Today  ') + dealLine(d)).join('\n') || 'No follow-ups due.'
-  if ('file' in result) return 'Saved ' + result.count + (result.count === 1 ? ' deal' : ' deals') + ' to ' + result.file
+  if ('file' in result) return result.message
   if ('cancelled' in result) return 'Cancelled.'
   if ('version' in result) return (result.deletedAt ? 'Moved to trash  ' : '') + line(result)
   return JSON.stringify(result)

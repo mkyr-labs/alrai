@@ -35,7 +35,13 @@ alrai deals export
 
 Everything lives in `Documents/Alrai/deals/deals.sqlite` including contact details, the trash and pending requests. Set `ALRAI_HOME` to use another data home. Reads on an unused plugin create no files. The plugin never opens another plugin’s database or sends email.
 
-Each requested export saves a fresh `deals/deals-YYYY-MM-DD-<id>.csv` under the same home. It contains active deal and client IDs, stage, valueMinor, currency, delivery, payment and follow-up dates, the day the stage began, and creation and update timestamps. Import valueMinor as text for large amounts. Names, titles, contact fields and notes stay out of CSV files and assistant results.
+Each export creates a new `deals/export-YYYY-MM-DD-<id>/` folder under the same home. **These files contain contact details and notes.** Keep them private. Records in the trash are excluded.
+
+- `clients.csv` contains client names, types, email addresses, phone numbers and notes.
+- `deals.csv` contains titles, stages, amounts, currencies and key dates. Import valueMinor as text for large amounts.
+- `interactions.csv` contains timeline entries and their timestamps.
+
+The client ID links all three files. Commas, quotes and line breaks stay inside their fields. For spreadsheet safety, values starting with `=`, `+`, `-` or `@` get a leading apostrophe, including international phone numbers. The database keeps the original text.
 
 Use the local CLI for contact details. Keep its output private. Shell history may retain command arguments. Avoid putting contact details into chat, terminal logs or shared scripts.
 

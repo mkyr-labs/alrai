@@ -57,7 +57,7 @@ function execute(home: string, input: Input, cli: boolean) {
       }
       case 'pending': return store.pending()
       case 'cancel': store.take(input.id); return { cancelled: input.id }
-      case 'approve': return store.prepare(store.take(input.id).change).apply()
+      case 'approve': return store.approve(input.id)
       default: return store.prepare(input).apply()
     }
   })

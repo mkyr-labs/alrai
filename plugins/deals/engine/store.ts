@@ -1,10 +1,10 @@
-import { existsSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import {
   amount, clientFields, date, DealsError, matchName, pipeline, price, stage, text,
-  type Change, type Client, type ClientRow, type DealRow, type Entry, type Interaction, type Request,
+  type Change, type Client, type ClientRow, type Deal, type DealRow, type Entry, type Interaction, type Request,
 } from './fields.ts'
 
 const file = 'deals/deals.sqlite'
@@ -66,8 +66,19 @@ function checkVersion(row: Entry, version?: number) {
     throw new DealsError('This record changed. Read the latest version and try again.')
 }
 
-type Export = { file: string, count: number }
+const exportSummary = 'Save deals, clients and interactions as CSV files on this PC. These files contain contact details and notes.'
+type Export = { file: string, clientsFile: string, interactionsFile: string, count: number, message: string }
 type Plan = { change: Change, summary: string, apply: () => Entry | Export }
+
+function csv<T>(rows: T[], keys: (keyof T & string)[]) {
+  function cell(value: unknown) {
+    let s = String(value)
+    // Keep spreadsheet formulas inert, including in an interaction pasted from elsewhere.
+    if (/^\s*[=+@-]/u.test(s)) s = "'" + s
+    return /[",\r\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s
+  }
+  return [keys.join(','), ...rows.map(row => keys.map(k => cell(row[k])).join(','))].join('\r\n') + '\r\n'
+}
 
 class Store {
   private home
@@ -174,21 +185,31 @@ class Store {
   }
 
   private export() {
-    // IDs and structured deal fields only. Free text can contain contact details
-    // or spreadsheet formulas. Each request creates a fresh local snapshot.
-    const rows = this.deals()
-    const keys = ['id','client','stage','valueMinor','currency','deliverBy','paymentDue','followUp','stageSince','createdAt','updatedAt'] as const
-    const csv = [keys.join(','), ...rows.map(row => keys.map(k => row[k]).join(','))].join('\r\n') + '\r\n'
-    const file = 'deals/deals-' + this.today + '-' + id('') + '.csv'
-    save(pathIn(this.home, file), csv)
-    return { file, count: rows.length }
+    const clients = this.rows<Client>('SELECT * FROM clients WHERE deletedAt IS NULL ORDER BY rowid')
+    const deals = this.rows<Deal>('SELECT * FROM deals WHERE deletedAt IS NULL ORDER BY rowid')
+    const interactions = this.rows<Interaction>('SELECT * FROM interactions WHERE deletedAt IS NULL ORDER BY createdAt,rowid')
+    const folder = 'deals/export-' + this.today + '-' + id('')
+    const temp = pathIn(this.home, folder + '.tmp')
+    // Publish the three files together. Never replace an earlier export.
+    mkdirSync(temp)
+    try {
+      save(pathIn(temp, 'clients.csv'), csv(clients, ['id', 'name', 'kind', 'email', 'phone', 'notes', 'createdAt', 'updatedAt']))
+      save(pathIn(temp, 'deals.csv'), csv(deals, ['id', 'client', 'title', 'stage', 'valueMinor', 'currency',
+        'deliverBy', 'paymentDue', 'followUp', 'stageSince', 'createdAt', 'updatedAt']))
+      save(pathIn(temp, 'interactions.csv'), csv(interactions, ['id', 'client', 'note', 'createdAt', 'updatedAt']))
+      renameSync(temp, pathIn(this.home, folder))
+    } catch (error) {
+      rmSync(temp, { recursive: true, force: true })
+      throw error
+    }
+    return { file: folder + '/deals.csv', clientsFile: folder + '/clients.csv', interactionsFile: folder + '/interactions.csv',
+      count: deals.length, message: 'Saved CSV files to ' + folder + '. These files contain contact details and notes.' }
   }
 
   // Preview and execution use the same validated fields. Capture the selected
   // ID and version now, so a later approval cannot resolve a name differently.
   prepare(input: Change): Plan {
-    if (input.command === 'export') return { change: input,
-      summary: 'Save a local CSV of current deals, with IDs, stages, amounts and dates only.', apply: () => this.export() }
+    if (input.command === 'export') return { change: input, summary: exportSummary, apply: () => this.export() }
 
     if (input.command === 'client-add' || input.command === 'client-edit') {
       const before = input.command === 'client-edit' ? this.client(input.id) : undefined
@@ -266,11 +287,19 @@ class Store {
 
   propose(input: Change) {
     const { change, summary } = this.prepare(input)
-    const existing = this.pending().find(request => isDeepStrictEqual(request.change, change))
+    const existing = this.pending().find(request => request.summary === summary && isDeepStrictEqual(request.change, change))
     if (existing) return { id: existing.id, reused: true }
     const request = { id: id('r'), summary, change }
     this.db.prepare('INSERT INTO requests VALUES (?,?)').run(request.id, JSON.stringify(request))
     return { id: request.id }
+  }
+
+  approve(key: string) {
+    const request = this.take(key)
+    // A previous request for a deals-only CSV did not authorize exporting contacts.
+    if (request.change.command === 'export' && request.summary !== exportSummary)
+      throw new DealsError('The export now includes contact details. Cancel this request and review a new one.')
+    return this.prepare(request.change).apply()
   }
 
   take(key: string) {
