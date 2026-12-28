@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import { memoryDigest } from '@alrai/memory'
 import { labels, type Section } from '../sections.ts'
-import { hash, makePage, pageLinks, refreshLearned, type SavedLine } from './page.ts'
+import { hash, makePage, pageLinks, refreshLearned, updateToday, type SavedLine } from './page.ts'
 
 export type Settings = { version: number, time: string, sections: Section[] }
 export type Page = { day: string, markdown: string }
@@ -21,12 +21,35 @@ function pathFor(home: string, day: string, copy = '') {
   return pathIn(home, 'brief/' + day + '.md')
 }
 
+function loadPage(home: string, db: DatabaseSync | undefined, at: string, day: string) {
+  const path = pathFor(home, day)
+  const row = db?.prepare('SELECT * FROM history WHERE day=?').get(day)
+  let markdown = existsSync(path) ? readFileSync(path, 'utf8') : null
+  if (db && markdown && day === localDay(at) && row?.sources) {
+    const updated = updateToday(home, at, markdown, JSON.parse(String(row.sources)), pending(day, db).length)
+    if (updated) {
+      if (updated.markdown !== markdown) {
+        if (readFileSync(path, 'utf8') !== markdown) throw new Error('This brief changed. Open it again.')
+        save(path, updated.markdown)
+        markdown = updated.markdown
+      }
+      const sources = JSON.stringify(updated.sources)
+      if (sources !== row.sources) {
+        db.prepare('UPDATE history SET sources=? WHERE day=?').run(sources, day)
+        row.sources = sources
+      }
+    }
+  }
+  return { markdown, row }
+}
+
 export function show(home: string, day: string, db?: DatabaseSync): Page | null {
   const path = pathFor(home, day)
   if (!db && !existsSync(path) && !existsSync(pathIn(home, file))) return null
   function load(store: DatabaseSync) {
     refresh(home, store, day)
-    return existsSync(path) ? { day, markdown: readFileSync(path, 'utf8') } : null
+    const { markdown } = loadPage(home, store, now(home), day)
+    return markdown === null ? null : { day, markdown }
   }
   return db ? load(db) : write(home, load)
 }
@@ -94,7 +117,7 @@ export function history(home: string): History[] {
 
 // Bound the sidebar and its Forget check to one month, even with years of pages.
 export function view(home: string, at: string, day = localDay(at), month = day.slice(0, 7)) {
-  const path = pathFor(home, day)
+  pathFor(home, day)
   const from = month + '-01', through = month + '-31'
   pathFor(home, from)
   const months = new Set([localDay(at).slice(0, 7), month])
@@ -107,11 +130,10 @@ export function view(home: string, at: string, day = localDay(at), month = day.s
     }
     const days = db?.prepare('SELECT day FROM history WHERE day BETWEEN ? AND ? ORDER BY day DESC').all(from, through)
       .map(row => String(row.day)).filter(date => existsSync(pathFor(home, date))) ?? []
-    const row = db?.prepare('SELECT * FROM history WHERE day=?').get(day)
-    const markdown = existsSync(path) ? readFileSync(path, 'utf8') : null
+    const { markdown, row } = loadPage(home, db, at, day)
     const links = markdown && row ? pageLinks(markdown, JSON.parse(String(row.sources ?? '[]')), JSON.parse(String(row.learned ?? '[]'))) : {}
     return {
-      day, month, months: [...months].sort().reverse(), days, markdown, links, settings: settings(db),
+      at, day, month, months: [...months].sort().reverse(), days, markdown, links, settings: settings(db),
       created: row ? String(row.created) : undefined, skipped: Boolean(row?.manual && JSON.parse(String(row.manual)).skipped),
     }
   }

@@ -7,6 +7,7 @@ import './brief.css'
 
 type Props = {
   at: string
+  refreshCount: number
   busy: boolean
   run(command: string, args?: Record<string, unknown>): Promise<unknown>
   open(address: string): void
@@ -86,7 +87,7 @@ function SettingsEditor({ current, save, close, Editor }: {
   </Editor>
 }
 
-export default function Brief({ at, busy, run, refresh, setNotice, change, open, Editor }: Props) {
+export default function Brief({ at, refreshCount, busy, run, refresh, setNotice, change, open, Editor }: Props) {
   const today = localDay(at)
   const [selected, setSelected] = useState('')
   const [browse, setBrowse] = useState('')
@@ -109,7 +110,7 @@ export default function Brief({ at, busy, run, refresh, setNotice, change, open,
       if (active) { setView(result as View); setFailed(false) }
     }, () => { if (active) setFailed(true) })
     return () => { active = false }
-  }, [run, day, month, at, revision, busy])
+  }, [run, day, month, at, refreshCount, revision, busy])
 
   async function create() {
     let receipt: { day: string, token?: string } | undefined

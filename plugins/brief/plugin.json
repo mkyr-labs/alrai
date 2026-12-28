@@ -6,17 +6,17 @@
   "icon": "M3 16h18M5 20h14M6 16a6 6 0 0 1 12 0M12 3v3M3.5 7.5l2 2M20.5 7.5l-2 2",
   "schedule": { "command": "tick", "every": "1m" },
   "reads": [
-    "planner.list", "planner.search", "planner.pending",
+    "planner.list", "planner.search", "planner.view", "planner.pending",
     "notes.pending", "content.pending", "deals.pending", "money.pending"
   ],
   "commands": {
     "today": {
-      "description": "Build and save today's local Daily brief once. Use show to read a saved brief.",
+      "description": "Create today's local Daily brief. Use show to refresh and read a saved brief.",
       "tool": true, "requiresApproval": true,
       "arguments": {}, "required": []
     },
     "show": {
-      "description": "Show a saved Daily brief after removing forgotten facts. Defaults to today. Returns null if there is no page yet.",
+      "description": "Show a saved Daily brief. Today's events, to-dos and approvals update on each read. Defaults to today. Returns null if there is no page yet.",
       "tool": true, "requiresApproval": false,
       "arguments": { "day": { "type": "string", "format": "date", "description": "Local date, YYYY-MM-DD" } },
       "required": []

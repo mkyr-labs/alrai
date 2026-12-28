@@ -6,7 +6,7 @@ import manifest from '../plugin.json' with { type: 'json' }
 import { labels, type Section } from '../sections.ts'
 
 type Item = {
-  id: string, kind: 'todo' | 'event', day: string, time: string, title: string, done: boolean, reminder: number | null,
+  id: string, kind: 'todo' | 'event', day: string, time: string, title: string, done: boolean, doneOn?: string, reminder: number | null,
 }
 
 // Keep titles and facts on one line. They are text, never Markdown instructions or images.
@@ -73,14 +73,8 @@ export function refreshLearned(markdown: string, saved: SavedLine[], live: Map<s
 }
 
 const missingPlanner = "Planner isn't installed."
-type Source = { hash: string, id: string, day: string }
+type Source = { hash: string, section?: Section, id?: string, day?: string }
 type Row = { text: string, item: Item }
-
-function plannerLines(rows: Row[], empty: string, sources: Source[]) {
-  for (const { text, item } of rows.slice(0, limit))
-    sources.push({ hash: hash('- ' + text), id: item.id, day: item.day })
-  return bullets(rows.map(row => row.text), empty, 'Planner')
-}
 
 // Only link exact generated rows, including the original day of a repeating item.
 export function pageLinks(markdown: string, sources: Source[], learned: SavedLine[]) {
@@ -95,18 +89,17 @@ export function pageLinks(markdown: string, sources: Source[], learned: SavedLin
       const link = index >= 0 && learned.splice(index, 1)[0]
       if (link && typeof link !== 'string' && link.ids.length === 1) links[i] = { id: link.ids[0]! }
     } else if (section === labels.today || section === labels.todos) {
-      const index = sources.findIndex(s => s.hash === key)
+      const index = sources.findIndex(s => s.id && s.hash === key && (!s.section || labels[s.section] === section))
       if (index >= 0) {
         const { id, day } = sources.splice(index, 1)[0]!
-        links[i] = { id, day }
+        links[i] = { id: id!, day }
       }
     }
   })
   return links
 }
 
-function schedule(day: string, items: Item[] | undefined, hasPlan: boolean, sources: Source[]) {
-  if (!items) return missingPlanner
+function schedule(day: string, items: Item[]) {
   const lines: Row[] = []
   for (const item of items) {
     if (item.done) continue
@@ -120,8 +113,17 @@ function schedule(day: string, items: Item[] | undefined, hasPlan: boolean, sour
       lines.push({ item, text: `${reminder} · Reminder · ${title}${when}` })
     }
   }
-  lines.sort((a, b) => a.text.localeCompare(b.text))
-  return plannerLines(lines, items.length || hasPlan ? 'No events or reminders today.' : 'Planner has nothing yet.', sources)
+  return lines.sort((a, b) => a.text.localeCompare(b.text))
+}
+
+function tasks(day: string, todos: Item[]) {
+  const rows: Row[] = []
+  for (const item of todos) {
+    if (!item.day || item.day > day || (item.done && item.doneOn !== day)) continue
+    const state = item.done ? '[x] Done' : item.day === day ? 'Due today' : 'Overdue · ' + displayDate(item.day, day)
+    rows.push({ item, text: [state, item.time, plain(item.title)].filter(Boolean).join(' · ') })
+  }
+  return rows
 }
 
 export function makePage(home: string, at: string, sections: Section[], ownPending: number) {
@@ -129,38 +131,31 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
   // A reminder can lead by 24 hours, even across a 23-hour local day.
   const items = sections.includes('today')
     ? readPlugin<Item[]>(home, manifest, 'planner.list', { from: day, to: localDay(at, 2) }) : undefined
-  const plan = sections.includes('todos') || items?.length === 0
-    ? readPlugin<Item[]>(home, manifest, 'planner.search', { query: '' }) : undefined
+  // Planner's to-do list retains the tick on a completed repeating task.
+  const todos = sections.includes('todos') ? readPlugin<{ todos: Item[] }>(home, manifest, 'planner.view')?.todos : undefined
+  const hasPlan = Boolean(items?.length || todos?.length || ((items || todos) &&
+    readPlugin<Item[]>(home, manifest, 'planner.search', { query: '' })?.length))
   const learned = sections.includes('learned')
   const memory = learned || sections.includes('approvals') ? memoryDigest(home, at, learned && localDay(at, -1)) : undefined
-  const page = [`# Daily brief · ${displayDate(day)}`]
+  const blocks = new Map<Section, string>()
   const linked: LinkedLine[] = []
   const sources: Source[] = []
   for (const section of sections) {
-    page.push('## ' + labels[section])
+    let rows: Row[] | undefined
     switch (section) {
       case 'today':
-        page.push(schedule(day, items, Boolean(plan?.length), sources))
+        rows = items && schedule(day, items)
         break
-      case 'todos': {
-        if (!plan) {
-          page.push(missingPlanner)
-          break
-        }
-        const due = plan.filter(item => item.kind === 'todo' && !item.done && item.day && item.day <= day).map(item => {
-          const date = item.day === day ? 'Due today' : 'Overdue · ' + displayDate(item.day, day)
-          return { item, text: [date, item.time, plain(item.title)].filter(Boolean).join(' · ') }
-        })
-        const empty = plan.length || sections.includes('today') ? 'Nothing due or overdue.' : 'Planner has nothing yet.'
-        page.push(plannerLines(due, empty, sources))
+      case 'todos':
+        rows = todos && tasks(day, todos)
         break
-      }
       case 'approvals': {
         let count = ownPending + memory!.pending
         for (const name of manifest.reads.filter(name => name.endsWith('.pending'))) {
           count += readPlugin<unknown[]>(home, manifest, name)?.length ?? 0
         }
-        page.push(count === 1 ? '1 change is waiting for your OK.' : `${count} changes are waiting for your OK.`)
+        blocks.set(section, !count ? 'Nothing needs your OK.' :
+          count === 1 ? '1 change is waiting for your OK.' : `${count} changes are waiting for your OK.`)
         break
       }
       case 'learned': {
@@ -170,9 +165,65 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
           const ids = i === limit ? facts.slice(limit).map(f => f.id) : [facts[i]!.id]
           linked.push({ hash: hash(line), ids })
         })
-        page.push(list)
+        blocks.set(section, list)
+        continue
       }
     }
+    if (section !== 'approvals') {
+      const empty = section === 'today' ? (hasPlan ? 'No events or reminders today.' : 'Planner has nothing yet.')
+        : hasPlan || items ? 'Nothing due or overdue.' : 'Planner has nothing yet.'
+      blocks.set(section, rows ? bullets(rows.map(row => row.text), empty, 'Planner') : missingPlanner)
+    }
+    blocks.get(section)!.split('\n').forEach((line, i) => {
+      const item = i < limit ? rows?.[i]?.item : undefined
+      sources.push({ section, hash: hash(line), ...(item && { id: item.id, day: item.day }) })
+    })
   }
-  return { markdown: page.join('\n\n') + '\n', linked, sources }
+  const page = [`# Daily brief · ${displayDate(day)}`, ...sections.flatMap(key => ['## ' + labels[key], blocks.get(key)])]
+  return { markdown: page.join('\n\n') + '\n', linked, sources, blocks }
+}
+
+const liveHeadings = new Map((['today', 'todos', 'approvals'] as const).map(key => ['## ' + labels[key], key]))
+
+// Before live pages, only individual Planner bullets had hashes. Recognize
+// the exact status lines that shipped with those pages, never arbitrary notes.
+function oldStatus(section: Section, text: string) {
+  if (section === 'approvals') return /^(1 change is|\d+ changes are) waiting for your OK\.$/.test(text)
+  return text === missingPlanner || text === 'Planner has nothing yet.' ||
+    text === (section === 'today' ? 'No events or reminders today.' : 'Nothing due or overdue.') ||
+    /^- And \d+ more in Planner\.$/.test(text)
+}
+
+// Keep the sections chosen when the page was made and leave the member's
+// text and line endings alone. Yesterday's facts have their own Forget check.
+export function updateToday(home: string, at: string, markdown: string, previous: Source[], ownPending: number) {
+  const parts = markdown.split(/(?=^#{1,2} )/m)
+  const sections = new Map<Section, number>()
+  parts.forEach((part, i) => {
+    const key = liveHeadings.get(part.split(/\r?\n/, 1)[0]!)
+    if (key && !sections.has(key)) sections.set(key, i)
+  })
+  if (!sections.size) return
+  const { blocks, sources } = makePage(home, at, [...sections.keys()], ownPending)
+  const legacy = !previous.some(source => source.section)
+  for (const [section, i] of sections) {
+    const part = parts[i]!
+    const eol = part.includes('\r\n') ? '\r\n' : '\n'
+    const next = blocks.get(section)!.replaceAll('\n', eol)
+    let replaced = false
+    const lines = part.split(/(?<=\n)/).map(raw => {
+      const line = raw.replace(/\r?\n$/, '')
+      if (!line || line.startsWith('#')) return raw
+      const key = hash(line)
+      const index = previous.findIndex(s => s.hash === key && (!s.section || s.section === section))
+      if (index >= 0) previous.splice(index, 1)
+      else if (!legacy || !oldStatus(section, line)) return raw
+      if (replaced) return ''
+      replaced = true
+      return next + raw.slice(line.length)
+    })
+    if (!replaced) lines.splice(1, 0, eol + next + eol)
+    parts[i] = lines.join('')
+  }
+  return { markdown: parts.join(''), sources }
 }

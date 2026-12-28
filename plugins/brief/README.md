@@ -27,7 +27,7 @@ alrai brief cancel ID
 By default all four sections are on, in the order shown above. The preferred time starts at 07:30. Change either setting separately. The section list sets the order for new pages. When editing a saved copy of the settings, pass `--version N` using the version from `alrai brief settings --json`. A stale edit is refused.
 
 - **Today** lists events and reminders due today, including reminders for later dates.
-- **To-dos** lists unfinished items due today or overdue. Planner counts a missed repeat once. Undated tasks stay in Planner.
+- **To-dos** lists items due today or overdue. A tick marks tasks completed today. Planner counts a missed repeat once. Undated tasks stay in Planner.
 - **Needs your OK** counts pending memory suggestions and requests in Daily brief, Planner, Notes, Content, Deals and Money. Only installed plugins that allow read-only access to pending requests count.
 - **What Alrai learned yesterday** shows new facts recorded on the previous local day, leaving out expired or replaced facts.
 
@@ -37,7 +37,9 @@ Each list shows up to six entries, then the number left. Long lines are shortene
 
 Under `Documents/Alrai/brief/`, each `YYYY-MM-DD.md` holds the page itself. `brief.sqlite` holds the history dates, creation times, Planner and memory links, Undo details, settings and pending requests. A hash identifies each unchanged generated line so handwritten or edited bullets stay intact. Pages without saved links are left alone. `ALRAI_HOME` overrides the Alrai folder. The brief follows the local day from the computer clock, `alrai clock` or `ALRAI_NOW`.
 
-Saved pages keep the schedule, to-dos, approval count and facts as they were that day. A later correction or expiry leaves the original wording intact. Only an explicit Forget record lets Daily brief remove a generated line. A missing or newly created memory database leaves saved pages intact.
+Opening today’s brief updates the events, reminders, to-dos and approval count in the page and its Markdown file. The hub refreshes them on focus and after changes. Handwritten notes stay in place. Earlier days stay as they were, except for forgotten facts.
+
+A correction or expiry leaves the original fact wording intact. Only an explicit Forget record lets Daily brief remove a generated memory line. A missing or newly created memory database leaves saved facts intact.
 
 `today` and `show` check the requested day, including copies in the trash. The hub checks the selected day and the month visible in History. Run `alrai brief history` to check every saved brief at once. Until that check, a file opened directly can still contain the old text. To exclude memory from future pages, omit `learned` from the section list.
 
