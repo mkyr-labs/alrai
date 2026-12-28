@@ -105,7 +105,7 @@
       "required": ["id", "version", "stage"]
     },
     "schedule": {
-      "description": "Plan a local day for a piece and optionally change its platform. Nothing will be published.",
+      "description": "Plan a piece for today or a later local day and optionally change its platform. Nothing will be published.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": { "type": "string" },

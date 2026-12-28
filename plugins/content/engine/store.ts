@@ -9,6 +9,7 @@ import { commonPlatforms, date, summary, type Change, type Format, type List, ty
 const file = 'content/content.sqlite'
 const missing = 'That idea or piece is missing. Check the ID and try again.'
 const stale = 'This piece has changed. Read the latest version and try again.'
+class PastDayError extends Error {}
 
 export function readContent<T>(home: string, run: (store?: Store) => T) {
   const path = pathIn(home, file)
@@ -180,7 +181,7 @@ class Store {
     return { current, versions, previous: readDraft(pathIn(this.home, archive + '/' + start + version + '.md')) }
   }
 
-  private preview(change: Change) {
+  private preview(change: Change, reviewDay?: string) {
     if (change.command === 'idea') {
       const title = label(change.title, 'title', 200)
       const tag = change.tag === undefined ? '' : cleanTag(label(change.tag, 'tag'))
@@ -251,6 +252,8 @@ class Store {
           if (before.stage === 'posted')
             throw new Error('Move this posted piece back to ready or scripting before scheduling it again.')
           date(change.day)
+          if (reviewDay && change.day < reviewDay)
+            throw new PastDayError('That day has passed. Pick today or later.')
           after.stage = 'scheduled'
           after.plannedDay = change.day
           if (change.platform !== undefined) after.platform = this.platform(change.platform)
@@ -279,7 +282,7 @@ class Store {
   }
 
   private check(request: Request) {
-    const preview = this.preview(request.change)
+    const preview = this.preview(request.change, localDay(now(this.home)))
     if (request.summary !== summary(request.change, preview.before, preview.after, request.requestedDay))
       throw new Error('The details have changed. Review a new request before approving it.')
     return preview
@@ -308,9 +311,9 @@ class Store {
   }
 
   propose(input: Change): Request & { reused?: boolean } {
-    const { change, before, after } = this.preview(input)
-    const normalized = JSON.parse(JSON.stringify(change))
     const requestedDay = localDay(now(this.home))
+    const { change, before, after } = this.preview(input, requestedDay)
+    const normalized = JSON.parse(JSON.stringify(change))
     const description = summary(change, before, after, requestedDay)
     const existing = this.pending().find(r => r.summary === description && isDeepStrictEqual(r.change, normalized))
     if (existing) return { ...existing, reused: true }
@@ -324,7 +327,8 @@ class Store {
       const request = JSON.parse(String(row.proposal)) as Request
       try {
         this.check(request)
-      } catch {
+      } catch (error) {
+        if (error instanceof PastDayError) return { ...request, stale: 'That day has passed.' }
         const { command } = request.change
         request.stale = command === 'script-write' || command === 'copy'
           ? 'The script or piece changed or is no longer available.'
