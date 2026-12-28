@@ -27,7 +27,8 @@ export function decode(bytes: Buffer) {
 }
 
 export function encode(text: string, encoding: Encoding = 'utf8') {
-  if (!text.isWellFormed()) throw new Error('Check the text for an incomplete character.')
+  // In Unicode mode a matched surrogate is unpaired. Buffer would replace it.
+  if (/[\uD800-\uDFFF]/u.test(text)) throw new Error('Check the text for an incomplete character.')
   if (encoding === 'utf-16le' || encoding === 'utf-16be') {
     const bytes = Buffer.from('\uFEFF' + text, 'utf16le')
     return encoding === 'utf-16be' ? bytes.swap16() : bytes
