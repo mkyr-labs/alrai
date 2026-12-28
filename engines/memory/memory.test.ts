@@ -88,7 +88,7 @@ test('chat lists dated payments without displaying or logging a draft total', as
   assert.match(result.answer, /2026-01-01 .*£34\.99/)
   assert.match(result.answer, /2026-01-01 .*£0\.01/)
   assert.match(result.answer, /2026-01-01 .*\$20\b/)
-  assert.match(result.answer, /totals.*later.*Finance plugin/)
+  assert.match(result.answer, /totals.*Money plugin/)
   assert.doesNotMatch(result.answer, /£35|700|£63|£50|£300/)
 })
 

@@ -4,9 +4,9 @@ import { Lookup, database, id, label, localDay, mapPath, now, pages, pathIn, rea
 import { append, sessions, turns, type Turn } from './sessions.ts'
 import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
-import { changedDay, matchStatement, substitute } from './statements.ts'
+import { changedDay, changedTime, matchStatement, substitute } from './statements.ts'
 import { datedLine, midnight } from './dates.ts'
-import { answerFromMemory, currencyFor, measureText, sameAmount } from './money.ts'
+import { answerFromMemory, currencies, currencyFor, measureText, sameAmount } from './money.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
 
@@ -14,8 +14,8 @@ export type * from './types.ts'
 export type { Turn }
 export { turns, sessions } from './sessions.ts'
 export { ground, quoted } from './details.ts'
-export { currencies, currencyFor, financeNotice, possibleTotal } from './money.ts'
-export { period, dayReply } from './dates.ts'
+export { answerFromMemory, currencies, currencyFor, financeNotice, measureText, possibleTotal, verifyAmount } from './money.ts'
+export { period, lookupText, dayReply } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
 
@@ -185,11 +185,13 @@ export class Memory {
     const at = now(this.home)
     const forgotten = this.db.prepare("SELECT 1 FROM state WHERE name='forgotten:' || ?")
     const exists = this.db.prepare('SELECT 1 FROM facts WHERE id=?')
+    const corrected = this.db.prepare(`SELECT 1 FROM mentions m JOIN facts f ON m.fact=f.id
+      WHERE m.turn=? AND f.flow IS NOT NULL AND f.replacedBy IS NOT NULL AND f.validUntil<=?`)
     const recent: Turn[] = []
     for (const t of turns(this.home, session, this.warn).reverse()) {
       if (Date.parse(t.at) > Date.parse(at)) continue
       // An answer may repeat any supplied fact, even without an explicit citation.
-      if (forPrompt && (forgotten.get(t.id) || t.links.some(link =>
+      if (forPrompt && (forgotten.get(t.id) || corrected.get(t.id, at) || t.links.some(link =>
         link.startsWith('memory:f') && !exists.get(link.slice('memory:'.length))))) continue
       recent.unshift(t)
       if (recent.length === 6) break
@@ -255,7 +257,7 @@ export class Memory {
     const payment = item.kind === 'payment' || item.kind === 'undated'
     const current = all.filter(f => f.about === about && (!f.validUntil || !payment && f.validUntil > start))
     const target = current.find(f => f.id === item.replaces && context.facts.some(c => c.id === f.id) &&
-      (f.kind === 'payment' || f.kind === 'undated') === payment)
+      ((!!f.flow || f.kind === 'payment' || f.kind === 'undated') === payment || payment && f.kind === 'event'))
     const change = item.action === 'change' || item.action === 'remove'
     const additional = item.action === 'add' && !target
     let key = target?.key ?? normalize(item.key)
@@ -270,7 +272,10 @@ export class Memory {
     const receipt = item.kind === 'payment' && !target ? all.find(f => f.kind === 'payment' && !f.validUntil &&
       f.flow === item.flow && f.amount === item.amount && localDay(f.validFrom) === localDay(start) &&
       f.currency === item.currency && f.person && item.person && normalize(f.person) === normalize(item.person)) : undefined
-    const prior = target ?? receipt ?? current.find(f => !payment && f.kind === item.kind && normalize(f.text) === normalize(item.text)) ??
+    const clock = !payment && ['detail', 'preference', 'pattern'].includes(item.kind)
+      ? changedTime(current.filter(f => !f.flow).map(f => f.text).join('\n'), turn.user, item.text) : undefined
+    const prior = target ?? receipt ?? current.find(f => clock && f.text === clock) ??
+      current.find(f => !payment && f.kind === item.kind && normalize(f.text) === normalize(item.text)) ??
       (change || payment || same?.kind === item.kind && same.amount && item.amount ? same : undefined)
     if (prior && !(payment && change) && (normalize(prior.text) === normalize(item.text) || payment && additional ||
         item.action === 'none' || prior.amount && prior.amount === item.amount && (!prior.currency || prior.currency === item.currency))) {
@@ -285,8 +290,12 @@ export class Memory {
     const effective = start
     if (prior && !payment && effective < prior.validFrom) return
 
-    const previous = prior && this.db.prepare(`SELECT action, status, beforeText, afterText FROM suggestions
-      WHERE fact=? AND status IN ('accepted','pending')`).get(prior.id)
+    // An undated intermediate correction has no proposal of its own.
+    // Follow the chain back to the last actual Map proposal.
+    let source = prior
+    while (source?.kind === 'undated') source = all.find(f => f.replacedBy === source!.id)
+    const previous = source && this.db.prepare(`SELECT action, status, beforeText, afterText FROM suggestions
+      WHERE fact=? AND status IN ('accepted','pending')`).get(source.id)
     const next = id('f')
     // A transfer correction changes one event, possibly to an earlier
     // date. Close the old version now, independent of the corrected day.
@@ -297,7 +306,10 @@ export class Memory {
         turn.id, at, effective, end, item.confidence, at,
         item.amount ?? null, item.currency ?? null, item.flow ?? null, item.person ?? null, item.role ?? null)
 
-    if (item.kind === 'undated') return next
+    // Keep incidental events in the timeline without asking the member
+    // to maintain a Map page for each observation.
+    if (item.kind === 'undated' || item.action === 'none' || !prior &&
+        (item.kind === 'event' || item.kind === 'pattern' || item.kind === 'currency')) return next
     const page = map.find(p => p.address === about)
     const body = page?.text ?? ''
     const original = previous?.status === 'accepted' ? previous.afterText : previous?.beforeText
@@ -305,9 +317,11 @@ export class Memory {
     const simple = item.oldLine.length <= 240 && !/[,;|]/.test(item.oldLine)
     if (matchStatement(body, [item.text])) return next
     const mapOnly = !prior && !current.some(f => f.key === normalize(item.key))
-    const old = matchStatement(body, [original, prior?.text, simple ? item.oldLine : '']) ??
+    const protectedLine = !payment && all.some(f => f.flow && f.about === about &&
+      matchStatement(f.text, [item.oldLine]))
+    const old = matchStatement(body, [original, prior?.text, simple && !protectedLine ? item.oldLine : '']) ??
       (mapOnly && (additional || item.action === 'change') && !item.oldLine && item.kind !== 'event'
-        ? changedDay(body, item.text) : undefined)
+        ? changedDay(body, item.text) ?? (!payment && changedTime(body, turn.user, item.text)) : undefined)
     if (item.action === 'remove' && !old) return next
     const reason = item.reason.trim() || 'The member gave an updated detail.'
     const dated = prior && effective > at && item.action !== 'remove'
@@ -366,6 +380,10 @@ export class Memory {
         const keep = (fact.kind === 'payment' || fact.kind === 'rate') && sameAmount(fact, after)
         const reset = keep ? '' : ', amount=NULL, currency=NULL, flow=NULL, person=NULL, role=NULL'
         this.db.prepare('UPDATE facts SET text=?' + reset + ' WHERE id=?').run(after, s.fact)
+        if (keep && !fact.currency) {
+          const codes = currencies(after)
+          if (codes.length === 1) this.db.prepare('UPDATE facts SET currency=? WHERE id=?').run(codes[0]!, s.fact)
+        }
       }
       this.db.prepare("UPDATE suggestions SET status='accepted', afterText=? WHERE id=?").run(after, key)
       return s

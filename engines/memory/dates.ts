@@ -34,6 +34,18 @@ function exact(year: number, month: number, day: number) {
 
 // Ranges are inclusive local calendar days. An empty bound means the
 // requested dates are unclear. No period at all is a different case.
+const season = /\b(?:spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu
+
+// A calendar word can belong to a description such as "Saturday shoot".
+// Strip it only when the same phrase identifies a stored item.
+export function lookupText(text: string, descriptions: string[]) {
+  return text.replace(/\p{L}+(?=\s+\p{L}+)/gu, (word, i) => {
+    if (!season.test(word) && !weekdays.has(word.toLowerCase())) return word
+    const phrase = text.slice(i).match(/^\p{L}+\s+\p{L}+/u)![0].toLowerCase()
+    return descriptions.some(line => line.toLowerCase().includes(phrase)) ? '' : word
+  })
+}
+
 export function period(text: string, at: string, payment = false): Period | undefined {
   const range = interval(text, at, payment)
   if (range?.from && /\b(?:so far|to date|bisher)\b/i.test(text) && range.until > localDay(at)) {
@@ -44,7 +56,7 @@ export function period(text: string, at: string, payment = false): Period | unde
 
 function interval(text: string, at: string, payment: boolean): Period | undefined {
   // Don't accept the embedded month or year as the whole period.
-  if (/\b(?:spring|summer|autumn|fall|winter|frühling|frühjahr|sommer|herbst)\b/iu.test(text)) return one('')
+  if (season.test(text)) return one('')
   // "Up to March" is an open range. "Added up to in Q1" and a
   // price going up to a number are not date boundaries.
   const limit = text.match(/\b(?:up to|bis zu[mr]?)\s+(?!in\b)(.+)/iu)?.[1]

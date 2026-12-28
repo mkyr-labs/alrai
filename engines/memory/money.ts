@@ -61,7 +61,16 @@ export function sameAmount(fact: Pick<Fact, 'amount' | 'currency'>, text: string
   return amounts.includes(amount)
 }
 
-export const financeNotice = 'Payment totals will be available later with the Finance plugin.'
+export const financeNotice = 'For totals, use the Money plugin.'
+export const unknownPrice = 'I don’t have a confirmed price for that.'
+
+function* figures(text: string) {
+  for (const [raw] of text.matchAll(/(?:(?:[£€$]|\b[A-Z]{3})\s*)?\d+(?:[.,]\d+)*(?:\s*(?:[£€$]|[A-Z]{3}\b))?/gi)) {
+    const currency = currencies(raw)[0]
+    const amount = numbers(raw)[0]?.amount
+    if (currency && amount) yield { currency, amount }
+  }
+}
 
 // A provider may give a figure instead of the payment lookup marker.
 // Check for a new monetary amount, never an unrelated time, date or count.
@@ -74,10 +83,8 @@ export function possibleTotal(question: string, draft: string, facts: Context['f
     (!range?.from || localDay(f.validFrom) >= range.from) && (!range?.until || localDay(f.validFrom) <= range.until))
   if (!range && !payments.some(f => f.person && question.toLowerCase().includes(f.person.toLowerCase()) ||
     f.amount && sameAmount(f, draft))) return false
-  for (const match of draft.matchAll(/(?:[£€$]|\b[A-Z]{3})\s*\d+(?:[.,]\d+)*|\d+(?:[.,]\d+)*\s*(?:[£€$]|[A-Z]{3}\b)/gi)) {
-    const currency = currencies(match[0])[0]
-    const amount = numbers(match[0])[0]?.amount
-    if (!currency || !amount || numbers(question).some(n => n.amount === amount)) continue
+  for (const { currency, amount } of figures(draft)) {
+    if (numbers(question).some(n => n.amount === amount)) continue
     if (facts.some(f => f.amount === amount || numbers(f.text).some(n => n.amount === amount))) continue
     const flows = payments.filter(f => f.currency === currency).map(f => f.flow)
     if (new Set(flows).size < flows.length) return true
@@ -85,17 +92,42 @@ export function possibleTotal(question: string, draft: string, facts: Context['f
   return false
 }
 
+// A near match is not proof of a price. Check unsupported monetary
+// claims against their source, even if the provider skipped its marker.
+export function verifyAmount(message: string, draft: string, versions: Fact[], at: string) {
+  if (!currencies(draft).length || !/[?？]/.test(message)) return
+  const active = selectVersions(versions, at)
+  const keywords = new Set(terms(message).filter(w => w.length >= 4))
+  const related = (f: Fact) => terms(f.text).some(w => keywords.has(w))
+  for (const { currency, amount } of figures(draft)) {
+    if (numbers(message).some(v => v.amount === amount)) continue
+    const cited = active.filter(f => f.amount?.replace(/^-/, '') === amount && f.currency === currency && related(f))
+    if (cited.some(f => f.kind === 'rate' || f.kind === 'payment' && f.flow !== 'refund' && !f.amount?.startsWith('-'))) continue
+    const old = versions.find(f => f.kind === 'payment' && f.replacedBy && f.amount === amount && f.currency === currency && related(f))
+    if (old) {
+      const current = active.find(f => f.kind === 'payment' && f.person === old.person && f.flow === old.flow)
+      return current ? answerFromMemory({ operation: old.flow === 'income' ? 'income' : 'expense',
+        subject: current.person ?? '', scope: 'party' }, versions, at, message, '')?.answer : 'That payment was corrected.'
+    }
+    const sources = active.filter(f => f.kind === 'event' || f.kind === 'unpaid' || f.flow === 'refund' || f.amount?.startsWith('-'))
+    if (!sources.some(f => related(f) && (f.currency || currencies(f.text).length) &&
+      sameAmount({ amount, currency }, f.text))) continue
+    // A refund receipt can substantiate a refund, never a unit price.
+    if (!/\b(?:refund\w*|reimburs\w*|erstatt\w*|zurück\w*)\b/iu.test(message)) return unknownPrice
+  }
+}
+
 export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string) {
   const facts = selectVersions(versions, at, query.until || query.from)
-  if (query.operation === 'rate' && query.from) {
-    const prices = facts.filter(f => f.kind === 'rate' && f.amount && f.person &&
-      (query.subject ? f.person.toLowerCase().includes(query.subject.toLowerCase()) :
-        message.toLowerCase().includes(f.person.toLowerCase())) &&
-      (f.validUntil || versions.some(v => v.replacedBy === f.id)))
+  if (query.operation === 'rate') {
+    const prices = facts.filter(f => f.kind === 'rate' && f.amount &&
+      (query.subject ? (f.person + ' ' + f.text).toLowerCase().includes(query.subject.toLowerCase()) :
+        f.person && message.toLowerCase().includes(f.person.toLowerCase())))
     if (prices.length === 1) {
       const rate = prices[0]!
-      return { answer: query.from + ' — ' + measureText(rate, currency), ids: [rate.id] }
+      return { answer: (query.from ? query.from + ' — ' : '') + measureText(rate, currency), ids: [rate.id] }
     }
+    return { answer: unknownPrice, ids: [] }
   }
   if (query.operation === 'percent') {
     const percentages = facts.filter(f => f.kind === 'percent' && f.amount)
@@ -108,8 +140,7 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const subject = query.subject?.toLowerCase()
   const topic = query.scope === 'topic'
   const matches = new Set(query.matches)
-  const transfers = facts.filter(f => f.kind === 'payment' && f.amount &&
-    (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund'))
+  const transfers = facts.filter(f => f.kind === 'payment' && f.amount)
   // A short name can be present in approved wording even if the
   // extracted full name was not in the original quote.
   const party = (f: Fact) => {
@@ -118,24 +149,56 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     const name = terms(subject).join(' ')
     return !!name && (' ' + terms(f.text).join(' ') + ' ').includes(' ' + name + ' ')
   }
-  const items = transfers.filter(f => {
+  const dated = transfers.filter(f => {
     const day = localDay(f.validFrom)
-    return (!query.from || query.from <= day) && (!query.until || query.until >= day) &&
-      (topic ? matches.has(f.id) : party(f))
+    return (!query.from || query.from <= day) && (!query.until || query.until >= day)
   })
-  const lines = items.length ? ['Payments I remember'] : ['I don’t remember any matching payments.']
-  for (const f of items) {
+  const direction = dated.filter(f => f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund')
+  const ids = direction.filter(f => matches.has(f.id))
+  const candidates = topic ? direction : direction.filter(party)
+  // Use direct evidence for named items even when a classifier missed
+  // the ID. A session's ranking must never decide whether a receipt exists.
+  const words = terms(message).filter(w => w.length >= 4 && !/\d/.test(w) &&
+    (topic || !terms(subject ?? '').includes(w)) && !period(w, at)?.from)
+  const score = (f: Fact) => {
+    const description = terms(f.text)
+    return words.filter(w => description.includes(w)).length
+  }
+  const scores = candidates.map(score)
+  const best = Math.max(0, ...scores)
+  // An incomplete receipt can be a better match than another payment
+  // from the same party. Never substitute that other payment's amount.
+  if (subject && query.scope === 'party' && facts.some(f => f.kind === 'event' && !f.amount &&
+      (party(f) || f.person && subject.startsWith(f.person.toLowerCase() + ' ')) &&
+      score(f) > best)) return { answer: 'I don’t have a confirmed amount for that payment.', ids: [] }
+  const direct = candidates.filter((_, i) => best && scores[i] === best)
+  // One common word in a party-wide question (e.g. "came in") must
+  // not eliminate another receipt. Require corroborating item words.
+  const narrow = query.scope === 'party' ? best >= 2 : !query.scope && !query.from
+  const items = topic ? (ids.length ? ids : direct) : narrow && direct.length ? direct : candidates
+  const overview = query.operation === 'income' && query.from && query.until && query.from !== query.until &&
+    !topic && query.scope !== 'party' && !subject
+  const other = overview ? dated.filter(f => f.flow !== 'income') : []
+  const lines = items.length ? [overview ? 'Incoming payments and refunds issued' : 'Payments I remember'] :
+    ['I don’t remember any matching payments.']
+  for (const f of [...items, ...other]) {
+    if (f === other[0]) lines.push('Other payments in this period')
     const day = f.key.match(/^\S+ (\d{4}-\d{2}) /)?.[1] ?? localDay(f.validFrom)
-    const amount = display(f.amount!.replace(/^-/, ''), f.currency ?? '')
+    const units = currencies(f.text)
+    const code = f.currency || (units.length === 1 ? units[0] : '')
+    const amount = display(f.amount!.replace(/^-/, ''), code) + (code ? '' : ' (currency unknown)')
     const action = f.flow === 'refund' ? 'Refund from' : f.amount!.startsWith('-') ? 'Refund to' :
       f.flow === 'income' ? 'From' : 'To'
     const person = f.person || (query.scope === 'party' && query.subject)
     const label = person ? action + ' ' + person : f.flow === 'refund' ? 'Refund received' :
-      f.amount!.startsWith('-') ? 'Refund issued' : f.flow === 'income' ? 'Received' : 'Paid'
-    const detail = !person && f.flow !== 'refund' && !f.amount!.startsWith('-') &&
-      f.text.includes(amount) && numbers(f.text).length === 1 ? f.text : amount + ' — ' + label
+      f.amount!.startsWith('-') ? 'Refund issued' : ''
+    // Keep the purchase description when the payee is unknown.
+    const text = f.text.replace(/^\d{4}-\d\d-\d\d — /, '')
+    const line = code && !label ? text.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g, raw =>
+      currencies(raw)[0] === code && numbers(raw)[0]?.amount === f.amount ? amount : raw) : ''
+    const detail = line.includes(amount) ? line : amount + ' — ' + (label || text)
     lines.push('• ' + day + ' — ' + detail)
   }
   lines.push(financeNotice)
-  return { answer: lines.join('\n'), ids: items.map(f => f.id) }
+  return { answer: lines.join('\n'), ids: [...items, ...other].map(f => f.id) }
 }

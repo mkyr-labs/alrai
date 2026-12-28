@@ -39,6 +39,24 @@ export function changedDay(text: string, next: string) {
   if (matches.length === 1) return matches[0]!.source
 }
 
+// Match a correction quoting both clock times against a single rule.
+// Never select a line on the strength of the old time alone.
+export function changedTime(text: string, message: string, next: string) {
+  const clock = /\b(?:[01]?\d|2[0-3]):[0-5]\d\b/g
+  const times = message.match(clock)
+  if (times?.length !== 2 || times[0] === times[1]) return
+  const words = (s: string): string[] => key(s).replace(clock, '').match(/\p{L}+/gu) ?? []
+  const matches = statements(text).filter(({ source }) => {
+    const old = source.match(clock)
+    if (old?.length !== 1 || !times.includes(old[0]!)) return false
+    const fresh = times.find(t => t !== old[0])!
+    if (!next.includes(fresh)) return false
+    const subject = words(source)
+    return subject.length && subject.every(w => words(message).includes(w) || words(next).includes(w))
+  })
+  return matches.length === 1 ? matches[0]!.source : undefined
+}
+
 // Require an exact match again at approval time. Never replace a partial word or a changed statement.
 export function locate(text: string, before: string) {
   const matches = statements(text).filter(p => p.source === before)

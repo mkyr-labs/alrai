@@ -46,7 +46,8 @@ export function recall(memory: Memory, question: string, budget: number, related
   const score = (addr: string) => Number(hits.has(addr)) * 4 + Number(linked.has(addr)) * 2 + (recentHits.get(addr) ?? 0)
   const map = memory.mapPages()
   const pending = memory.suggestions().filter(s => s.correction)
-  const facts = selectVersions(memory.evidence(map), at, day)
+  const versions = memory.evidence(map)
+  const facts = selectVersions(versions, at, day)
   const currency = currencyFor(facts)
   const suggestions = pending.filter(s => facts.some(f => f.id === s.fact))
   for (const f of facts) {
@@ -67,15 +68,21 @@ export function recall(memory: Memory, question: string, budget: number, related
     const { id, about, key, kind, validFrom, validUntil, amount, flow, person, role } = f
     const text = measureText(f, currency)
     include(result.facts, { id, about, key, kind, text, validFrom, validUntil,
-      ...(amount && { amount, currency: f.currency, flow }), ...(person && { person, role }) })
+      ...((amount || flow) && { amount, currency: f.currency, flow }), ...(person && { person, role }) })
   }
 
   function addPage(page: Page) {
     let body = page.text
+    // Older approvals sometimes appended a corrected receipt instead of
+    // editing the first line. Hide only exact, superseded receipt lines.
+    for (const f of versions) {
+      if (f.about !== page.address || !f.flow || !f.replacedBy || !f.validUntil || f.validUntil > at) continue
+      if (locate(body, f.text)) body = substitute(body, f.text, '')
+    }
     // A current Map line cannot stand in for its historical version.
     if (day) {
       for (const f of facts.filter(f => f.about === page.address && f.replacedBy)) {
-        const newer = memory.facts(true).filter(v => v.about === f.about && v.key === f.key && v.validFrom > f.validFrom)
+        const newer = versions.filter(v => v.about === f.about && v.key === f.key && v.validFrom > f.validFrom)
         for (const v of newer) {
           if (locate(body, v.text)) body = substitute(body, v.text, f.text)
         }

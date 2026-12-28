@@ -43,9 +43,21 @@ export function ground(item: Observation, input: Source) {
   // A suggested ID is evidence for a correction only when it points
   // to a compatible transfer. A rate and a refund are separate events.
   let transfer = item.action === 'add' ? undefined : context.facts.find(f =>
-    (f.kind === 'payment' || f.kind === 'undated') && f.flow &&
+    f.flow &&
     (item.replaces ? f.id === item.replaces : input.correction && item.oldLine && f.text === item.oldLine))
-  if (transfer && item.kind === 'detail' && (item.when || item.amount || item.action === 'remove')) {
+  // A dated payment with an unknown amount is an event carrying its
+  // direction. A later receipt can complete it even across sessions.
+  if (!transfer && item.kind === 'payment' && item.amount) {
+    const dated = item.when && quoted(item.quote, item.when) && period(item.when, at, true)?.from
+    const candidates = context.facts.filter(f => f.kind === 'event' && (!dated || localDay(f.validFrom) === dated) &&
+      (f.flow === item.flow || !f.flow && input.correction && f.id === item.replaces) &&
+      (f.person && quoted(item.quote, f.person) || item.person && quoted(f.text, item.person)) &&
+      terms(item.quote).filter(w => w.length >= 4 && quoted(f.text, w)).length >= 2)
+    // Older incomplete events have no flow. Require their explicit ID
+    // as well as a matching party and description before completing one.
+    if (candidates.length === 1) transfer = { ...candidates[0]!, flow: item.flow }
+  }
+  if (transfer && item.kind === 'detail' && (item.amount || item.action === 'remove')) {
     item.kind = 'payment'
     item.flow ||= transfer.flow
   }
@@ -125,23 +137,25 @@ export function ground(item: Observation, input: Source) {
   if (isPayment) {
     const source = input.singlePayment ? message : item.quote
     const when = item.when && quoted(source, item.when) ? item.when : ''
-    const oldDay = transfer?.kind === 'payment' ? localDay(transfer.validFrom) : ''
-    const correcting = input.correction || !!dateOnly
+    const oldDay = transfer && transfer.kind !== 'undated' ? localDay(transfer.validFrom) : ''
+    const completing = transfer?.kind === 'event'
+    const correcting = input.correction || !!dateOnly || completing
     const repeat = item.action === 'none' && item.amount === transfer?.amount
     const fallback = transfer && (correcting || repeat && !when && !start) ? oldDay : localDay(at)
     const sentences = item.quote.split(/[.!?]\s+(?=\p{L})/u)
     const receipt = sentences.length === 1 ? item.quote :
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
-    const day = outside ? '' : paymentDay(when, receipt, at, item.amount ? fallback : '')
+    const day = outside ? '' : completing && !when ? oldDay : paymentDay(when, receipt, at, item.amount ? fallback : '')
     if (!item.amount) {
       // Keep the dated statement in memory while waiting for the amount.
       // No payment or Map edit can be made from an incomplete receipt.
       if (!day || correcting || transfer || item.action === 'none') return
       return { ...item, kind: 'event' as const, text: item.quote, validFrom: day, validUntil: '',
         person: item.person && quoted(item.quote, item.person) ? item.person : null, role: null,
-        flow: null, currency: null, action: 'none' as const, replaces: '', oldLine: '' }
+        currency: null, action: 'none' as const, replaces: '', oldLine: '' }
     }
+    if (completing) item.action = 'change'
     if (transfer && !correcting && (day !== oldDay || item.action === 'none' && item.amount !== transfer.amount)) {
       transfer = undefined
     }
@@ -199,6 +213,11 @@ export function ground(item: Observation, input: Source) {
   const aliases = new Set(context.facts.map(f => f.person).filter((name): name is string =>
     !!name && words(name).split(' ').some(w => w.length >= 4 && quoted(sourceName, w)) &&
     (person ? quoted(name, person) || quoted(person, name) : item.kind === 'payment')))
+  // The incomplete receipt itself can supply a second, shortened name.
+  // Expand it only if there is just one known full name for that party.
+  const shortName = transfer?.kind === 'event' && transfer.person
+  if (shortName && aliases.size === 2 &&
+      [...aliases].some(name => words(name).startsWith(words(shortName) + ' '))) aliases.delete(shortName)
   item.person = aliases.size === 1 ? [...aliases][0]! : person && quoted(sourceName, person) ? person : prior?.person ?? null
   item.role = item.role && quoted(message, item.role) ? item.role : null
   if (item.kind === 'percent' && item.amount) {
@@ -217,7 +236,9 @@ export function ground(item: Observation, input: Source) {
   const source = new Set(words(item.quote).split(' '))
   const related = words(item.text).split(' ').some(w => source.has(w) && (w.length > 3 || /\d/.test(w)))
   const differs = (a: typeof values, b: typeof values) => a.some(n => !b.some(v => n.unit === v.unit && n.amount === v.amount))
-  if (item.text.length > item.quote.length * 2 + 60 || !related || (!monetary && differs(evidence, values)) || differs(values, evidence) ||
+  const clocks = item.quote.match(/\b\d{1,2}:\d{2}\b/g)
+  const correctedTime = clocks?.length === 2 && clocks.some(time => item.text.includes(time)) && evidence.length === 4
+  if (item.text.length > item.quote.length * 2 + 60 || !related || (!monetary && !correctedTime && differs(evidence, values)) || differs(values, evidence) ||
       currencies(item.text).some(u => u !== item.currency && !supplied.includes(u)) ||
       (item.amount && !values.some(n => n.amount === item.amount))) item.text = isPayment && short && input.singleFact ? message : item.quote
   if ((item.kind === 'rate' || item.kind === 'percent') && prior?.amount &&
