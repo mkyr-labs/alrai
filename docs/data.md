@@ -49,6 +49,9 @@ Notes keeps working documents separate from memory and the Map. Each UTF-8 file 
 Lists and searches exclude contact details. If you ask chat for one client's email address or phone number, the `contact` tool can send that field to your selected AI provider. Choose the client by ID if several names match.
 
 `alrai deals export` creates a new `deals/export-YYYY-MM-DD-<id>/` folder with `deals.csv`, `clients.csv` and `interactions.csv`. These local files include contact details and notes. The client ID links the files. Records in the trash are excluded. See [Deals & clients](../plugins/deals/README.md).
+## Money
+
+[Money](../plugins/money/README.md) keeps entries, versions, duplicate checks, trash and pending requests in `money/money.sqlite`. Amounts are positive whole minor units with a currency code and a direction. Totals use inclusive local days and keep currencies separate. Only completed entries count. Refunds reduce the corresponding income or spending. Transfers between your accounts have no effect. `alrai money import bank.csv` previews without saving. Add `--confirm` to import. Each export writes a separate `money/entries-*.csv`. Money reads no chat, Map or memory records.
 
 ## Addresses and links
 
