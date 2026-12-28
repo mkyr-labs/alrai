@@ -1,6 +1,7 @@
 import type { Provider } from '@alrai/ai'
-import { currencies, currencyReply, minor } from '@alrai/memory'
-import { checkedReply, currencyQuestion, missingClient, sentForReview } from './finance.ts'
+import { localDay } from '@alrai/kit'
+import { currencies, currencyReply, minor, numbers, quoted } from '@alrai/memory'
+import { checkedReply, currencyQuestion, isCount, missingClient, sentForReview, unchecked } from './finance.ts'
 import { sensitive } from './notes.ts'
 import { instruction } from './replies.ts'
 
@@ -48,12 +49,40 @@ export async function reply(ai: Provider, prompt: { message: string, currency: s
   const figures: Record<string, string>[] = []
   const dates: string[] = []
   let readMoney = false
+  let totals: Record<string, unknown> | undefined
+  let listRange: Record<string, unknown> | undefined
   let lastError = ''
   for (let step = 0; step < 5; step++) {
     const input = JSON.stringify({ tools: tools.catalog, ...prompt, results })
     const draft = await ai.complete('chat', rules + input, undefined, signal, onText)
     if (sensitive(draft)) return answer(draft)
-    if (!draft.includes(marker)) return answer(readMoney ? checkedReply(draft, figures, dates) : draft)
+    if (!draft.includes(marker)) {
+      if (!readMoney) return answer(draft)
+      let count: number | undefined
+      if (totals && numbers(draft).some(n => isCount(draft.slice(n.index + n.raw.length)))) {
+        // Totals have one row per currency, not one row per payment.
+        const { by, ...range } = totals
+        try {
+          const list = await tools.call('money', 'list', range, session, turn)
+          if ('result' in list && Array.isArray(list.result)) {
+            count = list.result.filter(e => e.status === 'done' && e.kind !== 'transfer').length
+          }
+        } catch { signal?.throwIfAborted() }
+      }
+      const checked = checkedReply(draft, figures, dates, count)
+      // A list is not proof of its sum. Check a named total with Money
+      // before accepting it, without broadening the party or date range.
+      if (checked === unchecked && listRange && !totals && !listRange.trash) {
+        try {
+          const grouped = await tools.call('money', 'totals', { ...listRange, by: 'party' }, session, turn)
+          if ('result' in grouped && Array.isArray(grouped.result)) {
+            const named = grouped.result.filter(e => e.party && quoted(prompt.message, e.party) && quoted(draft, e.party))
+            if (named.length) return answer(checkedReply(draft, named, dates))
+          }
+        } catch { signal?.throwIfAborted() }
+      }
+      return answer(checked)
+    }
     if (step === 4) break
     const pending = new Set<string>()
     lastError = ''
@@ -99,6 +128,14 @@ export async function reply(ai: Provider, prompt: { message: string, currency: s
           readMoney = true
           figures.push(...output.result)
           dates.push(args.month, args.year, args.from, args.to)
+          if (command === 'totals') totals = args
+          else listRange = args
+          if (args.month) {
+            const start = args.month + '-01'
+            const next = new Date(start + 'T12:00:00')
+            next.setMonth(next.getMonth() + 1)
+            dates.push(start, localDay(next.getTime(), -1), 'Q' + Math.ceil(Number(args.month.slice(-2)) / 3))
+          }
         }
         if (plugin === 'deals' && command === 'overview') {
           const overview = output.result as { pipeline: { deals: Record<string, string>[] }[] }

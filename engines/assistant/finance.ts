@@ -42,22 +42,33 @@ export async function proposeMissed(tools: PluginTools, fact: Observation, usual
   return 'I couldn’t send that change for review.'
 }
 
-const unchecked = 'I couldn’t verify that in Money.'
+export const unchecked = 'I couldn’t verify that in Money.'
 
 // The model can word a Money answer, but cannot supply new figures. Only
 // display fields count as evidence, never IDs, versions, notes or minor units.
-export function checkedReply(draft: string, rows: Record<string, string>[], dates: string[]) {
+export function checkedReply(draft: string, rows: Record<string, string>[], dates: string[], count = rows.length) {
   const days = new Set(numbers([...dates, ...rows.map(r => r.day)].join(' ')).map(n => n.amount))
   const values = rows.flatMap(row => numbers([row.income, row.spending, row.net, row.amount].join(' '))
     .map(n => ({ amount: n.amount, currency: row.currency })))
-  for (const { index, raw, amount } of numbers(draft)) {
-    const prefix = draft.slice(0, index).match(/(?:\p{Sc}|\b[A-Z]{3})\s*$/u)?.[0] ?? ''
-    const suffix = draft.slice(index + raw.length).match(/^\s*(?:\p{Sc}|[A-Z]{3}\b)/u)?.[0] ?? ''
+  // Compare a normalized copy, preserving the member's language and formatting.
+  const text = draft.replace(/\b(\d{1,2})\.(\d{1,2})\.(\d{4})\b/g, '$3-$2-$1')
+    .replace(/(?<=\d)[ \u00a0\u202f](?=\d{3}(?:[.,]\d+)?\b)/g, '')
+  for (const { index, raw, amount } of numbers(text)) {
+    const before = text.slice(0, index)
+    const after = text.slice(index + raw.length)
+    const prefix = before.match(/(?:\p{Sc}|\b[A-Z]{3})[ \t]*$/u)?.[0] ?? ''
+    const suffix = after.match(/^[ \t]*(?:\p{Sc}|[A-Z]{3}\b)/u)?.[0] ?? ''
     const code = currencies(prefix + raw + suffix)[0]
     if (!code && days.has(amount)) continue
+    const ordinal = /(?:^|\n)\s*$/.test(before) && /^[.)]\s/.test(after)
+    if (!code && /^\d+$/.test(raw) && Number(raw) <= count && (ordinal || isCount(after))) continue
     if (!amount || !values.some(v => v.amount === amount && (!code || code === v.currency))) return unchecked
   }
   return draft
+}
+
+export function isCount(after: string) {
+  return /^\s+(?:payments?|entries|transactions?|times?|receipts?|zahlungen|paiements?)\b/i.test(after)
 }
 
 // Older providers can still request a memory lookup. Resolve it from the
