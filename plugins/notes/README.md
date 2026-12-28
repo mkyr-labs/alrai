@@ -41,9 +41,10 @@ alrai notes restore ID
 
 The folder is `Documents/Alrai/notes/` or `notes/` under `ALRAI_HOME`. Back up the folder while Alrai is closed.
 
-- Each UTF-8 `.md` file holds a complete note. The filename without `.md` is its ID. A short suffix distinguishes matching titles. Editing the title keeps the ID. Renaming the file by hand changes it.
+- Each `.md` file holds a complete note. The filename without `.md` is its ID. A short suffix distinguishes matching titles. Editing the title keeps the ID. Renaming the file by hand changes it.
+- New notes use UTF-8. Notes also reads UTF-16 with a byte order mark and Windows-1252 (ANSI). Reading never rewrites the file. Changes keep the original encoding unless it cannot represent the new text. Adding an emoji to an ANSI file, for example, saves it as UTF-8.
 - The header holds the title, tags, UTC creation time, pinned and archived flags. The Markdown body starts after the second `---`. Save in any text editor. For tags you can use `["deals", "ideas"]`, `[deals, ideas]`, `deals, ideas`, a single tag or an empty line after `tags:`.
-- List and search refresh on the next call. A file without a header uses its filename as its title and has no creation date. A broken header leaves the note readable under its filename with a warning (`problem` in JSON). Correct the header in your editor before changing the note through Notes.
+- List and search refresh on the next call. Files without a usable header use the filename and last modified date. A broken header or unreadable file shows a warning (`problem` in JSON). Use **Open file** to fix it in your editor. You can still move a damaged note to Trash and restore it without changing its contents.
 - Delete moves the file into `.trash/`. Restore moves the same file back, including any archive or pin settings. If another file occupies the destination, both stay in place.
 - `notes.sqlite` holds the search index and approval queue. If you delete it with Alrai closed, search reads the files directly and the next list rebuilds the index. **Pending requests are lost.** Saved notes, including deleted notes in the trash, stay intact.
 

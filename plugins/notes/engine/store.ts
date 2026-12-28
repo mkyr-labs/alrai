@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync } from 'node:
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, pathIn, save, transaction } from '@alrai/kit'
-import { folder, label, NoteChanged, open, summary, type Change, type Summary, type prepare } from './markdown.ts'
+import { folder, label, NoteChanged, open, summary, unreadable, type Change, type Summary, type prepare } from './markdown.ts'
 
 export type Filters = { tag?: string, pinned?: boolean, archived?: boolean, trash?: boolean }
 type DB = ReturnType<typeof database>
@@ -83,17 +83,20 @@ export function list(home: string, db: DB | undefined, filters: Filters, query?:
   for (const entry of existsSync(path) ? readdirSync(path, { withFileTypes: true }) : []) {
     if (!entry.isFile() || !entry.name.endsWith('.md')) continue
     const file = dir + '/' + entry.name
+    const id = entry.name.slice(0, -3)
+    let modified: string | null = null
     try {
       const stat = lstatSync(join(path, entry.name), { bigint: true })
       if (!stat.isFile()) continue
-      const stamp = ['2', stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
+      const stamp = ['3', stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
       const row = old.get(file)
       old.delete(file)
       if (row?.stamp === stamp) {
         if (row.hit) results.push({ item: JSON.parse(String(row.hit)), key: String(row.sortKey) })
         continue
       }
-      const { note, header } = open(home, entry.name.slice(0, -3), trash)
+      modified = stat.mtime.toISOString()
+      const { note, header } = open(home, id, trash, modified)
       const words = [note.title, ...note.tags, note.text, note.problem && header].join(' ').toLowerCase()
       // A frozen clock can give several notes the same creation instant.
       const key = (note.created ?? '') + '/' + String(stat.birthtimeNs).padStart(20, '0')
@@ -101,8 +104,13 @@ export function list(home: string, db: DB | undefined, filters: Filters, query?:
       put?.run(file, +trash, stamp, key, +note.archived, +note.pinned, JSON.stringify(item), words)
       if (terms.every(term => words.includes(term))) results.push({ item, key })
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'ERR_SQLITE_ERROR') throw error
-      console.warn('Skipped ' + file + '. ' + (error instanceof Error ? error.message : 'Check the file.'))
+      const code = (error as NodeJS.ErrnoException).code
+      if (code === 'ERR_SQLITE_ERROR') throw error
+      if (code === 'ENOENT') continue
+      // Don't cache a temporary read failure. Retry on the next list or search.
+      if (terms.every(term => entry.name.toLowerCase().includes(term))) {
+        results.push({ item: summary(unreadable(id, trash, modified)), key: modified ?? '' })
+      }
     }
   }
   const remove = writer?.prepare('DELETE FROM notes WHERE file=?')

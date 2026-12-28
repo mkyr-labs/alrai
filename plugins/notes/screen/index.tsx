@@ -125,6 +125,10 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
     if (!selected) { setCurrent(undefined); return; }
     let active = true;
     setReadError(false);
+    if (selected.unreadable) {
+      setCurrent({ ...selected, text: "" });
+      return;
+    }
     run("read", { id: selected.id, trash: selected.trash }).then(note => {
       if (active) setCurrent(note as Note);
     }).catch(() => { if (active) setReadError(true); });
@@ -238,21 +242,23 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
           <article>
             <div className="notes-actions">
               <span>{note.trash ? "In trash" : note.archived ? "Archived" : note.created && displayDate(localDay(note.created), today)}</span>
-              {!note.problem && (note.trash ? <button className="btn" disabled={busy} onClick={() => act("restore", note)}>
+              {note.trash ? <button className="btn" disabled={busy || !note.version} onClick={() => act("restore", note)}>
                 <Icon name="restore" /> Restore</button> : <>
-                <button className="icon-button" disabled={busy} aria-pressed={note.pinned}
+                <button className="icon-button" disabled={busy || !!note.problem} aria-pressed={note.pinned}
                   aria-label={note.pinned ? "Unpin" : "Pin"} title={note.pinned ? "Unpin" : "Pin"} onClick={() => act("pin", note)}><Icon name="pin" /></button>
-                <button className="icon-button" disabled={busy} aria-label={note.archived ? "Unarchive" : "Archive"}
+                <button className="icon-button" disabled={busy || !!note.problem} aria-label={note.archived ? "Unarchive" : "Archive"}
                   title={note.archived ? "Unarchive" : "Archive"} onClick={() => act("archive", note)}><Icon name={note.archived ? "unarchive" : "archive"} /></button>
-                <button className="icon-button notes-remove" disabled={busy} aria-label="Move to trash"
+                <button className="icon-button notes-remove" disabled={busy || !note.version} aria-label="Move to trash"
                   title="Move to trash" onClick={() => remove(note)}><Icon name="delete" /></button>
-                <button className="btn" disabled={busy} onClick={() => edit(note)}><Icon name="edit" /> Edit</button>
-              </>)}
+                <button className="btn" disabled={busy || !!note.problem} onClick={() => edit(note)}><Icon name="edit" /> Edit</button>
+              </>}
             </div>
             {note.problem && <div role="alert" className="notes-warning"><Icon name="warning" />
-              <div><strong>We couldn’t read the details at the top of this file.</strong>
+              <div>{note.unreadable ? <><strong>We couldn’t read this file.</strong>
+                <p>Open it in a text editor. If the text looks right, save it as UTF-8.</p></> : <>
+                <strong>We couldn’t read the details at the top of this file.</strong>
                 <p>Your text is safe. Check the title, tags and date. Use true or false for pinned and archived.
-                  Save the file to edit the note here again.</p>
+                  Save the file to edit the note here again.</p></>}
                 <button className="btn" onClick={() => revealFile(note.file.slice("notes/".length))
                   .catch(() => report("Couldn’t open the file. Check that it’s still in your Notes folder."))}>Open file</button>
               </div></div>}
@@ -264,7 +270,7 @@ export default function Notes({ run, target, openLink, reveal: revealFile, at, r
             {note.text.trim() ? <Markdown title={note.title} text={note.text}
               openLink={url => openLink(url).catch(() => report("Couldn’t open this web link."))}
               toggle={busy || note.trash || note.problem ? undefined : text => check(note, text)} />
-              : <p className="notes-no-text">No text in this note.</p>}
+              : !note.unreadable && <p className="notes-no-text">No text in this note.</p>}
           </article>}
       </section>
     </div>

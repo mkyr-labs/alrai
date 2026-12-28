@@ -51,6 +51,22 @@ test('list and search pick up a hand edit and rebuild the same notes from Markdo
   assert.match(result.problem, /Check the header/)
   assert.deepEqual(await cli('search', 'rates'), [result])
   assert.equal(readFileSync(file, 'utf8'), broken)
+
+  const ansi = Buffer.from('Caf\xe9 \x96 \x805', 'latin1')
+  const utf16 = Buffer.from('\uFEFFCafé – €5', 'utf16le')
+  for (const original of [utf16, Buffer.from(utf16).swap16(), ansi]) {
+    writeFileSync(file, original)
+    assert.equal((await cli('search', 'Café'))[0].preview, 'Café – €5')
+    assert.deepEqual(readFileSync(file), original)
+    await cli('pin', note.id)
+    const pinned = readFileSync(file)
+    const body = original === ansi ? original : original.subarray(2)
+    assert.deepEqual(pinned.subarray(-body.length), body)
+    assert.equal((await cli('read', note.id)).pinned, true)
+  }
+  await cli('tag', note.id, '💡')
+  const upgraded = readFileSync(file, 'utf8')
+  assert.ok(upgraded.includes('💡') && upgraded.endsWith('Café – €5'))
 })
 
 test('old edits, appends and approvals cannot overwrite newer text', async t => {

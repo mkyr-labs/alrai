@@ -52,7 +52,6 @@
 .notes-blank svg { width: 36px; height: 36px; stroke-width: 1.2; color: var(--steel); }
 .notes-back { display: none; }
 .notes-actions { display: flex; min-height: 38px; align-items: center; flex-wrap: wrap; margin-bottom: 20px; }
-.notes-actions:has(> span:only-child:empty) { display: none; }
 .notes-actions > span { margin-right: auto; font-size: 12.5px; color: var(--muted); }
 .notes-actions .btn { display: flex; align-items: center; gap: 7px; margin-left: 8px; }
 .notes-actions .btn svg { width: 14px; height: 14px; }

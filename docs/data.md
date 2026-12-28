@@ -40,7 +40,7 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 
 ## Notes
 
-Notes keeps working documents separate from memory and the Map. Each UTF-8 file in `notes/*.md` holds its title, tags, creation time, pin and archive settings, and Markdown text. The filename without the extension is its ID. A hand edit changes the version. Run `alrai notes read ID` for the latest version before editing or appending. Delete moves the original file to `notes/.trash/`. Use `alrai notes list --trash` and `alrai notes restore ID` to recover it.
+Notes keeps working documents separate from memory and the Map. Each file in `notes/*.md` holds its title, tags, creation time, pin and archive settings, and Markdown text. New notes use UTF-8. Notes also reads UTF-16 with a byte order mark and Windows-1252. The filename without the extension is its ID. A hand edit changes the version. Run `alrai notes read ID` for the latest version before editing or appending. Delete moves the original file to `notes/.trash/`. Use `alrai notes list --trash` and `alrai notes restore ID` to recover it.
 
 `notes/notes.sqlite` holds a local search index and unapproved requests. List and search pick up file changes. Search reads changed files without writing. List updates or rebuilds the index. Removing this database discards pending requests only. See [Notes](../plugins/notes/README.md) for commands and connector setup.
 ## Content Studio
