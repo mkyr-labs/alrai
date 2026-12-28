@@ -112,7 +112,7 @@ export class Store {
     return result.sort(order)
   }
 
-  private get(target: Target, today: string) {
+  get(target: Target, today: string) {
     const row = this.rows.find(r => r.id === target.id)
     if (row && (target.version === undefined || row.version === target.version)) {
       if (target.occurrence === undefined) return this.next(row, today)

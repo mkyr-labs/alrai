@@ -3,12 +3,12 @@ import { clipboard, shell } from "electron";
 import { chatGPT, exchange, type Interaction, type SignIn, apiProvider, checkKey, installed, KeyRejected, localProvider, selectedProvider } from "@alrai/ai";
 import { apiProviders, isApi, usageURL, type ApiId } from "@alrai/ai/catalog";
 import { protection, requireEncryption, readKey, removeKey, storeKey } from "./keys.ts";
-import { planner, type Change, type Decision, type View } from "@alrai/planner";
+import type { bundled } from "./bundled.ts";
 import { chat } from "@alrai/assistant";
 import { clockStyle, displayDate, displayTime } from "@alrai/kit/day";
 import { headerLinks, id, localDay, mapPath, now, pathIn, readPage, removeLeaf, save, writePage } from "@alrai/kit";
 import { Memory, sessions } from "@alrai/memory";
-import { available, providers, starters, unavailable, type Settings, type Readiness, type Job, type ChatUpdate } from "../shared.ts";
+import { available, providers, starters, unavailable, type CalendarItem, type Settings, type Readiness, type Job, type ChatUpdate } from "../shared.ts";
 
 function string(value: unknown) {
   if (typeof value !== "string") throw new Error("Enter text.");
@@ -66,8 +66,9 @@ async function programStatus(provider: "claude" | "codex" | "local", server: str
   return "Not running";
 }
 
-export function actions(memory: Memory, notify: (event: ChatUpdate) => void = () => {}) {
+export function actions(memory: Memory, plugins: ReturnType<typeof bundled>, notify: (event: ChatUpdate) => void = () => {}) {
   const home = memory.home;
+  const calendar = plugins.list.find(p => p.calendar && p.screen);
   const config = pathIn(home, "hub/providers.json");
   const plan = chatGPT(home, protection);
   let pending: { controller: AbortController; link?: string; submit?: (redirect: string) => void } | undefined;
@@ -129,6 +130,7 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
         const ai = await chatProvider();
         controller.signal.throwIfAborted();
         const result = await chat(memory, job.message, job.session, ai, {
+          tools: plugins.tools,
           signal: controller.signal,
           onReply(reply) {
             job.reply = reply;
@@ -165,19 +167,25 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
     return page;
   }
 
-  function overview(session: string, plannerDay?: string) {
+  async function overview(session: string, day?: string, itemId?: string) {
     memory.refresh();
     const at = now(home);
-    let plan: View = { today: [], items: [], todos: [], pending: [] };
+    let plan: { today: CalendarItem[]; items: CalendarItem[]; todos: CalendarItem[]; linked?: CalendarItem } = { today: [], items: [], todos: [] };
     let planError = "";
-    try { plan = planner(home, { command: "view", day: plannerDay }); }
-    catch { planError = "Couldn’t open Planner. Check your Planner data folder and try again."; }
+    if (calendar) {
+      try {
+        const { today, items, todos, linked } = await plugins.bind(calendar.id)("view", itemId ? { itemId } : day ? { day } : {}) as typeof plan;
+        plan = { today, items, todos, linked };
+      } catch { planError = "Couldn’t open " + calendar.name + ". Check your " + calendar.name + " data folder and try again."; }
+    }
+    const pending = await plugins.pending();
     const chats = sessions(home, () => {}).map(({ address, title, last }) => ({
       address, title, at: last.at, preview: last.answer.slice(0, 160),
     })).sort((a, b) => b.at.localeCompare(a.at));
     const suggestions = memory.suggestions();
     return {
-      at, clock: clockStyle(), plan, planError, weekStart: localDay(at, -6), settings, needsChoice, chats, jobs,
+      at, clock: clockStyle(), plugins: plugins.list, calendar, pending, plan, planError,
+      weekStart: localDay(at, -6), settings, needsChoice, chats, jobs,
       turns: session ? memory.visibleTurns(string(session), suggestions) : [],
       pages: memory.mapPages().map(({ address, title, modified, text, header }) => ({
         address, title, modified, text, headerLinks: headerLinks(header).filter(link => link.startsWith("map:")),
@@ -190,12 +198,8 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
   return {
     overview,
     providerStatus,
-    plan(input: Change | Decision) {
-      switch (input.command) {
-        case "approve": case "cancel": return planner(home, input);
-        case "add": case "edit": case "delete": case "move": case "done": return planner(home, input);
-        default: throw new Error("Unknown Planner action.");
-      }
+    run(plugin: string, command: string, args?: Record<string, unknown>) {
+      return plugins.bind(plugin)(command, args);
     },
     chat(session: string, message: string) {
       if (configuring) throw new Error("Wait for the provider check to finish.");
@@ -249,15 +253,16 @@ export function actions(memory: Memory, notify: (event: ChatUpdate) => void = ()
       current(address, modified);
       removeLeaf(home, address);
     },
-    search(query: string) {
+    async search(query: string) {
       const results = memory.index.search(string(query)).map(({ address, title, text }) => ({
         address, title, text: text.slice(0, 120),
       }));
+      if (!calendar) return results;
       try {
         const today = localDay(now(home));
-        const items = planner(home, { command: "search", query }).slice(0, 12);
-        return [...items.map(item => ({
-          address: "planner:" + item.id, title: item.title,
+        const items = await plugins.bind(calendar.id)("search", { query }) as CalendarItem[];
+        return [...items.slice(0, 12).map(item => ({
+          address: calendar.id + ":" + item.id, title: item.title,
           text: [item.kind === "todo" ? "To-do" : "Event", displayDate(item.day, today), displayTime(item.time), item.detail].filter(Boolean).join(" · "),
           item,
         })), ...results];

@@ -1,18 +1,25 @@
-import type { Bridge } from "../shared.ts";
+import type { Bridge, Calls } from "../shared.ts";
 import { contextBridge, ipcRenderer } from "electron";
 
 // Only these methods cross the isolated world boundary. No IPC handle or path API.
-function invoke<K extends keyof Bridge>(key: K): Bridge[K] {
+function invoke<K extends keyof Calls>(key: K): Calls[K] {
   return (async (...args: unknown[]) => {
     const reply = await ipcRenderer.invoke("alrai:" + key, ...args);
     if (reply.error) throw new Error(reply.error);
     return reply.result;
-  }) as Bridge[K];
+  }) as Calls[K];
 }
 
+let claimed = false;
 const bridge: Bridge = {
   overview: invoke("overview"),
-  plan: invoke("plan"),
+  // Only the shell claims this once, before importing any plugin screen.
+  // Each screen then receives its own bound run(command, args) closure.
+  takePluginRunner() {
+    if (claimed) throw new Error("The plugin bridge is already in use.");
+    claimed = true;
+    return invoke("run");
+  },
   chat: invoke("chat"),
   stop: invoke("stop"),
   providerStatus: invoke("providerStatus"),
@@ -37,6 +44,8 @@ const bridge: Bridge = {
   forgetKey: invoke("forgetKey"),
 };
 contextBridge.exposeInMainWorld("alrai", bridge);
+ipcRenderer.on("alrai:notice", (_event, detail) =>
+  window.dispatchEvent(new CustomEvent("alrai-notice", { detail })));
 ipcRenderer.on("alrai:reminder", (_event, detail) =>
   window.dispatchEvent(new CustomEvent("alrai-reminder", { detail })));
 ipcRenderer.on("alrai:refresh", () => window.dispatchEvent(new Event("alrai-refresh")));
