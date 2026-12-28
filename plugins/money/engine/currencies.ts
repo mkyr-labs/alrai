@@ -20,6 +20,8 @@ const places: Record<string, number> = {
   CLF: 4, UYW: 4,
 }
 
+export const currencyCodes = Object.keys(places).sort()
+
 export function scale(currency: string) {
   if (!Object.hasOwn(places, currency)) throw new Error('Use a currency code such as USD, EUR or JPY.')
   return places[currency]!

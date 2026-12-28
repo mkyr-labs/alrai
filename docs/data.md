@@ -56,7 +56,7 @@ Chat lists and searches exclude contact details. If you ask chat for one client'
 
 ## Money
 
-[Money](../plugins/money/README.md) keeps entries, versions, duplicate checks, trash and pending requests in `money/money.sqlite`. Amounts are positive whole minor units with a currency code and a direction. Totals use inclusive local days and keep currencies separate. Only completed entries count. Refunds reduce the corresponding income or spending. Transfers between your accounts have no effect. `alrai money import bank.csv` previews without saving. Add `--confirm` to import. Each export writes a separate `money/entries-*.csv`. Money reads no chat, Map or memory records.
+[Money](../plugins/money/README.md) keeps entries, versions, duplicate checks, trash and pending requests in `money/money.sqlite`. Amounts are positive whole minor units with a currency code and a direction. Totals use inclusive local days and keep currencies separate. Only completed entries count. Refunds reduce the corresponding income or spending. Transfers between your accounts have no effect. `alrai money import bank.csv` previews without saving. Confirmed imports can remember the chosen columns, account currency, date order and meaning of positive amounts in `money/columns-*.json`. Each export writes a separate CSV such as `money/money-2027-02.csv`. Money reads no chat, Map or memory records.
 
 ## Addresses and links
 

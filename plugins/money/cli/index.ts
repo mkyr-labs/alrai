@@ -5,7 +5,7 @@ import { describe, describePreview, duplicates, FormatQuestion, manifest, money,
 
 export const help = `alrai money add in|out AMOUNT CURRENCY [--day YYYY-MM-DD] [--kind income|spending|refund|transfer] [--status planned|done] [--category NAME] [--party NAME] [--note TEXT]
 alrai money list [--trash] | totals [--by category|party]
-alrai money import bank.csv [--date-order dmy|mdy|ymd] [--decimal dot|comma] [--currency CODE] [--keep 4,7] [--confirm]
+alrai money import bank.csv [--date-order dmy|mdy|ymd] [--decimal dot|comma] [--currency CODE] [--positive in|out] [--refunds 5] [--transfers 8] [--keep 4,7] [--skip 3,6] [--confirm]
 alrai money export [--year YYYY]
 alrai money pending | approve ID | cancel ID
 Periods for list, totals and export: --month YYYY-MM | --year YYYY | --from DAY --to DAY | --so-far (this month through today). Default: all dates.
@@ -19,7 +19,15 @@ Planned entries count only when you mark them done.
 Refunds you receive lower spending. Refunds you pay lower income. Both count on the day of the refund.
 Transfers between your own accounts never change totals.`
 
-function ask({ needs, question }: Question) {
+function ask({ needs, question, negativeOnly, examples }: Question) {
+  if (needs === 'positive') {
+    const hint = negativeOnly ? 'Use --positive in for negative purchases or --positive out for negative money in.'
+      : 'Use --positive out for purchases or --positive in for money in.'
+    return [question, ...(examples ?? []).map(row =>
+      `${JSON.stringify(row.name)}  ${row.amount} ${row.currency.replace(/[^A-Za-z]/g, '')}`), hint].join('\n')
+  }
+  if (needs === 'currency') return question + ' Use --currency EUR or another three-letter code.'
+  if (needs === 'columns') return question + ' Use --date-column NAME --amount-column NAME and optionally --description-column NAME --currency-column NAME.'
   return question + (needs === 'dateOrder'
     ? ' Choose --date-order dmy for day first or --date-order mdy for month first.'
     : ' Choose --decimal dot or --decimal comma.')
@@ -32,7 +40,11 @@ function line(item: Entry) {
 function output(result: Entry | Exported | Imported, json: boolean) {
   if (json) return JSON.stringify(result)
   if ('exported' in result) return `Saved ${result.exported} entries to ${result.path}`
-  if ('imported' in result) return `Imported ${result.imported}. Skipped ${duplicates(result.duplicates)}.`
+  if ('imported' in result) {
+    const count = result.skippedInTrash
+    const trash = count ? ` ${count} matched ${count === 1 ? 'an entry' : 'entries'} in Trash.` : ''
+    return `Imported ${result.imported}. Skipped ${duplicates(result.duplicates)}.` + trash
+  }
   return line(result)
 }
 
@@ -110,15 +122,21 @@ export function runMoney(home: string, args: string[], json: boolean) {
       if (json) return JSON.stringify(result)
       if ('needs' in result) return ask(result)
       const example = result.rows.filter(row => row.skip).slice(0, 2).map(row => row.record).join(',')
-      const hint = csv.keep ? '\nInclude the same --keep choices when you confirm.'
-        : example ? `\nTo include flagged rows, use their row numbers. For example, --keep ${example}.` : ''
-      return describePreview(result) + hint +
+      const nearby = result.rows.filter(row => row.duplicate && !row.skip).slice(0, 2).map(row => row.record).join(',')
+      const hint = (example ? `\nTo include matches, use --keep ${example}.` : '') +
+        (nearby ? `\nTo leave out other matches, use --skip ${nearby}.` : '') +
+        (csv.keep || csv.skip ? '\nRepeat your choices when confirming.' : '')
+      const pending = result.pending.length ? `\nEach undecided row needs --keep or --skip. Check ${result.pending.join(', ')}.` : ''
+      const saved = [result.canChangeDateOrder && !csv.dateOrder && '--date-order ' + result.dateOrder,
+        result.positive && !csv.positive && '--positive ' + result.positive].filter(Boolean).join(' ')
+      return describePreview(result) + pending + hint + (saved ? '\nTo use these saved choices, include ' + saved + '.' : '') +
         '\nNothing saved. Check these rows, then repeat money import with --confirm.'
     }
     case 'export': return output(money(home, { command, ...range }), json)
     case 'pending': {
       const requests = money(home, { command })
-      return json ? JSON.stringify(requests) : requests.map(r => r.id + '  ' + r.summary).join('\n') || 'No changes waiting.'
+      return json ? JSON.stringify(requests) : requests.map(r => r.id + '  ' + r.summary +
+        (r.stale ? ' Out of date. ' + r.stale + ' Cancel this request.' : '')).join('\n') || 'No changes waiting.'
     }
     case 'approve': return output(money(home, { command, id: String(values.id) }), json)
     case 'cancel': {

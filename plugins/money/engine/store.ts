@@ -6,10 +6,11 @@ import type { Csv } from './csv.ts'
 export type Change = ({ command: 'add' } & Add)
   | ({ command: 'edit', id: string, version: number } & Partial<Add>)
   | { command: 'delete' | 'restore', id: string, version: number }
-export type Import = { command: 'import' } & Csv
+export type Import = { command: 'import', review?: string } & Csv
 export type Export = { command: 'export' } & Period
 export type Write = Change | Import | Export
-export type Request = { id: string, summary: string }
+export type Origin = { session?: string, turn?: string }
+export type Request = Origin & { id: string, summary: string, stale?: string }
 type Proposal = Request & { change: Write, snapshot?: string }
 
 const file = 'money/money.sqlite'
@@ -59,15 +60,34 @@ export class Store {
   }
 
   sources() {
-    return this.db.prepare(`SELECT ${columns},source FROM entries`).all() as unknown as
-      (Omit<Entry, 'amount' | 'trashed'> & { source: string | null })[]
+    return this.db.prepare(`SELECT ${columns},source FROM entries
+      WHERE source IS NULL OR source NOT LIKE 'undone:%' ORDER BY rowid`).all()
+      .map(row => ({ ...entry(row), source: row.source as string | null }))
+  }
+
+  suggestions() {
+    const rows = this.db.prepare(`SELECT currency,direction,kind,party,category,source
+      FROM entries WHERE trashed=0 ORDER BY rowid DESC`).all() as unknown as
+      (Pick<Fields, 'currency' | 'direction' | 'kind' | 'party' | 'category'> & { source: string | null })[]
+    const last = rows.find(row => !row.source) ?? rows[0]
+    if (!last) return
+    const ordinary = rows.filter(row => row.kind === 'income' || row.kind === 'spending')
+    const kind = (ordinary.find(row => !row.source) ?? ordinary[0])?.kind ?? 'income'
+    const direction = kind === 'income' ? 'in' as const : 'out' as const
+    const payees = new Map<string, string>()
+    const categories = new Set<string>()
+    for (const { party, category } of rows) {
+      if (party && !payees.get(party)) payees.set(party, category)
+      if (category) categories.add(category)
+    }
+    return { currency: last.currency, direction, kind, payees: [...payees], categories: [...categories] }
   }
 
   preview(change: Change) {
     if (change.command === 'add') return { after: fields(change, this.today) }
     const row = this.db.prepare(`SELECT ${columns} FROM entries WHERE id=? AND version=? AND trashed=?`)
       .get(change.id, change.version, Number(change.command === 'restore'))
-    if (!row) throw new Error('That entry has changed or is missing. List it again to get the current version.')
+    if (!row) throw new Error('That entry has changed or is missing. Reopen it from the ledger to see the latest version.')
     const before = entry(row)
     if (change.command === 'edit' && Object.keys(change).length === 3) throw new Error('Say what to change.')
     return { before, after: fields(change.command === 'edit' ? change : {}, this.today, before) }
@@ -82,23 +102,49 @@ export class Store {
     return { ...item, id: key, version: 1, trashed: false }
   }
 
+  undoImport(ids: string[]) {
+    // Keep an undone import restorable without making the next preview skip it.
+    const remove = this.db.prepare(`UPDATE entries SET trashed=1,version=2,source='undone:' || source
+      WHERE id=? AND version=1 AND trashed=0 AND source IS NOT NULL`)
+    for (const key of ids) {
+      if (!remove.run(key).changes)
+        throw new Error('An imported entry has changed. Nothing was moved to the trash.')
+    }
+    return { trashed: ids.length }
+  }
+
   apply(change: Change, { before, after } = this.preview(change)): Entry {
     if (!before) return this.insert(after)
     const trashed = change.command === 'delete'
     this.db.prepare(`UPDATE entries SET version=version+1,trashed=?,day=?,amountMinor=?,currency=?,direction=?,
-      kind=?,status=?,category=?,party=?,note=? WHERE id=?`)
+      kind=?,status=?,category=?,party=?,note=?,
+      source=CASE WHEN source LIKE 'undone:%' THEN substr(source,8) ELSE source END WHERE id=?`)
       .run(Number(trashed), after.day, BigInt(after.amountMinor), after.currency, after.direction, after.kind,
         after.status, after.category, after.party, after.note, before.id)
     return { ...after, id: before.id, version: before.version + 1, trashed }
   }
 
   pending(): Request[] {
-    return this.db.prepare("SELECT id,json_extract(proposal,'$.summary') AS summary FROM requests ORDER BY rowid")
-      .all().map(row => ({ id: String(row.id), summary: String(row.summary) }))
+    const rows = this.db.prepare(`SELECT r.id, json_extract(proposal,'$.summary') AS summary,
+      json_extract(proposal,'$.session') AS session, json_extract(proposal,'$.turn') AS turn,
+      json_extract(proposal,'$.change.command') AS action, json_extract(proposal,'$.change.version') AS requested,
+      e.version, e.trashed FROM requests r LEFT JOIN entries e ON e.id=json_extract(proposal,'$.change.id')
+      ORDER BY r.rowid`).all()
+    return rows.map(row => {
+      const request: Request = { id: String(row.id), summary: String(row.summary),
+        ...(row.session && row.turn ? { session: String(row.session), turn: String(row.turn) } : {}) }
+      if (row.action === 'edit' || row.action === 'delete' || row.action === 'restore') {
+        if (row.version === null) request.stale = 'This entry is no longer available.'
+        else if (row.action === 'restore' && !row.trashed) request.stale = 'This entry was already restored.'
+        else if (row.action !== 'restore' && row.trashed) request.stale = 'This entry was moved to the trash.'
+        else if (row.version !== row.requested) request.stale = 'This entry has changed.'
+      }
+      return request
+    })
   }
 
-  propose(change: Write, summary: string, snapshot?: string) {
-    const proposal = JSON.stringify({ change, summary, snapshot })
+  propose(change: Write, summary: string, snapshot?: string, origin?: Origin) {
+    const proposal = JSON.stringify({ change, summary, snapshot, session: origin?.session, turn: origin?.turn })
     // Two identical purchases still need two independent decisions.
     if (change.command !== 'add') {
       const existing = this.db.prepare('SELECT id FROM requests WHERE proposal=?').get(proposal)
