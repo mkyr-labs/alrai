@@ -155,6 +155,7 @@ export function parseNotes(data: Partial<Query> & {
       correction: correction && !breakdown,
       quantity: line(f.quantity), returned: kind === 'return', price })
     if (!checked && flow && (correction || item.action === 'remove')) notes.paymentIssue = 'target'
+    if (checked?.kind === 'event' && flow && !f.quantity) notes.paymentIssue ??= 'amount'
     // The store checks duplicate transfers by date, even if a model
     // labels another payment of the same amount a repeat.
     if (checked && (f.action !== 'repeat' || checked.action === 'none' ||
@@ -166,7 +167,7 @@ export function parseNotes(data: Partial<Query> & {
     const quote = line(f?.quote)
     return !/[?？]/.test(quote) && quoted(input.message, quote) && !quoted(request, quote)
   }
-  const expected = notes.facts.length ? transfers.filter(current) : transfers
+  const expected = transfers.filter(f => current(f) && !f.quantity)
   if (expected.length > notes.facts.filter(f => f.kind === 'payment' || f.kind === 'undated').length) {
     notes.paymentIssue ??= 'details'
   }

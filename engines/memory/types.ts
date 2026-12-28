@@ -38,7 +38,7 @@ export interface Observation extends Measures {
 
 export interface Notes {
   missingFact?: boolean
-  paymentIssue?: 'target' | 'details'
+  paymentIssue?: 'target' | 'details' | 'amount'
   secret?: boolean
   query?: Query
   summary: string

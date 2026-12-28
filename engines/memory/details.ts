@@ -115,7 +115,7 @@ export function ground(item: Observation, input: Source) {
   const dateOnly = isPayment && item.action === 'change' && item.when && transfer &&
     !item.amount && !supplied.length && (!value || value === transfer.amount) ? transfer : undefined
   if (dateOnly) item.amount = dateOnly.amount
-  if (monetary && !item.amount) return
+  if (item.kind === 'rate' && !item.amount) return
   if (monetary) item.currency ||= (isPayment && transfer?.currency) || currency || null
   if (!monetary && item.kind !== 'currency') item.currency = null
   if (!monetary && item.kind !== 'percent') item.amount = null
@@ -133,7 +133,15 @@ export function ground(item: Observation, input: Source) {
     const receipt = sentences.length === 1 ? item.quote :
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
-    const day = outside ? '' : paymentDay(when, receipt, at, fallback)
+    const day = outside ? '' : paymentDay(when, receipt, at, item.amount ? fallback : '')
+    if (!item.amount) {
+      // Keep the dated statement in memory while waiting for the amount.
+      // No payment or Map edit can be made from an incomplete receipt.
+      if (!day || correcting || transfer || item.action === 'none') return
+      return { ...item, kind: 'event' as const, text: item.quote, validFrom: day, validUntil: '',
+        person: item.person && quoted(item.quote, item.person) ? item.person : null, role: null,
+        flow: null, currency: null, action: 'none' as const, replaces: '', oldLine: '' }
+    }
     if (transfer && !correcting && (day !== oldDay || item.action === 'none' && item.amount !== transfer.amount)) {
       transfer = undefined
     }

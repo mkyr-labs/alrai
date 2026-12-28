@@ -482,8 +482,14 @@ test('a payment clause survives a task, a question mark or a status marker, or a
   await moneyChat(memory, 'Save this: ' + paid, [payment(paid, '80')], {}, '[STATUS]')
   const unknown = 'Sold two courses today.'
   const result = await moneyChat(memory, unknown, [{ ...payment(unknown, ''), quantity: '2' }])
-  assert.match(result.notice!, /amount/)
+  assert.doesNotMatch(result.notice ?? '', /\?/)
   assert.equal(memory.facts().find(f => f.kind === 'event')?.text, unknown)
+  const incomplete = 'Nova finally paid me yesterday.'
+  const followUp = await moneyChat(memory, incomplete, [payment(incomplete, '', 'yesterday')])
+  assert.equal(followUp.notice, 'How much was it?')
+  const event = memory.facts().find(f => f.text === incomplete)!
+  assert.equal(event.kind, 'event')
+  assert.equal(localDay(event.validFrom), '2025-12-31')
   assert.deepEqual(memory.facts().filter(f => f.kind === 'payment').map(f => f.amount), ['8000', '150000', '7000', '20000'])
 })
 

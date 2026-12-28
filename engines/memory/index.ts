@@ -212,6 +212,7 @@ export class Memory {
         !context.facts.some(old => old.kind === 'undated' && old.amount === f.amount &&
           old.currency === f.currency && old.flow === f.flow && old.person === f.person))
       if (notes.paymentIssue === 'details') turn.notice ??= 'Could you repeat the payment amount and date?'
+      if (notes.paymentIssue === 'amount') turn.notice ??= 'How much was it?'
       if (notes.paymentIssue === 'target') turn.notice ??= 'Which payment did you mean?'
       if (uncertain) turn.notice ??= 'What day did that payment happen?'
       if (notes.missingFact) turn.notice ??= 'I couldn’t verify every detail. Could you repeat the missing part?'
