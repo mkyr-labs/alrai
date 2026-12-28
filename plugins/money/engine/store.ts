@@ -60,8 +60,8 @@ export class Store {
   }
 
   sources() {
-    return this.db.prepare(`SELECT ${columns},source FROM entries`).all() as unknown as
-      (Omit<Entry, 'amount' | 'trashed'> & { source: string | null })[]
+    return this.db.prepare(`SELECT ${columns},source FROM entries ORDER BY rowid`).all()
+      .map(row => ({ ...entry(row), source: row.source as string | null }))
   }
 
   preview(change: Change) {

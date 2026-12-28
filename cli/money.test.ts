@@ -70,6 +70,36 @@ test('overlapping exports match each saved entry once and add only the remaining
   assert.equal(statement('2027-02-19', '10.01', '25.00').imported, 0)
 })
 
+test('a bank statement after manual entries does not double February income and spending', t => {
+  const home = fixture(t)
+  for (const [day, direction, amount, party] of [
+    ['01', 'in', '4200', 'Fieldwork Media GmbH'], ['01', 'out', '890', 'River Street Studio'],
+    ['04', 'out', '68.20', 'Deutsche Bahn'], ['05', 'out', '1249', 'Foto Meyer'],
+    ['17', 'in', '95', 'Patreon'], ['18', 'out', '629.15', 'Other expenses'],
+  ] as const) {
+    money(home, { command: 'add', day: '2027-02-' + day, currency: 'EUR', direction, amount, party,
+      note: party === 'Patreon' ? '' : 'Logged by hand' })
+  }
+  const csv = `Date,Amount,Currency,Payee
+2027-02-01,4200,EUR,Fieldwork Media GmbH
+2027-02-01,-890,EUR,River Street Studio
+2027-02-04,-68.20,EUR,Deutsche Bahn
+2027-02-05,-1249,EUR,Foto Meyer
+2027-02-14,-23.18,EUR,Edeka
+2027-02-17,95,EUR,Patreon
+2027-02-18,184.60,EUR,Payout
+2027-02-19,-13.90,EUR,Tools
+2027-02-20,-9.99,EUR,Hosting`
+  assert.deepEqual(money(home, { command: 'import', csv }), { imported: 4, duplicates: 5 })
+  const [total] = money(home, { command: 'totals', month: '2027-02' })
+  assert.deepEqual([total?.income, total?.spending], ['4479.60', '2883.42'])
+  const late = money(home, { command: 'preview', csv: 'Date,Amount,Currency,Payee\n2027-02-08,-1249,EUR,Photo store\n2027-02-08,-1249,EUR,Photo store' })
+  assert.ok('rows' in late)
+  assert.equal(late.duplicates, 1)
+  assert.equal(late.skipped, 0)
+  assert.equal(late.rows[0]?.match?.party, 'Foto Meyer')
+})
+
 test('refunds reverse the correct side, transfers and plans do not affect completed totals', t => {
   const home = fixture(t)
   const add = { command: 'add', currency: 'EUR', category: 'work' } as const

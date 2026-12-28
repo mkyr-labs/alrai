@@ -75,7 +75,8 @@ export function describePreview(result: Preview) {
   return [header, ...(unused ? [`Unused columns: ${unused}. Check the direction of each payment before confirming.`] : []),
     ...result.rows.map(row => {
       const action = row.skip ? 'Skip likely duplicate  ' : row.duplicate ? 'Keep likely duplicate  ' : ''
-      return `Row ${row.record}  ${action}${describe(row)}`
+      const saved = row.match ? '\n  ' + (row.match.trashed ? 'In trash' : 'Saved') + '  ' + describe(row.match) : ''
+      return `Row ${row.record}  ${action}${describe(row)}` + saved
     })].join('\n')
 }
 

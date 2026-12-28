@@ -1,9 +1,10 @@
+import { localDay } from '@alrai/kit'
 import { createHash } from 'node:crypto'
 import { fields, validDay, type Add, type Entry, type Fields } from './ledger.ts'
 
 type Order = 'ymd' | 'mdy' | 'dmy'
 type Decimal = 'dot' | 'comma'
-export type Csv = { csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal, keep?: string }
+export type Csv = { csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal, keep?: string, skip?: string }
 export type Question = { needs: 'dateOrder' | 'decimal', question: string }
 
 export class FormatQuestion extends Error {
@@ -85,7 +86,7 @@ function fingerprint(item: Omit<Fields, 'amount'>) {
 const unescapeCell = (value: string) => value.replace(/^'(?=['=+@-])/, '')
 
 export function parseCsv(input: Csv) {
-  if (input.keep !== undefined && !/^[1-9]\d*(?:,\s*[1-9]\d*)*$/.test(input.keep))
+  if ([input.keep, input.skip].some(list => list !== undefined && !/^[1-9]\d*(?:,\s*[1-9]\d*)*$/.test(list)))
     throw new Error('Use the row numbers from the preview, separated by commas, such as 4,7.')
   const csv = input.csv.replace(/^\uFEFF/, '')
   const header = csv.split(/[\r\n]/, 1)[0]!
@@ -120,7 +121,7 @@ export function parseCsv(input: Csv) {
   const dateOrder = dates[0]!, format = formats[0]!
   return {
     dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns,
-    keep: input.keep?.split(',').map(Number) ?? [],
+    keep: input.keep?.split(',').map(Number) ?? [], skip: input.skip?.split(',').map(Number) ?? [],
     rows: rows.map(({ row, record, raw, direction }) => {
       const cell = (index: number) => row[col.moneyId] ? unescapeCell(row[index] ?? '') : row[index] ?? ''
       try {
@@ -141,47 +142,68 @@ export function parseCsv(input: Csv) {
 
 export type Batch = ReturnType<typeof parseCsv>
 
-// Only saved entries can match. One entry may have several keys but can cover only one CSV row.
-export function preview(batch: Batch, existing: (Omit<Fields, 'amount'> & { id: string, source: string | null })[]) {
-  const saved = new Map<string, string[]>()
-  const matched = new Set<string>()
-  function index(key: string, id: string) {
-    const ids = saved.get(key) ?? []
-    ids.push(id)
-    saved.set(key, ids)
+type Saved = Entry & { source: string | null }
+
+// Reserve stronger matches across the entire file before trying nearby days.
+// Buckets contain only previously saved payments. Each can be claimed once.
+function matches(batch: Batch, existing: Saved[]) {
+  const buckets = new Map<string, Saved[]>()
+  const used = new Set<string>()
+  const key = (item: Fields, day = item.day) =>
+    [day, item.currency, item.direction, item.amountMinor, item.status].join(':')
+  function index(key: string, entry: Saved) {
+    const rows = buckets.get(key) ?? []
+    rows.push(entry)
+    buckets.set(key, rows)
   }
-  function match(key: string) {
-    const ids = saved.get(key)
-    while (ids?.length) {
-      const id = ids.pop()!
-      if (matched.has(id)) continue
-      matched.add(id)
-      return true
+  for (const entry of existing) {
+    if (entry.source) index(entry.source, entry)
+    index('money:' + entry.id, entry)
+    index('all:' + fingerprint(entry), entry)
+    index(key(entry) + ':' + entry.party.toLowerCase(), entry)
+    index(key(entry), entry)
+  }
+  const found = new Map<number, { match: Entry, exact: boolean }>()
+  function reserve(lookup: (row: Batch['rows'][number]) => string, exact: boolean) {
+    for (const row of batch.rows) {
+      if (found.has(row.record)) continue
+      const candidates = buckets.get(lookup(row))
+      while (candidates?.length) {
+        const { source, ...match } = candidates.pop()!
+        if (used.has(match.id)) continue
+        used.add(match.id)
+        const differentIds = source?.startsWith('bank:') && row.source.startsWith('bank:') && source !== row.source
+        found.set(row.record, { match, exact: exact && !differentIds })
+        break
+      }
     }
-    return false
   }
-  for (const row of existing) {
-    const key = fingerprint(row)
-    index('money:' + row.id, row.id)
-    if (row.source) index(row.source, row.id)
-    index('content:' + key, row.id)
-    if (!row.source?.includes(':')) index('unnumbered:' + key, row.id)
+  reserve(row => row.source, true)
+  reserve(row => 'all:' + fingerprint(row.item), true)
+  reserve(({ item }) => key(item) + ':' + item.party.toLowerCase(), true)
+  reserve(({ item }) => key(item), true)
+  for (const offset of [-1, 1, -2, 2, -3, 3]) {
+    reserve(({ item }) => key(item, localDay(item.day + 'T12:00:00', offset)), false)
   }
-  // Reserve exact source matches first. Different known transaction IDs mean different payments.
-  const exact = batch.rows.map(({ source }) => match(source))
-  const keep = new Set(batch.keep)
-  const rows = batch.rows.map(({ record, item, source }, i) => {
-    const duplicate = exact[i] || match((source.includes(':') ? 'unnumbered:' : 'content:') + fingerprint(item))
-    const kept = duplicate && keep.has(record)
-    if (kept) keep.delete(record)
-    return { record, ...item, duplicate, skip: duplicate && !kept }
+  return found
+}
+
+export function preview(batch: Batch, existing: Saved[]) {
+  const found = matches(batch, existing)
+  const keep = new Set(batch.keep), skip = new Set(batch.skip)
+  const rows = batch.rows.map(({ record, item }) => {
+    const pair = found.get(record)
+    const kept = pair && keep.delete(record)
+    const skipped = pair && !kept && skip.delete(record)
+    return { record, ...item, duplicate: !!pair, match: pair?.match, exact: !!pair?.exact,
+      skip: !!skipped || (!!pair?.exact && !kept) }
   })
-  if (keep.size) throw new Error('Only keep rows marked as likely duplicates. Check the preview and the row numbers.')
+  if (keep.size || skip.size) throw new Error('Choose keep or skip only once per matched row. Check the preview and row numbers.')
   const duplicates = rows.filter(row => row.duplicate).length
   const skipped = rows.filter(row => row.skip).length
   const inCount = rows.filter(row => row.direction === 'in').length
   // Keep choices can change after the member has checked these rows, but the matches cannot.
-  const review = createHash('sha256').update(JSON.stringify([batch.rows, rows.map(row => row.duplicate)])).digest('hex')
+  const review = createHash('sha256').update(JSON.stringify([batch.rows, rows.map(row => row.match)])).digest('hex')
   return { review, dateOrder: batch.dateOrder, decimal: batch.decimal, unusedColumns: batch.unusedColumns,
     inCount, outCount: rows.length - inCount, rows, duplicates, skipped, newEntries: rows.length - skipped }
 }

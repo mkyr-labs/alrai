@@ -13,15 +13,20 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
   const [error, setError] = useState("")
   const [reading, setReading] = useState(false)
   const [currency, setCurrency] = useState("")
-  const [keep, setKeep] = useState(new Set<number>())
+  const [choices, setChoices] = useState(new Map<number, string>())
   const locked = busy || reading
   const preview = result && "rows" in result ? result : undefined
-  const count = preview ? preview.newEntries + keep.size : 0
+  const matches = preview?.rows.filter(row => row.duplicate) ?? []
+  const decision = (row: Preview["rows"][number]) => choices.get(row.record) ?? (row.exact ? "skip" : "")
+  const undecided = matches.filter(row => !decision(row)).length
+  const kept = matches.filter(row => decision(row) === "keep").map(row => row.record)
+  const skipped = matches.filter(row => !row.exact && decision(row) === "skip").map(row => row.record)
+  const count = preview ? preview.rows.length - matches.length + kept.length : 0
   async function inspect(next: Csv) {
     setReading(true)
     setInput(next)
     setResult(undefined)
-    setKeep(new Set())
+    setChoices(new Map())
     setError("")
     try { setResult(await run("preview", next) as Preview | Question) }
     catch (e) { setError(message(e)) }
@@ -43,11 +48,12 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
     }
   }
   async function save() {
-    if (!preview || !count || locked) return
+    if (!preview || !count || locked || undecided) return
     let response: Imported
     const saved = await change(async () => {
       response = await run("import", { ...input, review: preview.review,
-        ...(keep.size ? { keep: [...keep].join(",") } : {}) }) as Imported
+        ...(kept.length ? { keep: kept.join(",") } : {}),
+        ...(skipped.length ? { skip: skipped.join(",") } : {}) }) as Imported
     }, "", setError)
     if (saved) finish(response!)
   }
@@ -95,37 +101,48 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
         {!!preview.unusedColumns.length && <p className="money-warning">Unused columns: {preview.unusedColumns.join(", ")}.
           Check payments marked as money in before you import.</p>}
         {!!preview.duplicates && <div className="money-matches">
-          <span><b>{preview.duplicates} possible {preview.duplicates === 1 ? "match" : "matches"}</b> with saved entries.
-            Tick Keep to import a match too.</span>
-          <button className="btn" disabled={locked} onClick={() => setKeep(keep.size === preview.duplicates
-            ? new Set() : new Set(preview.rows.filter(r => r.duplicate).map(r => r.record)))}>
-            {keep.size === preview.duplicates ? "Skip matches" : "Keep all"}</button>
+          <span><b>{matches.length} possible {matches.length === 1 ? "match" : "matches"}.</b> Keep both only for separate payments.
+            {!!undecided && " Choose Keep or Skip for " + undecided + (undecided === 1 ? " row." : " rows.")}</span>
+          <button className="btn" disabled={locked} onClick={() => setChoices(new Map(matches.map(row =>
+            [row.record, kept.length === matches.length ? "skip" : "keep"])))}>
+            {kept.length === matches.length ? "Skip matches" : "Keep all"}</button>
         </div>}
-        <div className="money-preview-grid money-head"><span>Row</span><span>Entry</span><span>Amount</span><span>Import</span></div>
-        <Rows items={preview.rows} height={66} label="CSV preview" render={row =>
-          <div className={"money-preview-grid money-row" + (row.duplicate && !keep.has(row.record) ? " money-skip" : "")}>
+        <div className="money-preview-grid money-head"><span>Row</span><span>Statement</span><span>Saved entry</span><span>Amount</span><span>Import</span></div>
+        <Rows items={preview.rows} height={84} label="CSV preview" render={row =>
+          <div className={"money-preview-grid money-row" + (row.duplicate && decision(row) === "skip" ? " money-skip" : "")}>
             <span>{row.record}</span>
             <span className="money-name" title={[dayLabel(row.day), kindName(row), row.status, row.party, row.category, row.note].filter(Boolean).join(" · ")}>
               <b>{row.party || row.note || row.category || kindName(row)}</b>
               <small>{dayLabel(row.day)} · {kindName(row)}{row.status === "planned" ? " · Planned" : ""}
                 {row.category && " · " + row.category}{row.note && row.party && " · " + row.note}</small>
             </span>
+            <span className="money-name money-saved">
+              {row.match && <Saved item={row.match} />}
+            </span>
             <Amount item={row} />
-            {row.duplicate ? <label><input disabled={locked} type="checkbox" checked={keep.has(row.record)}
-              aria-label={"Keep row " + row.record} onChange={e => {
-                const next = new Set(keep)
-                if (e.target.checked) next.add(row.record)
-                else next.delete(row.record)
-                setKeep(next)
-              }} />Keep</label> : <span>New</span>}
+            {row.duplicate ? <select disabled={locked} aria-label={"Import row " + row.record} value={decision(row)}
+              onChange={e => setChoices(new Map(choices).set(row.record, e.target.value))}>
+              {!row.exact && <option value="" disabled>Choose</option>}
+              <option value="skip">Skip</option><option value="keep">Keep</option>
+            </select> : <span>New</span>}
           </div>} />
         <footer className="money-confirm">
-          <span>{count} to import · {preview.rows.length - count} to skip</span>
-          <button className="btn primary" disabled={!count || locked} onClick={save}>
-            {count === 0 ? "Nothing to import" : count === 1 ? "Import 1 entry" : "Import " + count + " entries"}
+          <span>{count} to import · {preview.rows.length - count - undecided} to skip{undecided ? " · " + undecided + " to review" : ""}</span>
+          <button className="btn primary" disabled={!count || locked || !!undecided} onClick={save}>
+            {undecided ? "Review matches" : count === 0 ? "Nothing to import" : count === 1 ? "Import 1 entry" : "Import " + count + " entries"}
           </button>
         </footer>
       </>}
     </>}
   </section>
+}
+
+function Saved({ item }: { item: NonNullable<Preview["rows"][number]["match"]> }) {
+  const name = item.party || item.note || item.category || kindName(item)
+  return <>
+    <b title={[name, item.category, item.note].filter(Boolean).join(" · ")}>
+      <span className="money-compact">Saved · </span>{item.trashed && "In trash · "}{name}
+    </b>
+    <small>{dayLabel(item.day)} · {kindName(item)}{item.note && item.party && " · " + item.note}</small>
+  </>
 }
