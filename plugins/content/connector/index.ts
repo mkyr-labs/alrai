@@ -23,7 +23,7 @@ function text(value: unknown) {
 async function propose(change: Change) {
   const { id, summary, reused } = content(home, { command: 'propose', change })
   const pending = () => text({ pending: id, summary,
-    message: 'No change made. The member can approve or cancel in the Content Studio CLI.' })
+    message: 'No change made. Ask the member to run alrai content pending to review the request before approving or cancelling it.' })
   const elicitation = server.getClientCapabilities()?.elicitation
   if (reused || !elicitation || ('url' in elicitation && !('form' in elicitation))) return pending()
   const reply = await server.elicitInput({

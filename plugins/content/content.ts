@@ -64,15 +64,45 @@ export function describe(piece: Piece) {
 }
 
 export function summary(change: Change, before: Piece | undefined, after: Piece) {
-  if (change.command === 'stage' && before?.stage === 'posted') {
-    const planned = before.plannedDay ? `, planned day (${before.plannedDay})` : ''
-    return `Move back to ${after.stage} and remove the posted day (${before.postedDay})${planned} and link · ${after.title} · ${before.link}`
-  }
+  if (change.command === 'idea') return 'Save idea · ' + after.title + (after.tag && ' · #' + after.tag)
+  if (!before) throw new Error('Choose an idea or piece first.')
+  const piece = [after.title, after.platform].filter(Boolean).join(' · ')
+  const fromTo = (was: string | null, next: string | null) => was && was !== next ? was + ' → ' + next : next
   switch (change.command) {
-    case 'idea': return 'Save idea · ' + after.title + (after.tag && ' · #' + after.tag)
-    case 'delete': return (after.scriptPath ? 'Move to trash and keep the script' : 'Move to trash') + ' · ' + describe(after)
-    case 'restore': return 'Restore from trash · ' + describe(after)
-    case 'script-write': return 'Replace the entire script for ' + describe(after) + '\n' + change.text
-    default: return describe(before!) + ' → ' + describe(after)
+    case 'develop':
+      return ['Develop idea', after.title, change.format.replace('-', ' '), after.platform].join(' · ')
+    case 'edit': {
+      const details = [before.stage === 'idea' ? 'Edit idea' : 'Edit piece', before.title]
+      if (before.title !== after.title) details.push('New title “' + after.title + '”')
+      if (before.tag !== after.tag)
+        details.push(after.tag ? 'Tag ' + fromTo(before.tag && '#' + before.tag, '#' + after.tag) : 'Remove tag #' + before.tag)
+      if (before.format !== after.format) details.push('Format ' + fromTo(before.format, after.format)?.replaceAll('-', ' '))
+      if (before.platform !== after.platform) details.push('Platform ' + fromTo(before.platform, after.platform))
+      return details.join(' · ')
+    }
+    case 'script-write':
+      return 'Replace the entire script · ' + piece + '\nAny previous draft will be kept.\n\n' + change.text
+    case 'stage': {
+      const back = 'Move back to ' + after.stage
+      if (before.postedDay) {
+        const planned = before.plannedDay ? `, planned day (${before.plannedDay})` : ''
+        return `${back} and remove the posted day (${before.postedDay})${planned} and link · ${piece} · ${before.link}`
+      }
+      if (before.plannedDay) return `${back} and remove the planned day (${before.plannedDay}) · ${piece}`
+      return (after.stage === 'ready' ? 'Mark as ready' : back) + ' · ' + piece
+    }
+    case 'schedule':
+      return [before.plannedDay ? 'Reschedule' : 'Schedule', after.title,
+        fromTo(before.platform, after.platform), fromTo(before.plannedDay, after.plannedDay)].join(' · ')
+    case 'posted':
+      return [before.postedDay ? 'Correct posting details' : 'Mark as posted', piece,
+        fromTo(before.postedDay, after.postedDay), fromTo(before.link, after.link)].join(' · ')
+    case 'delete':
+    case 'restore': {
+      const action = change.command === 'restore' ? 'Restore from trash'
+        : after.scriptPath ? 'Move to trash and keep the script' : 'Move to trash'
+      return [action, piece, after.tag && '#' + after.tag, after.format?.replace('-', ' '), after.stage,
+        after.postedDay ?? after.plannedDay, after.link].filter(Boolean).join(' · ')
+    }
   }
 }
