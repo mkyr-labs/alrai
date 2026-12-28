@@ -6,9 +6,9 @@ Keep track of who you work with, where each deal stands and when to follow up. T
 
 Open **Deals & clients** from the rail. Start with **New client**, then add a deal on the client's page.
 
-- **Pipeline** shows each stage's totals by currency. Select a stage to filter. Choose a deal's stage to move it, its title to edit it or its client name to open the client page.
-- **Clients** lets you search, edit contact details and log calls, meetings or messages on the timeline.
-- **Follow-ups** shows overdue items first. Choose a date to reschedule or **Done** to clear the follow-up. This leaves the deal's stage unchanged.
+- **Pipeline** shows each stage's totals by currency and each open deal's next date. Select a stage to filter. Choose a deal's stage to move it, its title to edit it or its client name to open the client page. With the keyboard, choose a stage with the arrows and confirm with Enter. You can add a new client without leaving a deal draft.
+- **Clients** lets you search, edit contacts, set a follow-up before you have a deal, and log or correct a call, meeting or message. Names with and without accents match. The local client picker shows the email address or latest deal for matching names.
+- **Follow-ups** shows client reminders, deal reminders, deliveries and payments through today, oldest first. Choose a date to reschedule. **Done** lets you log what happened and choose another follow-up in one step. Both fields are optional. Change the stage when delivered or paid.
 - Use **Undo** after a change, or open **Trash** to restore a removed record later. The export button saves a private CSV copy after confirmation.
 
 Chat proposals appear under **Needs your OK**. Check the details before choosing **Approve** or **Cancel**.
@@ -31,28 +31,29 @@ alrai deals export
 ```
 
 - A client can be a person or company. Omit `--kind` to leave it unspecified. Add `--phone` or `--notes` as needed. `clients "words"` filters by name. Use an ID or a unique name for one client. Each new client gets a separate ID, even when names match. `client CLIENT` shows local contact details, deals and the timeline, newest interaction first.
-- A deal starts as a **lead** unless you give `--stage`. Choose lead, talking, agreed, delivering, delivered, paid or lost. Paid only changes the stage. There is no payment ledger.
-- Give both a value and a currency. The plugin uses [ISO 4217 minor units](https://www.six-group.com/en/products-services/financial-information/market-reference-data/data-standards.html) and rejects extra decimal places. For example, 1500.00 USD is stored as the integer string `150000`, 1500 JPY as `1500` and 1.250 KWD as `1250`. The pipeline totals each currency separately within its stage.
-- Dates are local calendar days in YYYY-MM-DD. `due` shows every scheduled follow-up through today, oldest first. Reschedule it or use `follow-up DEAL clear` when done. Moving stages leaves the follow-up in place. Delivery and payment dates are separate from follow-ups.
+- A deal starts as a **lead** unless you give `--stage`. Choose lead, talking, agreed, delivering, delivered, paid or lost. Delivered ends delivery reminders. Paid and lost close the deal and clear its follow-up. There is no payment ledger.
+- Leave out the value and currency for an unpriced lead. It appears as **No price yet** and stays out of totals. The hub remembers the last currency used. Enter amounts as `1500.00`, `1,500.00` or `1500,00`. The plugin uses [ISO 4217 minor units](https://www.six-group.com/en/products-services/financial-information/market-reference-data/data-standards.html) and rejects extra decimal places. For example, 1500.00 USD is stored as the integer string `150000`, 1500 JPY as `1500` and 1.250 KWD as `1250`. The pipeline totals each currency separately within its stage.
+- Dates use local calendar days in YYYY-MM-DD. Add `--follow-up 2027-01-15` to `client-add` to schedule a call before opening a deal. Run `due` for all reminders and deadlines through today. Use `follow-up CLIENT 2027-01-20 --note "Sent proposal"` or `follow-up DEAL clear` when done.
 
 ## Correct or undo a change
 
 - Run `client-edit CLIENT --name "New name"` or change the same contact fields as on creation. An empty string clears an optional contact field.
+- Use `log-edit INTERACTION "Corrected note"` to keep the original timeline date.
 - Run `edit DEAL --title "New title"`, `edit DEAL --value 1800.00 --currency USD` or `edit DEAL --deliver-by 2027-02-10 --payment-due clear`. Dates also accept `--follow-up`.
 - Use the `version` from a JSON result with `--version NUMBER` when editing from a previous read. A stale change is refused. Direct CLI commands without a version act on the current record in one transaction. The connector requires the version for edits, moves and deletions. A restore request needs only the ID and saves the current version for approval.
 - Use `delete ID --confirm` for a deal or timeline entry. Move active deals to the trash before using `client-delete CLIENT --confirm`. The timeline stays attached to the client and returns when you restore the client. Run `trash` to see removed records, then `restore ID` to bring one back. Restore the client before separately removed deals or interactions.
 
 ## Storage and privacy
 
-Everything lives in `Documents/Alrai/deals/deals.sqlite` including contact details, the trash and pending requests. Set `ALRAI_HOME` to use another data home. Reads on an unused plugin create no files. The plugin never opens another plugin’s database or sends email.
+Everything lives in `Documents/Alrai/deals/deals.sqlite` including contact details, follow-ups, the last currency, the trash and pending requests. Set `ALRAI_HOME` to use another data home. Reads on an unused plugin create no files. The plugin never opens another plugin’s database or sends email.
 
-Each export creates a new `deals/export-YYYY-MM-DD-<id>/` folder under the same home. **These files contain contact details and notes.** Keep them private. Records in the trash are excluded.
+Each export creates a new `deals/export-YYYY-MM-DD/` folder under the same home. More exports that day add a number such as `-2`. **These files contain contact details and notes.** Keep them private. Records in the trash are excluded.
 
-- `clients.csv` contains client names, types, email addresses, phone numbers and notes.
+- `clients.csv` contains client names, types, email addresses, phone numbers, notes and follow-up dates.
 - `deals.csv` contains titles, stages, amounts, currencies and key dates. For 500.00 USD, `value` is 500.00 and `valueMinor` is 50000. Import both columns as text to preserve very large amounts.
 - `interactions.csv` contains timeline entries and their timestamps.
 
-The client ID links all three files. Commas, quotes and line breaks stay inside their fields. For spreadsheet safety, values starting with `=`, `+`, `-` or `@` get a leading apostrophe, including international phone numbers. The database keeps the original text.
+The client ID links all three files. Deals and interactions also show the client's name. Commas, quotes and line breaks stay inside their fields. For spreadsheet safety, values starting with `=`, `+`, `-` or `@` get a leading apostrophe except for phone numbers made of digits, spaces, plus signs, dashes and brackets. The database keeps the original text.
 
 Use the local CLI for private contact lookups, for example `alrai deals contact CLIENT email` or `alrai deals contact CLIENT phone`. Keep its output private. Shell history may retain command arguments. Avoid putting contact details into terminal logs or shared scripts.
 
@@ -60,9 +61,9 @@ Use the local CLI for private contact lookups, for example `alrai deals contact 
 
 Register a local stdio MCP server named `deals` using `node` with the absolute path to `plugins/deals/connector/index.ts` as its sole argument. Install [the skill](connector/SKILL.md) as `alrai-deals/SKILL.md` in your client's skills directory. Use the same data home for the connector and the CLI.
 
-The connector can read `overview` immediately. It returns client names and types, deal titles and client names, IDs, versions, stages, amounts, dates and IDs of due deals. Filter by one client using an ID or an unambiguous name. Lists and searches omit email, phone, notes and timeline entries.
+The connector can read `overview` immediately. It shows a short list of clients and open deals, with urgent deals first, then the newest. It includes IDs, versions, dates, stage totals for all matches and counts of results left out. Set `query` to part of a name or title. Choose the `due`, `paid`, `lost` or `all` view as needed. Chat lists and searches omit email, phone, notes and timeline entries.
 
-If you explicitly ask chat for one client's email address or phone number, the `contact` tool can share just that field with your AI provider. It asks you to choose an ID if the name is ambiguous. The connector cannot read saved notes or timeline entries.
+If you explicitly ask chat for one client's email address or phone number, the `contact` tool can share just that field with your AI provider. If several names match, it asks which client you mean using names and recent deal titles. The connector cannot read saved notes or timeline entries.
 
 When adding a client in chat, you can include an email address, phone number and notes in your request. Check these fields in the approval summary before saving. To keep them off your AI provider, enter them locally instead.
 

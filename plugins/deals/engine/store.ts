@@ -293,8 +293,8 @@ class Store {
   }
 
   private update(row: Entry, fields: Record<string, string | null>) {
-    const assignments = Object.keys(fields).map(column => column + '=?').join(',')
-    this.db.prepare(`UPDATE ${table(row.id)} SET version=version+1,updatedAt=?,${assignments} WHERE id=? AND version=?`)
+    const assignments = Object.keys(fields).map(column => ',' + column + '=?').join('')
+    this.db.prepare(`UPDATE ${table(row.id)} SET version=version+1,updatedAt=?${assignments} WHERE id=? AND version=?`)
       .run(this.at, ...Object.values(fields), row.id, row.version)
     return this.record(row.id, Boolean(fields.deletedAt))
   }
@@ -400,7 +400,7 @@ class Store {
     const saveFollowUp = (followUp: string) => {
       if ('title' in before) return this.update(before, { followUp })
       this.saveClientDate(clientId, followUp)
-      return this.update(before, { name: before.name })
+      return this.update(before, {})
     }
     const currentStage = 'title' in before ? before.stage : 'lead'
     if (input.command === 'undo-follow-up') {

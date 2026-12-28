@@ -53,7 +53,7 @@ export function Stages({ groups, stage, select }: {
   const count = groups.reduce((sum, group) => sum + group.deals.length, 0);
   return <nav className="dl-stages" aria-label="Filter by stage">
     <h2 className="caption">Stages</h2>
-    <button aria-pressed={!stage} onClick={() => select("")}><b>All deals</b><span>{count}</span></button>
+    <button aria-pressed={!stage} onClick={() => select("")}><b>All<span> deals</span></b><span>{count}</span></button>
     {groups.map(g => <button key={g.stage} data-stage={g.stage} aria-pressed={stage === g.stage}
       onClick={() => select(stage === g.stage ? "" : g.stage)}>
       <b><i className="diamond" />{title(g.stage)}</b><span>{g.deals.length}</span>
@@ -119,8 +119,9 @@ function StagePicker({ deal, actions }: { deal: DealRow; actions: Actions }) {
 }
 
 function When({ label, day, today, onClick }: { label: string; day: string; today: string; onClick: () => void }) {
+  const task = label === "Follow up" ? "Follow-up" : label === "Deliver" && day < today ? "Delivery" : label;
   return <button className={"dl-when" + (day < today ? " late" : day === today ? " today" : "")} onClick={onClick}>
-    <b>{label}{day < today && " late"}</b>
+    <b>{task}{day < today && " late"}</b>
     <time dateTime={day}>{day === today ? "Today" : displayDate(day, today)}</time>
   </button>;
 }
