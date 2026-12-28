@@ -8,7 +8,7 @@ Open **Notes**, press Ctrl+N, write your note and press Ctrl+S. Leave the title 
 
 The reading view shows headings, lists, tables, links, emphasis and code. Tick a checkbox to save that change. **Edit** opens the original text with the cursor at the end. If someone saved a newer version while you were writing, you can save your draft as a separate note.
 
-Use **Active**, **Pinned**, **Archived** or **Trash** to choose a list. Pinned notes stay at the top of **Active**. Press Ctrl+F to search that list by title, text or tag. Use Ctrl+K anywhere in the hub to find active and archived notes. Use **All tags** to narrow the results or click a tag under a note’s title. **Undo** reverses the last change while the confirmation is visible. You can also restore a deleted note from **Trash** later.
+Use **Active**, **Pinned**, **Archived** or **Trash** to choose a list. Pinned notes stay at the top of **Active**. Press Ctrl+F to search that list by title, text or tag. Use Ctrl+K anywhere in the hub to find active and archived notes. Use **All tags** to narrow the results or click a tag under a note’s title. **Undo** reverses the last change while the confirmation is visible. You can also restore a deleted note from **Trash** later. To remove the Markdown file permanently, choose **Delete forever** in Trash or run `alrai notes purge ID --yes`. This cannot be undone.
 
 Chat can read notes on request. Changes proposed by chat or the connector appear under **Needs your OK**. Review the change and choose **Approve** or **Cancel**.
 

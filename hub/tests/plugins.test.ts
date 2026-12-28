@@ -4,6 +4,9 @@ import { pluginPath, webLink } from "../electron/links.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
+import { fileURLToPath } from "node:url";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { chat } from "@alrai/assistant";
 import { readPlugin } from "@alrai/kit";
 import { Memory } from "@alrai/memory";
@@ -73,6 +76,29 @@ test("a Money total survives the memory income lookup in both the preview and sa
     assert.equal(turn.answer, answer);
     assert.equal(memory.recent("demo").at(-1)?.answer, answer);
   } finally { memory.close(); }
+});
+
+test("chat and each connector refuse permanent deletion even by command name", async t => {
+  const { home } = setup(t);
+  for (const plugin of ["notes", "content", "deals", "money"]) {
+    const dir = new URL("../../plugins/" + plugin + "/", import.meta.url);
+    const { default: manifest } = await import(new URL("plugin.json", dir).href, { with: { type: "json" } });
+    const host = discover(home, { [plugin + "/plugin.json"]: manifest }, {
+      [plugin + "/index.ts"]: () => import(new URL("index.ts", dir).href),
+    });
+    assert(!host.tools.catalog.some(tool => tool.command === "purge"));
+    await assert.rejects(host.tools.call(plugin, "purge", { id: "x" }, "", ""), /only you.*Trash/i);
+    const client = new Client({ name: "test", version: "1" });
+    try {
+      await client.connect(new StdioClientTransport({
+        command: process.execPath, args: [fileURLToPath(new URL("connector/index.ts", dir))], env: { ALRAI_HOME: home },
+      }));
+      assert(!(await client.listTools()).tools.some(tool => tool.name === "purge"));
+      const result = await client.callTool({ name: "purge", arguments: { id: "x" } });
+      assert.equal(result.isError, true);
+      assert.match(JSON.stringify(result.content), /command and its fields/);
+    } finally { await client.close(); }
+  }
 });
 
 test("a bound screen cannot switch plugins, inject commands or skip the declared schema", async t => {
