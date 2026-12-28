@@ -24,7 +24,7 @@ function fixture(t: TestContext) {
   return home
 }
 
-test('repeated imports count once, with exact totals by currency through today in local time', async t => {
+test('identical rows both count, re-imports do not, and totals stay exact by currency through today', async t => {
   const home = fixture(t)
   const file = join(home, 'bank.csv')
   writeFileSync(file, `Date,Amount,Currency,Party
@@ -37,15 +37,28 @@ test('repeated imports count once, with exact totals by currency through today i
 2027-02-28,101,JPY,Northwind
 2027-03-01,500,USD,Outside`)
   const confirm = async () => JSON.parse(await run(['money', 'import', file, '--confirm', '--json']))
-  assert.deepEqual(await confirm(), { imported: 7, duplicates: 1 })
+  assert.deepEqual(await confirm(), { imported: 8, duplicates: 0 })
   assert.deepEqual(await confirm(), { imported: 0, duplicates: 8 })
   const rows = money(home, { command: 'totals', soFar: true })
   assert.deepEqual(rows.map(row => [row.currency, row.netMinor, row.net]), [
-    ['EUR', '-4999', '-49.99'], ['JPY', '101', '101'], ['USD', '9007199254741021', '90071992547410.21'],
+    ['EUR', '-4999', '-49.99'], ['JPY', '101', '101'], ['USD', '9007199254741041', '90071992547410.41'],
   ])
   assert.deepEqual(money(home, { command: 'totals', month: '2027-02' }), rows)
   const day = money(home, { command: 'totals', from: '2027-02-28', to: '2027-02-28', by: 'party' })
-  assert.deepEqual(day.filter(r => r.party === 'Northwind').map(r => [r.currency, r.income]), [['JPY', '101'], ['USD', '0.20']])
+  assert.deepEqual(day.filter(r => r.party === 'Northwind').map(r => [r.currency, r.income]), [['JPY', '101'], ['USD', '0.40']])
+})
+
+test('overlapping exports match each saved entry once and add only the remaining rows', t => {
+  const home = fixture(t)
+  const csv = (first: number, last: number) => ['Date,Amount,Currency',
+    ...Array.from({ length: last - first + 1 }, (_, i) => `2027-02-${String(first + i).padStart(2, '0')},-3.50,EUR`),
+  ].join('\n')
+  assert.equal(money(home, { command: 'import', csv: csv(1, 10) }).imported, 10)
+  assert.deepEqual(money(home, { command: 'import', csv: csv(5, 15) }), { imported: 5, duplicates: 6 })
+  assert.deepEqual(money(home, { command: 'list' }).map(row => Number(row.day.slice(-2))),
+    Array.from({ length: 15 }, (_, i) => i + 1))
+  const twoCoffees = csv(15, 15) + '\n2027-02-15,-3.50,EUR'
+  assert.deepEqual(money(home, { command: 'import', csv: twoCoffees }), { imported: 1, duplicates: 1 })
 })
 
 test('refunds reverse the correct side, transfers and plans do not affect completed totals', t => {

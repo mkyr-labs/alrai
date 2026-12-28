@@ -20,8 +20,14 @@ alrai money totals --from 2027-02-01 --to 2027-02-14 --by party
 
 - Enter a positive amount and the direction money moved. Use a decimal point without thousands separators. Money rejects extra decimal places. For example, enter 1200 for JPY or 1.234 for KWD.
 - The default day is today on the local calendar. Omit dates for all entries, use `--month` or `--year` for a whole period, or give either or both inclusive endpoints. `--so-far` covers the first day of this month through today.
-- Entries default to done. Planned entries appear in lists and exports. They count only once marked done. Transfers between your accounts never affect income, spending or net.
-- A refund received lowers spending. A refund paid lowers income. The refund counts on its own day, under its own category and party. Use the same labels as the original entry to offset it in a breakdown. A refund can make a group or period negative.
+
+## What counts in totals
+
+Run `alrai money totals --help` for the same rules at the command line.
+
+- Entries default to done. Planned entries appear in lists and exports. They count only when you mark them done.
+- Refunds you receive lower spending. Refunds you pay lower income. Both count on the day of the refund, under its own category and party. Use the same labels as the original entry to offset it in a breakdown. A refund can make a group or period negative.
+- Transfers between your own accounts never change totals.
 - Net is income minus spending, separately for each currency. Totals come from whole minor units. JSON gives these as integer strings and also gives formatted totals as decimal strings.
 
 Use the ID and current version shown by `list`. For example, `v1` means `--version 1`. Every change advances the version. Refresh the list if someone else changed the entry.
@@ -46,8 +52,9 @@ alrai money export --year 2027
 1. Choose a local UTF-8 CSV with a header. Commas, semicolons and tabs can separate columns. Quote cells containing the separator, a line break or a quote. Double quotes inside quoted cells.
 2. Include Date and Amount, or Date with separate Debit and Credit columns (fill one per row). Negative amounts go out. Positive amounts come in unless Direction says out. Include Currency or give a fallback code with `--currency`. Optional columns are Direction, Kind, Category, Party, Note, Status and Transaction ID. Payee and Description work for Party and Note.
 3. Check every preview row, especially refunds and transfers. Set Kind to `refund` or `transfer` in the CSV if needed. If asked, choose year first (`ymd`), day first (`dmy`) or month first (`mdy`) and a decimal mark (`dot` or `comma`). Use four-digit years and one format per file.
-4. Review the rows marked as likely duplicates. Money skips them on import. It checks transaction IDs within each currency when supplied. Without IDs, it compares day, direction, amount, currency, party and note. It checks the file, previous imports, manual entries and the trash. If two identical rows really are separate purchases, give each a distinct Transaction ID before importing or add the missing purchase manually.
-5. The preview saves nothing. Repeat with the same options and `--confirm` to read the current file again and import all valid new rows together. If the file changed, preview it again first. An invalid or ambiguous format stops the entire import.
+4. Review the rows marked as likely duplicates. Money compares each row only with saved entries, including manual entries and the trash. Each saved entry can match once. Two identical coffees in one file both count. If one is already saved, Money flags one and imports the other. It uses transaction IDs within each currency when available. Without IDs, it compares day, direction, amount, currency, party and note.
+5. To include a flagged row, use the row number shown in the preview. For example, `alrai money import bank.csv --keep 4,7` previews keeping rows 4 and 7. Other flagged rows will be skipped.
+6. The preview saves nothing. Repeat with the same options, including any `--keep` choices, and add `--confirm` to import. Money reads the file again, so preview it again first if it changed. An invalid or ambiguous format stops the entire import.
 
 ## Files and approvals
 

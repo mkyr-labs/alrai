@@ -5,12 +5,19 @@ import { describe, describePreview, duplicates, manifest, money, type Change, ty
 
 export const help = `alrai money add in|out AMOUNT CURRENCY [--day YYYY-MM-DD] [--kind income|spending|refund|transfer] [--status planned|done] [--category NAME] [--party NAME] [--note TEXT]
 alrai money list [--trash] | totals [--by category|party]
-alrai money import bank.csv [--date-order dmy|mdy|ymd] [--decimal dot|comma] [--currency CODE] [--confirm]
+alrai money import bank.csv [--date-order dmy|mdy|ymd] [--decimal dot|comma] [--currency CODE] [--keep 4,7] [--confirm]
 alrai money export [--year YYYY]
 alrai money pending | approve ID | cancel ID
 Periods for list, totals and export: --month YYYY-MM | --year YYYY | --from DAY --to DAY | --so-far (this month through today). Default: all dates.
 alrai money edit ID --version N [--amount AMOUNT] [--currency CODE] [--direction in|out] [other add options]
 alrai money delete ID --version N --confirm | restore ID --version N`
+
+const totalsHelp = `alrai money totals [--month YYYY-MM | --year YYYY | --from DAY --to DAY | --so-far] [--by category|party]
+Net is income minus spending, separately for each currency.
+Dates include both ends. Use --so-far for this month through today. Omit dates for all entries.
+Planned entries count only when you mark them done.
+Refunds you receive lower spending. Refunds you pay lower income. Both count on the day of the refund.
+Transfers between your own accounts never change totals.`
 
 function line(item: Entry) {
   return `${item.trashed ? 'Moved to trash  ' : ''}${describe(item)}  ${item.id}  v${item.version}`
@@ -45,6 +52,7 @@ function readCsv(home: string, file: string) {
 export function runMoney(home: string, args: string[], json: boolean) {
   const [command, ...rest] = args
   if (!command || command === '--help' || command === 'help') return help
+  if (command === 'totals' && rest.includes('--help')) return totalsHelp
   if (!Object.hasOwn(manifest.commands, command)) throw new Error(help)
   const spec = manifest.commands[command as keyof typeof manifest.commands]
   const options: Record<string, { type: string }> = spec.arguments
@@ -87,7 +95,11 @@ export function runMoney(home: string, args: string[], json: boolean) {
       const csv = { ...values, csv: readCsv(home, String(values.csv)) } as Csv
       if (confirm) return output(money(home, { command: 'import', ...csv }), json)
       const result = money(home, { command: 'preview', ...csv })
-      return json ? JSON.stringify(result) : describePreview(result) +
+      if (json) return JSON.stringify(result)
+      const example = result.rows.filter(row => row.skip).slice(0, 2).map(row => row.record).join(',')
+      const hint = csv.keep ? '\nInclude the same --keep choices when you confirm.'
+        : example ? `\nTo include flagged rows, use their row numbers. For example, --keep ${example}.` : ''
+      return describePreview(result) + hint +
         '\nNothing saved. Check these rows, then repeat money import with --confirm.'
     }
     case 'export': return output(money(home, { command, ...range }), json)

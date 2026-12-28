@@ -49,8 +49,11 @@ export function duplicates(count: number) {
 export function describePreview(result: Preview) {
   const format = result.decimal === 'whole numbers' ? result.decimal : 'decimal ' + result.decimal
   const count = result.rows.length
-  return [`${count} ${count === 1 ? 'row' : 'rows'}, dates ${result.dateOrder.toUpperCase()}, ${format}. ${result.newEntries} new, ${duplicates(result.duplicates)}.`,
-    ...result.rows.map(row => `Row ${row.record}  ${row.duplicate ? 'Skip duplicate  ' : ''}${describe(row)}`)].join('\n')
+  return [`${count} ${count === 1 ? 'row' : 'rows'}, dates ${result.dateOrder.toUpperCase()}, ${format}. ${result.newEntries} to import, ${result.skipped} to skip.`,
+    ...result.rows.map(row => {
+      const action = row.skip ? 'Skip likely duplicate  ' : row.duplicate ? 'Keep likely duplicate  ' : ''
+      return `Row ${row.record}  ${action}${describe(row)}`
+    })].join('\n')
 }
 
 // Build the member's review and the operation from the same data under a write lock.
@@ -59,12 +62,12 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
     const batch = parsed ?? parseCsv(change)
     const result = preview(batch, store.sources())
     return {
-      summary: 'Import CSV and skip likely duplicates. ' + describePreview(result),
+      summary: 'Import CSV. ' + describePreview(result),
       apply() {
         batch.rows.forEach(({ item, source }, i) => {
-          if (!result.rows[i]!.duplicate) store.insert(item, source)
+          if (!result.rows[i]!.skip) store.insert(item, source)
         })
-        return { imported: result.newEntries, duplicates: result.duplicates }
+        return { imported: result.newEntries, duplicates: result.skipped }
       },
     }
   }

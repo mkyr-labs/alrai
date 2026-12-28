@@ -3,7 +3,7 @@ import { decimal, fields, validDay, type Add, type Entry, type Fields } from './
 
 type Order = 'ymd' | 'mdy' | 'dmy'
 type Decimal = 'dot' | 'comma'
-export type Csv = { csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal }
+export type Csv = { csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal, keep?: string }
 
 // Quoted fields may contain the delimiter, doubled quotes and line breaks.
 function records(csv: string, separator: string) {
@@ -76,6 +76,8 @@ export function fingerprint(item: Fields) {
 const unescapeCell = (value: string) => value.replace(/^'(?=['=+@-])/, '')
 
 export function parseCsv(input: Csv) {
+  if (input.keep !== undefined && !/^[1-9]\d*(?:,\s*[1-9]\d*)*$/.test(input.keep))
+    throw new Error('Use the row numbers from the preview, for example --keep 4,7.')
   const csv = input.csv.replace(/^\uFEFF/, '')
   const header = csv.split(/[\r\n]/, 1)[0]!
   const separator = [';', '\t', ','].find(s => header.includes(s)) ?? ','
@@ -106,7 +108,7 @@ export function parseCsv(input: Csv) {
   if (!integers && formats.length > 1) throw new Error('Which mark separates the decimal places? Choose --decimal dot or --decimal comma.')
   const dateOrder = dates[0]!, format = formats[0]!
   return {
-    dateOrder, decimal: integers ? 'whole numbers' : format,
+    dateOrder, decimal: integers ? 'whole numbers' : format, keep: input.keep?.split(',').map(Number) ?? [],
     rows: rows.map(({ row, record, raw, direction }) => {
       const cell = (index: number) => row[col.moneyId] ? unescapeCell(row[index] ?? '') : row[index] ?? ''
       try {
@@ -127,29 +129,45 @@ export function parseCsv(input: Csv) {
 
 export type Batch = ReturnType<typeof parseCsv>
 
-// Keep the original fingerprint even after an edit or a move to the trash.
+// Only saved entries can match. One entry may have several keys but can cover only one CSV row.
 export function preview(batch: Batch, existing: (Fields & { id: string, source: string | null })[]) {
-  const sources = new Set<string>()
-  const content = new Set<string>()
-  const unnumbered = new Set<string>()
-  function remember(item: Fields, source: string | null) {
-    const key = fingerprint(item)
-    content.add(key)
-    if (!source || !source.includes(':')) unnumbered.add(key)
-    if (source) sources.add(source)
+  const saved = new Map<string, string[]>()
+  const matched = new Set<string>()
+  function index(key: string, id: string) {
+    const ids = saved.get(key) ?? []
+    ids.push(id)
+    saved.set(key, ids)
+  }
+  function match(key: string) {
+    const ids = saved.get(key)
+    while (ids?.length) {
+      const id = ids.pop()!
+      if (matched.has(id)) continue
+      matched.add(id)
+      return true
+    }
+    return false
   }
   for (const row of existing) {
-    sources.add('money:' + row.id)
-    remember(row, row.source)
+    const key = fingerprint(row)
+    index('money:' + row.id, row.id)
+    if (row.source) index(row.source, row.id)
+    index('content:' + key, row.id)
+    if (!row.source?.includes(':')) index('unnumbered:' + key, row.id)
   }
-  const rows = batch.rows.map(({ record, item, source }) => {
-    const key = fingerprint(item)
-    const duplicate = sources.has(source) || (source.includes(':') ? unnumbered : content).has(key)
-    remember(item, source)
-    return { record, ...item, duplicate }
+  // Reserve exact source matches first. Different known transaction IDs mean different payments.
+  const exact = batch.rows.map(({ source }) => match(source))
+  const keep = new Set(batch.keep)
+  const rows = batch.rows.map(({ record, item, source }, i) => {
+    const duplicate = exact[i] || match((source.includes(':') ? 'unnumbered:' : 'content:') + fingerprint(item))
+    const kept = duplicate && keep.has(record)
+    if (kept) keep.delete(record)
+    return { record, ...item, duplicate, skip: duplicate && !kept }
   })
+  if (keep.size) throw new Error('Only keep rows marked as likely duplicates. Check the preview and the row numbers.')
   const duplicates = rows.filter(row => row.duplicate).length
-  return { dateOrder: batch.dateOrder, decimal: batch.decimal, rows, duplicates, newEntries: rows.length - duplicates }
+  const skipped = rows.filter(row => row.skip).length
+  return { dateOrder: batch.dateOrder, decimal: batch.decimal, rows, duplicates, skipped, newEntries: rows.length - skipped }
 }
 
 function quote(cell: string) {
