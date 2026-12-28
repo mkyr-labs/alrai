@@ -1,13 +1,11 @@
 // Scripted provider turns, through both chat calls and the actual memory store.
 // Each scenario has an isolated home. The dates are local, independent of the test machine.
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { chat } from '@alrai/assistant'
 import { localDay, readPage, writePage } from '@alrai/kit'
 import { Memory } from '@alrai/memory'
+import { replayHome } from './replay-home.ts'
 
 type Known = { text: string, id: string, flow?: string, person?: string }
 type Pick<T> = T | ((facts: Known[]) => T)
@@ -33,12 +31,8 @@ function replay(name: string, count: number, run: (t: TestContext, check: Check)
 }
 
 function trial(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), 'memory-case-'))
   process.env.ALRAI_NOW = '2027-05-03T09:00'
-  const memory = new Memory(home)
-  t.after(() => { memory.close(); rmSync(home, { recursive: true, force: true }) })
-  // No durability checks here. Avoid flushing hundreds of disposable transactions.
-  for (const db of [memory.db, memory.index.db]) db.exec('PRAGMA synchronous=OFF; PRAGMA journal_mode=MEMORY')
+  const { home, memory } = replayHome(t)
   const page = (address: string, text: string) => writePage(home, 'map:' + address, text)
   const accept = () => { for (const s of memory.suggestions()) memory.decide(s.id, 'accept') }
   async function send(day: number | string, message: string, facts: Pick<object[]> = [], data = {},

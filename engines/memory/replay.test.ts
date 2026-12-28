@@ -1,18 +1,12 @@
 // Block 3. Exact member messages, scripted outputs reconstructed from the log and saved facts.
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { chat } from '@alrai/assistant'
 import { localDay, readPage, setClock, writePage } from '@alrai/kit'
-import { Memory } from './index.ts'
+import { replayHome } from './replay-home.ts'
 
 function trial(t: TestContext) {
-  const home = mkdtempSync(join(tmpdir(), 'memory-replay-'))
-  const memory = new Memory(home)
-  for (const db of [memory.db, memory.index.db]) db.exec('PRAGMA synchronous=OFF; PRAGMA journal_mode=MEMORY')
-  t.after(() => { memory.close(); rmSync(home, { recursive: true, force: true }) })
+  const { home, memory } = replayHome(t)
   async function send(day: number, message: string, facts: object[], data = {}, draft = 'OK', session = 'work') {
     setClock(home, '2027-03-' + String(day).padStart(2, '0') + 'T09:00:00Z')
     let preview: string | undefined
