@@ -1,0 +1,115 @@
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { displayDate } from "@alrai/kit/day";
+import { amount, matchName, stages, type ClientRow, type DealRow, type Group, type Stage } from "../engine/fields";
+
+export function Icon({ name }: { name: "trash" | "search" | "export" | "person" | "company" | "calendar" | "edit" }) {
+  const paths = {
+    trash: "M3 6h18 M9 6V3h6v3 M5 6l1 15h12l1-15 M10 10v7 M14 10v7",
+    search: "M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0 M15 15l6 6",
+    export: "M12 3v12 M7 10l5 5 5-5 M4 15v5h16v-5",
+    person: "M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0 M4 21v-2a7 6 0 0 1 7-5h2a7 6 0 0 1 7 5v2",
+    company: "M3 21h18 M5 21V3h11v18 M16 9h4v12 M9 7h3 M9 11h3 M9 15h3",
+    calendar: "M3 6h18v15H3z M7 3v5 M17 3v5 M3 11h18",
+    edit: "M4 20l1-5L17 3l4 4L9 19z M14 6l4 4",
+  };
+  return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>;
+}
+
+export const title = (s: string) => s[0].toUpperCase() + s.slice(1);
+export const matches = (text: string, query: string) => matchName(text).includes(matchName(query.trim()));
+
+export function Search({ label, value, set }: { label: string; value: string; set: (s: string) => void }) {
+  return <label className="dl-search"><Icon name="search" />
+    <input type="search" aria-label={label} placeholder={label} value={value} onChange={e => set(e.target.value)} />
+  </label>;
+}
+
+export function Page<T>({ rows, size = 40, focus = -1, children }: {
+  rows: T[]; size?: number; focus?: number; children: (rows: T[]) => ReactNode;
+}) {
+  const activePage = Math.max(0, Math.floor(focus / size) * size);
+  const [offset, set] = useState(activePage);
+  const page = useRef<HTMLDivElement>(null);
+  const start = Math.min(offset, Math.max(0, Math.ceil(rows.length / size) - 1) * size);
+  const end = Math.min(start + size, rows.length);
+  useLayoutEffect(() => { if (focus >= 0) set(activePage); }, [focus, activePage]);
+  useLayoutEffect(() => {
+    if (focus >= start && focus < end)
+      page.current?.children[focus - start]?.scrollIntoView({ block: "nearest" });
+  }, [start, end, focus]);
+  return <>
+    {rows.length > size && <div className="dl-pages">
+      <button className="btn" aria-label="Previous page" disabled={!start} onClick={() => set(start - size)}>‹</button>
+      <span>{start + 1}–{end} of {rows.length}</span>
+      <button className="btn" aria-label="Next page" disabled={end === rows.length} onClick={() => set(end)}>›</button>
+    </div>}
+    <div key={start} ref={page} className="dl-page">{children(rows.slice(start, end))}</div>
+  </>;
+}
+
+export function Stages({ groups, stage, select }: {
+  groups: Group[]; stage: string; select: (stage: Stage | "") => void;
+}) {
+  const count = groups.reduce((sum, group) => sum + group.deals.length, 0);
+  return <nav className="dl-stages" aria-label="Filter by stage">
+    <h2 className="caption">Stages</h2>
+    <button aria-pressed={!stage} onClick={() => select("")}><b>All deals</b><span>{count}</span></button>
+    {groups.map(g => <button key={g.stage} data-stage={g.stage} aria-pressed={stage === g.stage}
+      onClick={() => select(stage === g.stage ? "" : g.stage)}>
+      <b><i className="diamond" />{title(g.stage)}</b><span>{g.deals.length}</span>
+      {g.totals.length > 0 && <small>{g.totals.map(t => <span key={t.currency}>{amount(t)}</span>)}</small>}
+    </button>)}
+  </nav>;
+}
+
+export function ClientName({ client, duplicate }: { client: ClientRow; duplicate: boolean }) {
+  return <><strong>{client.name}</strong>
+    <small>{client.kind ? title(client.kind) : "Client"}{duplicate && " · " + client.id.slice(1, 7)}</small></>;
+}
+
+export type Actions = {
+  today: string;
+  busy: boolean;
+  edit: (deal: DealRow) => void;
+  openClient: (id: string) => void;
+  follow: (deal: DealRow) => void;
+  move: (deal: DealRow, stage: Stage) => void;
+  done: (deal: DealRow) => void;
+};
+
+export function DealList({ rows, actions, mode = "pipeline" }: {
+  rows: DealRow[]; actions: Actions; mode?: "pipeline" | "due" | "client";
+}) {
+  const { today, busy, edit, openClient, follow, move, done } = actions;
+  return <div className={"dl-list dl-" + mode}>
+    <div className="dl-row dl-labels"><span>Deal{mode !== "client" && " / Client"}</span>
+      <span>Value</span><span>Stage</span><span>Follow-up</span></div>
+    {rows.map(d => {
+      const day = d.followUp;
+      const overdue = day && day < today;
+      const when = !day ? "Set date" : day === today ? "Today" : displayDate(day, today);
+      return <div className="dl-row" key={d.id}>
+        <div className="dl-subject">
+          <button title={"Edit " + d.title} onClick={() => edit(d)}>{d.title}</button>
+          {mode !== "client" && <button title={"Open " + d.clientName} onClick={() => openClient(d.client)}>{d.clientName}</button>}
+        </div>
+        <span className="dl-value">{amount(d)}</span>
+        <label className="dl-stage" data-stage={d.stage}>
+          <i className="diamond" />{title(d.stage)}<span aria-hidden="true" />
+          <select aria-label={"Stage for " + d.title} value={d.stage} disabled={busy}
+            onChange={e => move(d, e.target.value as Stage)}>
+            {stages.map(s => <option value={s} key={s}>{title(s)}</option>)}
+          </select>
+        </label>
+        <button className={"dl-when" + (overdue ? " late" : day === today ? " today" : "")}
+          title={"Change follow-up for " + d.title} aria-label={"Follow-up for " + d.title + " · " + when}
+          onClick={() => follow(d)}>
+          {overdue && <small>Overdue</small>}
+          {!day && <Icon name="calendar" />}{when}
+        </button>
+        {mode === "due" && <button className="btn dl-done" title={"Clear follow-up for " + d.title} aria-label={"Done with follow-up for " + d.title}
+          disabled={busy} onClick={() => done(d)}>Done</button>}
+      </div>;
+    })}
+  </div>;
+}

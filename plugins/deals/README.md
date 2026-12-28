@@ -2,6 +2,17 @@
 
 Keep track of who you work with, where each deal stands and when to follow up. The plugin works locally without the hub or a running AI provider.
 
+## In the hub
+
+Open **Deals & clients** from the rail. Start with **New client**, then add a deal on the client's page.
+
+- **Pipeline** shows each stage's totals by currency. Select a stage to filter. Choose a deal's stage to move it, its title to edit it or its client name to open the client page.
+- **Clients** lets you search, edit contact details and log calls, meetings or messages on the timeline.
+- **Follow-ups** shows overdue items first. Choose a date to reschedule or **Done** to clear the follow-up. This leaves the deal's stage unchanged.
+- Use **Undo** after a change, or open **Trash** to restore a removed record later. The export button saves a private CSV copy after confirmation.
+
+Chat proposals appear under **Needs your OK**. Check the details before choosing **Approve** or **Cancel**.
+
 ## Follow a sponsorship
 
 From the repository root with Node 24 or later, run `npm ci`. Use the workspace `alrai` command or `npm run alrai -- deals help`. Replace CLIENT and DEAL with the IDs shown after adding a client and a deal. Append `--json` for structured output.

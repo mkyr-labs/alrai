@@ -1,0 +1,225 @@
+import { useEffect, useMemo, useState } from "react";
+import { displayDate, displayTime, localDay } from "@alrai/kit/day";
+import {
+  amount, followUps, matchName, type Change, type ClientDetail, type ClientRow,
+  type Entry, type Group, type Stage,
+} from "../engine/fields";
+import { ClientName, DealList, Icon, matches, Page, Search, Stages, title, type Actions } from "./Lists";
+import { Edit, target, type EditorComponent, type Form, type Save } from "./Edit";
+import "./deals.css";
+
+type ScreenProps = {
+  run(command: string, args?: Record<string, unknown>): Promise<unknown>;
+  at: string;
+  busy: boolean;
+  refresh(): Promise<void>;
+  change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
+  setNotice(text: string, undo?: () => void): void;
+  Editor: EditorComponent;
+};
+type Data = { clients: ClientRow[]; groups: Group[] };
+type Tab = "Pipeline" | "Clients" | "Follow-ups" | "Trash";
+
+function Empty({ heading, hint }: { heading: string; hint?: string }) {
+  return <div className="empty"><strong>{heading}</strong>{hint}</div>;
+}
+
+function Details({ client, actions, open }: { client: ClientDetail; actions: Actions; open: (form: Form) => void }) {
+  return <>
+    <div className="dl-profile">
+      <div className="dl-profile-title">
+        <h2>{client.name}</h2>
+        {client.kind && <span>{title(client.kind)}</span>}
+        <button className="btn" onClick={() => open({ kind: "client", client })}><Icon name="edit" />Edit client</button>
+      </div>
+      {(client.email || client.phone) && <div className="dl-contact">
+        {client.email && <span><b>Email</b>{client.email}</span>}
+        {client.phone && <span><b>Phone</b>{client.phone}</span>}
+      </div>}
+      {client.notes && <p className="dl-copy">{client.notes}</p>}
+      {!client.email && !client.phone && !client.notes && <p>No contact details or notes yet.</p>}
+    </div>
+    <div className="dl-section"><h3>Deals <span>{client.deals.length}</span></h3>
+      <button className="btn" onClick={() => open({ kind: "deal", client })}>+ New deal</button>
+    </div>
+    {client.deals.length ? <Page rows={client.deals} size={8}>{rows => <DealList rows={rows} actions={actions} mode="client" />}</Page>
+      : <Empty heading="No deals yet" hint="Add the first deal for this client." />}
+    <div className="dl-section"><h3>Timeline</h3>
+      <button className="btn" onClick={() => open({ kind: "log", client })}>+ Log interaction</button>
+    </div>
+    {client.timeline.length ? <Page key={client.timeline[0].id} rows={client.timeline} size={12}>{rows => rows.map(item =>
+      <div className="dl-event" key={item.id}>
+        <i className="diamond" />
+        <div><time>{displayDate(localDay(item.createdAt), actions.today)} · {displayTime(new Date(item.createdAt))}</time>
+          <p className="dl-copy">{item.note}</p></div>
+        <button className="icon-button" title="Move interaction to trash" aria-label="Move interaction to trash"
+          onClick={() => open({ kind: "delete", row: item })}><Icon name="trash" /></button>
+      </div>)}</Page> : <Empty heading="No interactions yet" hint="Log a call, message or meeting here." />}
+  </>;
+}
+
+export default function Deals({ run, at, busy, refresh, change, setNotice, Editor }: ScreenProps) {
+  const [tab, setTab] = useState<Tab>("Pipeline");
+  const [stage, setStage] = useState<Stage | "">("");
+  const [form, open] = useState<Form>();
+  const [selected, select] = useState("");
+  const [query, search] = useState("");
+  const [data, setData] = useState<Data>();
+  const [detail, setDetail] = useState<ClientDetail>();
+  const [trash, setTrash] = useState<Entry[]>();
+  const [error, setError] = useState("");
+  const [revision, reload] = useState(0);
+  const retry = () => { setError(""); reload(n => n + 1); };
+  const today = localDay(at);
+  const inTrash = tab === "Trash";
+
+  useEffect(() => {
+    if (busy) return;
+    let live = true;
+    Promise.all([run("clients"), run("pipeline"), inTrash ? run("trash") : undefined])
+      .then(([clients, groups, removed]) => {
+        if (!live) return;
+        setData({ clients: clients as ClientRow[], groups: groups as Group[] });
+        setTrash(removed as Entry[] | undefined);
+        setError("");
+      }).catch(() => { if (live) setError("Couldn’t load Deals & clients."); });
+    return () => { live = false; };
+  }, [run, at, busy, revision, inTrash]);
+
+  const lists = useMemo(() => {
+    const clients = data?.clients ?? [];
+    const deals = data?.groups.flatMap(g => g.deals) ?? [];
+    const seen = new Set<string>();
+    const duplicates = new Set<string>();
+    for (const client of clients) {
+      const key = matchName(client.name);
+      if (seen.has(key)) duplicates.add(key);
+      seen.add(key);
+    }
+    return { clients, deals, duplicates, due: followUps(deals, today) };
+  }, [data, today]);
+  const { clients, duplicates, deals, due } = lists;
+  const filtered = useMemo(() => query && tab === "Clients"
+    ? clients.filter(c => matches(c.name, query)) : clients, [clients, query, tab]);
+  const current = tab === "Clients" ? filtered.find(c => c.id === selected) ?? filtered[0] : undefined;
+
+  useEffect(() => {
+    if (!current) return;
+    let live = true;
+    run("client", { id: current.id }).then(value => {
+      if (live) setDetail(value as ClientDetail);
+    }).catch(() => { if (live) setError("Couldn’t open this client. Refresh to see the latest list."); });
+    return () => { live = false; };
+  }, [run, current]);
+
+  function navigate(next: Tab, id = "") {
+    setTab(next);
+    select(id);
+    search("");
+    setStage("");
+  }
+  const execute = ({ command, ...fields }: Change) => run(command, fields);
+  function notice(message: string, undo?: Change) {
+    setNotice(message, undo && (async () => {
+      if (await change(() => execute(undo), "Change undone.")) retry();
+    }));
+  }
+  const save: Save = async (input, message, undo) => {
+    const result = await execute(input);
+    const row = result as Entry;
+    if (input.command === "client-add") navigate("Clients", row.id);
+    if (input.command === "client-delete") select("");
+    if (input.command === "add" && tab !== "Clients") navigate("Pipeline");
+    if (input.command === "client-edit") { select(row.id); search(""); }
+    retry();
+    await refresh();
+    if (input.command === "export") setNotice((result as { message: string }).message);
+    else notice(message, undo?.(row));
+  };
+  async function apply(input: Change, message: string, undo?: (saved: Entry) => Change) {
+    let saved: Entry;
+    if (await change(async () => { saved = await execute(input) as Entry; })) {
+      retry();
+      notice(message, undo?.(saved!));
+    }
+  }
+  const actions: Actions = {
+    today, busy,
+    edit: deal => open({ kind: "deal", deal }),
+    openClient: id => navigate("Clients", id),
+    follow: deal => open({ kind: "follow", deal }),
+    move: (deal, stage) => apply({ command: "move", ...target(deal), stage }, "Moved to " + title(stage) + ".",
+      row => ({ command: "move", ...target(row), stage: deal.stage })),
+    done: deal => apply({ command: "follow-up", ...target(deal), day: "" }, "Follow-up cleared.",
+      row => ({ command: "follow-up", ...target(row), day: deal.followUp })),
+  };
+  const newClient = tab === "Clients" || !clients.length;
+  const isDue = tab === "Follow-ups";
+  const shown = useMemo(() => (isDue ? due : deals).filter(d =>
+    (!stage || d.stage === stage) && (!query || matches(d.title + " " + d.clientName, query))),
+    [isDue, due, deals, query, stage]);
+  return <section className="card dl-screen">
+    <header>
+      <h1>Deals &amp; clients</h1>
+      <div className="tabs">
+        {(["Pipeline", "Clients", "Follow-ups"] as const).map(name =>
+          <button key={name} aria-pressed={tab === name} onClick={() => navigate(name)}>{name}
+            {name === "Follow-ups" && due.length > 0 && <span>{due.length}</span>}
+          </button>)}
+      </div>
+      <div className="dl-tools">
+        <button className="icon-button" title="Export CSV files" aria-label="Export CSV files" disabled={busy || !clients.length}
+          onClick={() => open({ kind: "export" })}><Icon name="export" /></button>
+        <button className="icon-button" title="Trash" aria-label="Trash" aria-pressed={inTrash}
+          onClick={() => navigate(inTrash ? "Pipeline" : "Trash")}><Icon name="trash" /></button>
+        <button className="btn primary" disabled={!data || busy} onClick={() => open(newClient
+          ? { kind: "client" } : { kind: "deal", stage: stage || undefined })}>+ New {newClient ? "client" : "deal"}</button>
+      </div>
+    </header>
+    {error ? <div className="dl-state" role="alert">{error} <button className="btn" onClick={retry}>Try again</button></div>
+      : !data ? <div className="dl-state" role="status">Loading deals…</div>
+      : inTrash ? <div className="dl-main">
+        <div className="dl-bar"><h2>Trash</h2><button className="btn" onClick={() => navigate("Pipeline")}>Back to pipeline</button></div>
+        {!trash ? <p>Loading trash…</p> : trash.length ? <Page rows={trash}>{rows => rows.map(row =>
+          <div className="dl-removed" key={row.id}><div>
+            <b>{"name" in row ? row.name : "title" in row ? row.title + " · " + amount(row) : row.note}</b>
+            <small>{"name" in row ? "Client" : "title" in row ? "Deal" : "Interaction"} · Removed {displayDate(localDay(row.deletedAt!), today)}</small>
+          </div><button className="btn" disabled={busy} onClick={() => apply({ command: "restore", ...target(row) }, "Restored.",
+            restored => ({ command: "name" in restored ? "client-delete" : "delete", ...target(restored) }))}>Restore</button></div>)}</Page>
+          : <Empty heading="Trash is empty" hint="Removed clients, deals and interactions appear here." />}
+      </div>
+      : !clients.length ? <div className="dl-state">
+        <Empty heading="Start with a client" hint="Add a person or company, then create a deal and set a follow-up." />
+      </div>
+      : tab === "Clients" ? <div className={"dl-body dl-clients" + (selected ? " selected" : "")}>
+        <aside>
+          <Search label="Find a client" value={query} set={s => { search(s); select(""); }} />
+          {filtered.length ? <Page rows={filtered} key={query} focus={filtered.indexOf(current!)}>{rows => rows.map(c =>
+            <button key={c.id} aria-current={current?.id === c.id} onClick={() => select(c.id)}>
+              <Icon name={c.kind === "company" ? "company" : "person"} />
+              <span><ClientName client={c} duplicate={duplicates.has(matchName(c.name))} /></span>
+            </button>)}</Page> : <p>No clients found.</p>}
+        </aside>
+        <div className="dl-main dl-detail" key={current?.id}>
+          <button className="btn dl-back" onClick={() => select("")}>‹ All clients</button>
+          {!current ? <Empty heading="No matching clients" hint="Try another name." /> :
+            detail?.id === current.id ? <Details client={detail} actions={actions} open={open} /> : <p>Loading client…</p>}
+        </div>
+      </div> : <div className={"dl-body" + (isDue ? " dl-follow" : "")}>
+        {!isDue && <Stages groups={data.groups} stage={stage} select={setStage} />}
+        <div className="dl-main">
+          <div className="dl-bar">
+            <h2>{isDue ? "Follow-ups due" : stage ? title(stage) : "All deals"} <span>{shown.length}</span></h2>
+            <Search label="Find a deal or client" value={query} set={search} />
+          </div>
+          {isDue && <p className="dl-hint">Due through {displayDate(today)} · Done clears the follow-up.</p>}
+          {shown.length ? <Page rows={shown} key={query + "|" + stage + tab}>{rows =>
+            <DealList rows={rows} actions={actions} mode={isDue ? "due" : "pipeline"} />}</Page>
+            : query ? <Empty heading="No matching deals" hint="Try another name or deal title." />
+            : isDue ? <Empty heading="All caught up" hint="Follow-ups will appear here when they’re due." />
+            : <Empty heading={stage ? "No deals in this stage" : "No deals yet"} hint="Use New deal to add one." />}
+        </div>
+      </div>}
+    {form && <Edit {...{ Editor, form, clients, duplicates, save, busy }} close={() => open(undefined)} />}
+  </section>;
+}

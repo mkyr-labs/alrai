@@ -2,6 +2,8 @@
   "name": "Deals & clients",
   "id": "deals",
   "version": "0.1.0",
+  "screen": "@alrai/deals/screen",
+  "icon": "M3 7h18v13H3z M8 7V4h8v3 M3 11l9 3 9-3 M12 12v4",
   "reads": [],
   "commands": {
     "clients": {
