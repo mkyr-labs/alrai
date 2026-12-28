@@ -112,15 +112,15 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
   function removeForever(row: Trashed) {
     if ("name" in row) {
       const count = row.dealCount;
-      const deals = count ? " and its " + count + (count === 1 ? " deal" : " deals") : "";
+      const deals = count + (count === 1 ? " deal" : " deals");
       confirmPurge({
         title: trashLabels.get(row.id) ?? row.name,
-        related: count ? ", its timeline, follow-ups" + deals : ", its timeline and follow-ups",
+        related: count ? ", its timeline, follow-ups and its " + deals : ", its timeline and follow-ups",
         purge: () => run("purge", { ...target(row), dealCount: count }),
       });
     } else {
       confirmPurge({
-        title: "title" in row ? row.title : row.note,
+        title: "title" in row ? row.title : row.clientName + " · " + row.note,
         detail: "title" in row ? "Notes on " + row.clientName + "’s timeline stay." : undefined,
         purge: () => run("purge", target(row)),
       });

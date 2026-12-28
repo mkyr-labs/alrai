@@ -13,7 +13,8 @@ type Read =
   | { command: 'overview', client?: string, query?: string, view?: string }
 type Proposal = { command: 'propose', change: Change, session?: string, turn?: string }
 export type Input = Read | Change | Proposal
-  | { command: 'purge', id: string, version?: number, dealCount?: number } | { command: 'approve' | 'cancel', id: string }
+  | { command: 'purge', id: string, version?: number, dealCount?: number }
+  | { command: 'approve' | 'cancel', id: string }
 
 const commands = manifest.commands
 
