@@ -8,11 +8,12 @@ import "./notes.css";
 
 type ScreenProps = {
   target?: string;
+  openLink(url: string): Promise<void>;
+  reveal(path: string): Promise<void>;
   run(command: string, args?: Record<string, unknown>): Promise<unknown>;
   at: string; busy: boolean; Editor: EditorComponent;
   refresh(): Promise<void>;
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>;
-  setNotice(text: string, undo?: () => void): void;
 };
 const views = ["Active", "Pinned", "Archived", "Trash"] as const;
 type View = typeof views[number];
@@ -23,7 +24,7 @@ const empty = {
   Trash: ["Trash is empty", "Notes you delete can be restored here."],
 };
 
-export default function Notes({ run, target, at, refresh, change, busy, setNotice, Editor }: ScreenProps) {
+export default function Notes({ run, target, openLink, reveal: revealFile, at, refresh, change, busy, Editor }: ScreenProps) {
   const [view, setView] = useState<View>("Active");
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState("");
@@ -37,17 +38,33 @@ export default function Notes({ run, target, at, refresh, change, busy, setNotic
   const [editing, edit] = useState<Note | "new">();
   const [deleting, remove] = useState<Note>();
   const [revision, reload] = useState(0);
+  const [notice, showNotice] = useState<{ text: string; undo?: () => void; error?: boolean }>();
   const search = useRef<HTMLInputElement>(null);
   const today = localDay(at);
   const trash = view === "Trash";
   const words = query.trim();
+
+  function confirm(text: string, undo?: () => void) {
+    showNotice({ text, undo });
+  }
+  function report(text: string) {
+    showNotice({ text, error: true });
+  }
+  function update(job: () => Promise<unknown>) {
+    return change(job, "", report);
+  }
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => showNotice(undefined), notice.undo || notice.error ? 8000 : 3500);
+    return () => clearTimeout(timer);
+  }, [notice]);
 
   useEffect(() => {
     if (!target) return;
     let active = true;
     run("read", { id: target }).then(item => {
       if (active) reveal(item as Note);
-    }).catch(() => { if (active) setNotice("That note is no longer available."); });
+    }).catch(() => { if (active) report("That note is no longer available."); });
     return () => { active = false; };
   }, [run, target]);
 
@@ -129,7 +146,7 @@ export default function Notes({ run, target, at, refresh, change, busy, setNotic
       : run("add", fields)) as Note;
     reveal(result);
     await refresh();
-    setNotice("Note saved.", () => void change(async () => {
+    confirm("Note saved.", () => void update(async () => {
       const target = { id: result.id, version: result.version };
       if (original) {
         reveal(await run("edit", { ...target, title: original.title, text: original.text, tags: original.tags }) as Note);
@@ -137,7 +154,17 @@ export default function Notes({ run, target, at, refresh, change, busy, setNotic
         await run("delete", target);
         showDetail(false);
       }
-    }, original ? "Edit undone." : "Moved to trash."));
+    }).then(ok => { if (ok) confirm(original ? "Edit undone." : "Moved to trash."); }));
+  }
+
+  async function check(item: Note, text: string, undo = false) {
+    let updated!: Note;
+    if (!await update(async () => {
+      updated = await run("edit", { id: item.id, version: item.version, text }) as Note;
+    })) return;
+    setCurrent(current => current?.file === item.file ? updated : current);
+    if (undo) confirm("Change undone.");
+    else confirm("Checklist saved.", () => check(updated, item.text, true));
   }
 
   type Action = "pin" | "archive" | "delete" | "restore";
@@ -150,7 +177,7 @@ export default function Notes({ run, target, at, refresh, change, busy, setNotic
     if (command === "delete" && !undo) {
       await job();
       await refresh();
-    } else if (!await change(job)) return;
+    } else if (!await update(job)) return;
     if (undo || command === "restore") reveal(result);
     else if (command === "pin" && view !== "Pinned") select(item.id);
     else if (command === "archive" || command === "delete" || (command === "pin" && view === "Pinned")) {
@@ -161,7 +188,7 @@ export default function Notes({ run, target, at, refresh, change, busy, setNotic
     const messages = { pin: item.pinned ? "Note unpinned." : "Note pinned.", archive: item.archived ?
       "Returned to active notes." : "Note archived.", delete: "Moved to trash.", restore: "Note restored." };
     const reverse = command === "delete" ? "restore" : command === "restore" ? "delete" : command;
-    setNotice(undo ? "Change undone." : messages[command], undo ? undefined : () => act(reverse, result, true));
+    confirm(undo ? "Change undone." : messages[command], undo ? undefined : () => act(reverse, result, true));
   }
 
   const filtered = !!(words || tag);
@@ -223,17 +250,27 @@ export default function Notes({ run, target, at, refresh, change, busy, setNotic
               </>)}
             </div>
             {note.problem && <div role="alert" className="notes-warning"><Icon name="warning" />
-              <div><strong>Fix the header to edit this note</strong>
-                <p>Open {note.file} in a text editor. Check the title, tags, creation date and the true or false values for pinned and archived.</p>
+              <div><strong>We couldn’t read the details at the top of this file.</strong>
+                <p>Your text is safe. Check the title, tags and date. Use true or false for pinned and archived.
+                  Save the file to edit the note here again.</p>
+                <button className="btn" onClick={() => revealFile(note.file.slice("notes/".length))
+                  .catch(() => report("Couldn’t open the file. Check that it’s still in your Notes folder."))}>Open file</button>
               </div></div>}
             <h2>{note.title}</h2>
             {!!note.tags.length && <div className="notes-tags">
               {note.tags.map(t => <button className="notes-tag" key={t} aria-pressed={tag === t}
                 onClick={() => { setTag(tag === t ? "" : t); showDetail(false); }}>{t}</button>)}
             </div>}
-            {note.text.trim() ? <Markdown text={note.text} /> : <p className="notes-no-text">No text in this note.</p>}
+            {note.text.trim() ? <Markdown title={note.title} text={note.text}
+              openLink={url => openLink(url).catch(() => report("Couldn’t open this web link."))}
+              toggle={busy || note.trash || note.problem ? undefined : text => check(note, text)} />
+              : <p className="notes-no-text">No text in this note.</p>}
           </article>}
       </section>
+    </div>
+    <div className="notes-status" role={notice?.error ? "alert" : "status"}>
+      {notice ? <>{notice.text}{notice.undo && <button className="btn" disabled={busy} onClick={notice.undo}>Undo</button>}</>
+        : <><span>Ctrl+N New note</span><span>Ctrl+F Search notes</span></>}
     </div>
     {editing && <Edit Editor={Editor} run={run} tag={tag} note={editing === "new" ? undefined : editing}
       save={save} close={() => { edit(undefined); reload(n => n + 1); }} />}

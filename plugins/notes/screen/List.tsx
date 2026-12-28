@@ -72,7 +72,7 @@ export function List({ items, selected, choose, today }: {
             {day && <time dateTime={day}>{day === today ? "Today" : day.slice(0, 4) === today.slice(0, 4)
               ? shortDate.format(new Date(item.created!)) : fullDate.format(new Date(item.created!))}</time>}
           </div>
-          <small className={item.problem ? "notes-alert" : ""}>{item.problem ? "Check the note header" :
+          <small className={item.problem ? "notes-alert" : ""}>{item.problem ? "Check the top of the file" :
             item.preview || "No text"}</small>
         </div>;
       })}
