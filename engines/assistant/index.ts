@@ -63,14 +63,14 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   const signal = options?.signal
   const prompt = { today, currency, context: forChat(context), recent: recent.slice(-3), message }
   const turnId = id('t')
-  const draft = await reply(ai, prompt, name, turnId, signal, privateInput ? undefined : options?.tools)
+  const { draft, ran } = await reply(ai, prompt, name, turnId, signal, privateInput ? undefined : options?.tools)
   const privateTurn = privateInput || sensitive(draft)
   // Only lookup markers need the second call before there's a reply.
   // For a suspected sum, give the Finance answer immediately. A verified
   // payment lookup can then add the individual receipts, never a draft sum.
   const marker = draft.trim()
   const lookup = marker === '[INCOME]' || marker === '[EXPENSE]'
-  const unverified = possibleTotal(message, draft, context.facts, at)
+  const unverified = !ran && possibleTotal(message, draft, context.facts, at)
   const deferred = !privateTurn && (lookup || marker === '[STATUS]')
   // Ranked chat context can omit older receipts for the same topic.
   // Let the classifier select IDs from the full period, not just top hits.
@@ -97,6 +97,8 @@ export async function chat(memory: Memory, message: string, session?: string, pr
     notes = { facts: [], summary: '' }
     if (!signal?.aborted) warning = 'I couldn’t check this message. Could you repeat the details you want me to remember?'
   }
+  // Keep the member's new facts, but don't replace a plugin answer with a memory lookup.
+  if (ran) delete notes.query
   const query = notes.query
   if (query && lookup) query.operation = marker === '[INCOME]' ? 'income' : 'expense'
   if (query?.operation === 'status' || marker === '[STATUS]') {

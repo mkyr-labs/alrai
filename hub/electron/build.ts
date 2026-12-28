@@ -10,7 +10,7 @@ export default defineConfig(({ mode }) => {
       outDir: "out",
       emptyOutDir: !preload,
       rollupOptions: {
-        input: preload ? undefined : { main: "electron/main.ts", oauth: "../engines/ai/oauth.ts" },
+        input: preload ? undefined : { main: "electron/main.ts", schedule: "electron/schedule.ts", oauth: "../engines/ai/oauth.ts" },
         external: ["electron", "@openai/codex-sdk"],
         output: preload ? { format: "cjs", entryFileNames: "preload.cjs" } : {},
       },
