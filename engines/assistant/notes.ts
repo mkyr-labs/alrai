@@ -1,4 +1,5 @@
 import type { Provider } from '@alrai/ai'
+import type { ProposedAmount } from './tools.ts'
 import { localDay, mapPath } from '@alrai/kit'
 import { addedDay, continuesReceipt, currencies, currencyReply, dayReply, display, ground, hasSchedule, itemWords, markUsualCurrency, measureText, minor, needsDirection, numbers, period, quoted, quotedCurrency, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
@@ -37,6 +38,11 @@ export function sensitive(text: string) {
 }
 
 interface Input {
+  amounts?: ProposedAmount[]
+  missed?: boolean
+  resume?: string
+  money?: boolean
+  deal?: boolean
   trace?: { labels?: Record<string, unknown> }
   confirmations?: Pick<import('@alrai/memory').Suggestion, 'id' | 'status' | 'afterText'>[]
   social?: boolean
@@ -635,6 +641,7 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
   const direction = context.facts.some(needsDirection) ?
     'For an explicit answer about who paid, return income or expense with the unconfirmed event ID in replaces.\n' : ''
   const prompt = instruction +
+    (input.money || input.deal ? 'Label each payment and open amount separately. Extract the person, job, prices and rules as independent facts without repeating a payment or debt in their text or quotes.\n' : '') +
     'For a promised payout use unpaid on Income, never Spending. Refile an estimate on correction and select its ID when it lands. A refund with an explanation is one receipt. A currency-only follow-up refers to the last transfer unless another is named. Give a future price its next effective date.\n' +
     'Use kind currency for an explicit main currency including money mostly in one currency, never preference. Quote the main clause, set its ISO code and omit exceptions. For a payment with no stated unit or default, include an explicit Map currency preference as kind currency, action keep, with its exact page and quote. Never infer a preference from prices or transfers.\n' +
     (pending.length ? 'For each possible duplicate in payments use same or new only for an explicit answer about that payment, otherwise unclear. Keep separate facts and corrections in facts.\n' : '')
@@ -643,7 +650,77 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
     : { confirmations: { type: 'array', items: object({ id: string, decision }) } }) })
   const labels = JSON.parse(await ai.complete('memory', prompt + direction + JSON.stringify(data), shape, signal))
   if (input.trace) input.trace.labels = structuredClone(labels)
+  // The plugins own these observations. Remove them before the memory
+  // payment parser can turn them into cards, corrections or follow-ups.
+  const owner = (f: Record<string, unknown>) => input.money && ['income', 'expense', 'refund', 'return', 'sale'].includes(line(f?.kind)) ? 'money'
+    : input.deal && f?.kind === 'unpaid' ? 'deals' : ''
+  // Match each proposal once. Equal amounts can belong to different people.
+  // If the calls disagree (e.g. gross vs net), don't add another amount for
+  // that plugin. An independent debt or payment can still be recovered.
+  const sent = input.amounts ?? []
+  const covered = new Set<Record<string, unknown>>()
+  const disputed = new Set<string>()
+  const facts: Record<string, unknown>[] = Array.isArray(labels?.facts) ? labels.facts : []
+  const seen = new Set<string>()
+  for (const f of facts) {
+    if (!owner(f)) continue
+    const key = JSON.stringify([f.kind, f.person, f.amount, f.quote, f.when])
+    if (seen.has(key)) covered.add(f)
+    seen.add(key)
+  }
+  if (input.resume) {
+    for (const f of facts) {
+      // Some providers quote the one-word clarification instead of the
+      // receipt. Ground the label against the original message in either case.
+      if (line(f.quote) === input.resume && !quoted(input.message, input.resume)) {
+        f.text = f.quote = input.message
+      }
+    }
+  }
+  for (const { plugin, amount, party, planned } of sent) {
+    const matches = facts.filter(f => (owner(f) === plugin || planned && f?.kind === 'unpaid') && !covered.has(f) &&
+      minor(line(f.amount) || line(f.total)) === amount)
+    // The classifier may only return the other payer's clause.
+    const match = matches.find(f => party && line(f.person).toLowerCase() === party.toLowerCase()) ??
+      matches.find(f => !party || !line(f.person) || !quoted(input.message, party) || !quoted(input.message, line(f.person)))
+    if (match) covered.add(match)
+    else if (!numbers(input.message).some(n => n.amount === amount)) disputed.add(plugin)
+  }
+  const handled = (f: Record<string, unknown>) => {
+    const plugin = owner(f)
+    if (plugin) return !input.missed || disputed.has(plugin) || covered.has(f)
+    return sent.length && ['detail', 'event', 'person'].includes(line(f?.kind)) &&
+      numbers(line(f.text)).some(n => sent.some(s => s.amount === n.amount))
+  }
+  const separate = (input.money || input.deal) && facts.some(handled)
+  if (separate) labels.facts = facts.filter(f => !handled(f))
+  const fix = input.money && labels?.type === 'correction' && !sent.length && facts.length === 1 &&
+    facts[0]?.kind === 'income' && facts[0]?.action !== 'remove'
+    ? facts[0] : undefined
+  const correction = fix && { person: line(fix.person), amount: line(fix.amount) }
+  const request = labels?.type === 'mixed' && line(labels.request, 4000)
+  const task = request && request !== input.message && input.message.includes(request) ? request : undefined
+  // A plugin can accept a plain decimal even if the member wrote 1k
+  // or attached a currency code. Require the exact expanded amount in
+  // the label before normalizing the quoted clause for the usual checks.
+  if (input.missed && Array.isArray(labels?.facts)) {
+    for (const f of labels.facts) {
+      if (!owner(f) || !line(f.amount) || !input.message.includes(line(f.quote))) continue
+      const expand = (text: string) => text.replace(/(?<![\d.,])(\d+)(k|[a-z]{3})\b/gi, (part, n, unit) => {
+        if (unit.toLowerCase() === 'k') return minor(n + '000') === minor(f.amount) ? n + '000' : part
+        return minor(n) === minor(f.amount) && currencies(part).length ? n + ' ' + unit.toUpperCase() : part
+      })
+      const quote = expand(line(f.quote))
+      if (quote === f.quote) continue
+      input = { ...input, message: input.message.replace(f.quote, quote) }
+      f.quote = quote
+      f.text = expand(line(f.text))
+    }
+  }
   const notes = parseNotes(labels, input)
+  // The default summary includes the whole statement, even clauses whose
+  // receipt is waiting for review or may be declined later.
+  if (separate) notes.summary = [...new Set(notes.facts.map(f => f.quote))].join(' ').slice(0, 360)
   if (pending.length && !notes.secret) {
     // Bind decisions to the exact candidates shown, even if a different
     // window accepts a card while the provider is working.
@@ -663,5 +740,5 @@ export async function extract(ai: Provider, input: Input, signal?: AbortSignal) 
       return { id: s.id, decision: value === 'new' || value === 'same' ? value : 'unclear' }
     })
   }
-  return notes
+  return { notes, task, correction }
 }

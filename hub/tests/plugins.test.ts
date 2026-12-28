@@ -8,9 +8,10 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { chat } from "@alrai/assistant";
+import { run } from "../../cli/run.ts";
 import { readPlugin } from "@alrai/kit";
 import { Memory } from "@alrai/memory";
-import { discover } from "../electron/plugins.ts";
+import { discover } from "@alrai/assistant/plugins";
 import planner from "../../plugins/planner/plugin.json" with { type: "json" };
 import money from "../../plugins/money/plugin.json" with { type: "json" };
 import echo from "./fixtures/echo/plugin.json" with { type: "json" };
@@ -50,6 +51,65 @@ test("a bundled fixture appears and runs without starting other engines", async 
   assert.deepEqual(loaded, []);
   assert.equal(await host.bind(added.id)("say", { word: "Hello" }), "Hello");
   assert.deepEqual(loaded, ["echo"]);
+});
+
+const paid = "Nike paid me 500 today";
+const sponsor = "Nike is my sponsor for the reels";
+const receipt = { kind: "income", action: "new", about: "map:business/finance/income",
+  quote: paid, text: "Nike paid me 500", amount: "500", person: "Nike", when: "today" };
+
+test("desktop and CLI chat each propose one payment, keeping the sponsor in memory", async t => {
+  const prior = process.env.ALRAI_HOME;
+  t.after(() => { if (prior === undefined) delete process.env.ALRAI_HOME; else process.env.ALRAI_HOME = prior; });
+  for (const client of ["desktop", "cli"]) {
+    const { home } = setup(t);
+    process.env.ALRAI_HOME = home;
+    await run(["map", "set", "business/finance", "Currency: EUR"]);
+    const host = discover(home, { "money/plugin.json": money }, {
+      "money/index.ts": () => import("../../plugins/money/index.ts"),
+    });
+    const message = sponsor + ". " + paid;
+    const provider = {
+      async complete(task: string) {
+        return task === "chat" ? '[PLUGIN]{"plugin":"money","command":"add","args":{"direction":"in","amount":"500","party":"Nike"}}' :
+          JSON.stringify({ type: "statement", operation: "remember", facts: [receipt, {
+            quote: sponsor, text: sponsor, person: "Nike", kind: "person", key: "sponsor",
+            action: "keep", about: "map:business/clients/nike",
+          }] });
+      },
+    };
+    const memory = new Memory(home);
+    try {
+      const turn = client === "desktop" ? await chat(memory, message, "test", provider, { tools: host.tools }) :
+        JSON.parse(await run(["chat", message, "--session", "test", "--json"], provider));
+      memory.refresh();
+      const requests = await host.pending();
+      assert.equal(requests.length, 1);
+      assert.equal(requests[0].item.turn, turn.id);
+      assert.match(requests[0].item.summary, /500.00 EUR.*Nike/);
+      assert.deepEqual(memory.suggestions(), []);
+      assert.deepEqual(memory.facts().map(f => f.text), [sponsor]);
+      assert.deepEqual(await host.bind("money")("list"), []);
+      await run(["money", "approve", requests[0].item.id]);
+      assert.equal(JSON.parse(await run(["money", "list", "--json"])).length, 1);
+    } finally { memory.close(); }
+  }
+});
+
+test("without Money, a payment still goes to memory for approval", async t => {
+  const { home, host } = setup(t);
+  const memory = new Memory(home);
+  try {
+    await chat(memory, paid, "test", {
+      async complete(task) {
+        return task === "chat" ? "OK." : JSON.stringify({ type: "statement", operation: "remember", facts: [receipt] });
+      },
+    }, { tools: host.tools });
+    assert.deepEqual(await host.pending(), []);
+    assert.deepEqual(memory.facts().map(f => f.kind), ["payment"]);
+    assert.equal(memory.suggestions().length, 1);
+    assert.match(memory.suggestions()[0].afterText, /Nike.*500/);
+  } finally { memory.close(); }
 });
 
 test("a Money total survives the memory income lookup in both the preview and saved reply", async t => {

@@ -1,6 +1,11 @@
 import { existsSync } from "node:fs";
-import { AjvJsonSchemaValidator } from "@modelcontextprotocol/sdk/validation/ajv";
+import { createRequire } from "node:module";
+import type { jsonSchemaValidator } from "@modelcontextprotocol/sdk/validation";
 import { pathIn, withPluginReader } from "@alrai/kit";
+
+// Use the SDK interface. Its optional custom Ajv constructor type is incompatible with NodeNext.
+const { AjvJsonSchemaValidator } = createRequire(import.meta.url)("@modelcontextprotocol/sdk/validation/ajv") as
+  { AjvJsonSchemaValidator: new () => jsonSchemaValidator };
 
 type Command = {
   description: string;
@@ -51,7 +56,7 @@ export function discover(home: string, manifests: Record<string, Manifest>,
 
   function validate({ name, commands }: Manifest, command: string, args: object) {
     if (typeof command !== "string" || !Object.hasOwn(commands, command)) throw new Error("Unknown " + name + " command.");
-    const spec = commands[command];
+    const spec = commands[command]!;
     let check = checks.get(spec);
     if (!check) {
       check = validator.getValidator({
@@ -66,7 +71,7 @@ export function discover(home: string, manifests: Record<string, Manifest>,
 
   function target(caller: Manifest, name: string) {
     if (!caller.reads.includes(name)) throw new Error("This plugin cannot read " + name + ".");
-    const [id, command] = name.split(".");
+    const [id = "", command = ""] = name.split(".");
     const plugin = plugins.get(id);
     const spec = plugin?.manifest.commands[command];
     if (plugin && spec?.readOnly === true && spec.requiresApproval === false) return { plugin, command };
@@ -121,7 +126,7 @@ export function discover(home: string, manifests: Record<string, Manifest>,
     if (schedule?.every !== "1m") return [];
     const { command } = schedule;
     if (typeof command !== "string" || !/^[a-z][a-zA-Z0-9-]*$/.test(command) || decisions.has(command) ||
-        !Object.hasOwn(commands, command) || commands[command].requiresApproval !== false) return [];
+        !Object.hasOwn(commands, command) || commands[command]!.requiresApproval !== false) return [];
     return [{ id, command }];
   });
 
@@ -134,21 +139,22 @@ export function discover(home: string, manifests: Record<string, Manifest>,
     const manifest = plugins.get(plugin)!.manifest;
     validate(manifest, command, args);
     const { commands } = manifest;
-    if (![...decisions].every(key => Object.hasOwn(commands, key) && !commands[key].tool)) {
+    if (![...decisions].every(key => Object.hasOwn(commands, key) && !commands[key]!.tool)) {
       throw new Error("This plugin can’t request approval.");
     }
     // Validate the original command before wrapping it. The model never chooses
     // the queue operation, session, turn or decision.
     const request = await run("propose", {
       change: { ...args, command },
-      ...(commands.propose.arguments.session && { session }),
-      ...(commands.propose.arguments.turn && { turn }),
+      ...(commands.propose!.arguments.session && { session }),
+      ...(commands.propose!.arguments.turn && { turn }),
     }) as Request;
     return { pending: request.id };
   }
 
-  async function pending() {
+  async function pending(only?: string) {
     const queues = await Promise.all(installed.map(async ({ id, name, commands }) => {
+      if (only && id !== only) return [];
       if (!commands.pending || commands.pending.tool || commands.pending.requiresApproval) return [];
       try {
         // An unused plugin has no requests. Its engine can stay unloaded.
@@ -181,5 +187,5 @@ export function discover(home: string, manifests: Record<string, Manifest>,
     }));
     return groups.flat();
   }
-  return { list, bind, pending, search, schedules, tools: { catalog, call: tool } };
+  return { list, bind, pending, search, schedules, tools: { catalog, call: tool, pending } };
 }
