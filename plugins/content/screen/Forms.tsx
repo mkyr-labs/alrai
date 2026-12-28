@@ -5,17 +5,20 @@ import { formats, type Action, type ScreenProps } from "./ui";
 
 type Props = {
   action: Action; today: string; Editor: ScreenProps["Editor"]; busy: boolean;
-  save(change: Change): Promise<void>; close(): void;
+  save(change: Change): Promise<void>; close(): void; pipeline(): void;
 };
 
-export function Form({ action, today, Editor, busy, save, close }: Props) {
-  const piece = action.kind === "idea" ? undefined : action.piece;
+export function Form({ action, today, Editor, busy, save, close, pipeline }: Props) {
+  const [selected, select] = useState("");
+  const piece = action.kind === "plan" ? action.ready.find(p => p.id === selected)
+    : action.kind === "idea" ? undefined : action.piece;
   const [title, setTitle] = useState(piece?.title ?? "");
   const [tag, setTag] = useState(piece?.tag ?? "");
   const [format, setFormat] = useState<Format>(piece?.format ?? "post");
   const [platform, setPlatform] = useState(piece?.platform ?? "");
   const [link, setLink] = useState(piece?.link ?? "");
-  const [day, setDay] = useState((action.kind === "posted" ? piece?.postedDay : piece?.plannedDay) ?? today);
+  const [day, setDay] = useState(action.kind === "plan" ? action.day :
+    (action.kind === "posted" ? piece?.postedDay : piece?.plannedDay) ?? today);
   const [text, setText] = useState(action.kind === "script" ? action.text : "");
   const details = <>
     <label>Title<input required maxLength={200} value={title} onChange={e => setTitle(e.target.value)}
@@ -76,6 +79,20 @@ export function Form({ action, today, Editor, busy, save, close }: Props) {
           <span>{words(text)}</span></div>
       </Editor>;
     }
+    case "plan":
+      if (!action.ready.length) return <Editor {...editor} title="No ready pieces here" submit="Go to Pipeline"
+        save={async () => pipeline()}>
+        <p className="cs-hint">Mark a piece ready in Pipeline or check your platform filter. Then choose a day to schedule it.</p>
+      </Editor>;
+      return <Editor {...editor} title="Schedule piece" submit="Save schedule" dirty={!!piece || day !== action.day}
+        disabled={busy || !piece} save={() => save({ command: "schedule", ...target, day })}>
+        <label>Ready piece<select required value={selected} onChange={e => select(e.target.value)}>
+          <option value="" disabled>Choose a piece</option>
+          {action.ready.map(p => <option key={p.id} value={p.id}>{p.title} · {p.platform} · {formats[p.format!]}</option>)}
+        </select></label>
+        {date}
+        <p className="cs-hint">This adds the piece to your calendar. You’ll publish it yourself.</p>
+      </Editor>;
     case "schedule": {
       const changed = day !== (action.piece.plannedDay ?? today) || platform !== action.piece.platform;
       return <Editor {...editor} title={action.piece.plannedDay ? "Edit schedule" : "Schedule piece"} submit="Save schedule"

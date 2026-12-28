@@ -21,6 +21,7 @@ export const stages = { scripting: "Scripting", ready: "Ready", scheduled: "Sche
 export type Step = keyof typeof stages;
 export type Action =
   | { kind: "idea" }
+  | { kind: "plan"; day: string; ready: Piece[] }
   | { kind: "edit" | "develop" | "delete" | "schedule" | "posted" | "unschedule" | "unpost"; piece: Piece }
   | { kind: "script"; piece: Piece; script: Script; text: string; previous?: number };
 export type Controls = {
@@ -42,6 +43,11 @@ const paths = {
 };
 export function Icon({ name }: { name: keyof typeof paths }) {
   return <svg viewBox="0 0 24 24" aria-hidden="true"><path d={paths[name]} /></svg>;
+}
+
+export function Overdue({ piece, today }: { piece: Piece; today: string }) {
+  return piece.stage === "scheduled" && piece.plannedDay && piece.plannedDay < today
+    ? <b className="cs-overdue">Overdue</b> : null;
 }
 
 // Keep the last successful view during refresh. Never show a different piece's draft.

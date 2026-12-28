@@ -2,13 +2,13 @@ import { useState } from "react";
 import { displayDate } from "@alrai/kit/day";
 import type { Piece, ScriptHistory } from "../content";
 import { words } from "./Forms";
-import { formats, Icon, stages, useRead, type Controls, type ScreenProps } from "./ui";
+import { formats, Icon, Overdue, stages, useRead, type Controls, type ScreenProps } from "./ui";
 
 type Props = Controls & {
-  run: ScreenProps["run"]; item: Piece; revision: string; origin: string; back(): void;
+  run: ScreenProps["run"]; item: Piece; revision: string; origin: string; today: string; back(): void;
 };
 
-export function PieceView({ item, origin, back, run, revision, busy, open, move }: Props) {
+export function PieceView({ item, origin, back, run, revision, busy, open, move, today }: Props) {
   const [version, select] = useState<number>();
   const { data, status } = useRead<ScriptHistory>(run, "script-history", { id: item.id, version }, revision);
   const text = data?.previous ?? data?.current.text ?? "";
@@ -57,7 +57,7 @@ export function PieceView({ item, origin, back, run, revision, busy, open, move 
       </div>
       <aside className="cs-publishing">
         <h3 className="caption">Publishing</h3>
-        <b className="cs-state" data-step={item.stage}><i className="diamond" />{stage}</b>
+        <div className="cs-state" data-step={item.stage}><i className="diamond" />{stage}<Overdue piece={item} today={today} /></div>
         {item.plannedDay && <p>Planned for <strong>{displayDate(item.plannedDay)}</strong></p>}
         {item.postedDay && <p>Posted on <strong>{displayDate(item.postedDay)}</strong></p>}
         {item.link && <label>Published link<input readOnly value={item.link} onFocus={e => e.currentTarget.select()} /></label>}

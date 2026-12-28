@@ -1,14 +1,14 @@
 import { useMemo, useState } from "react";
 import { displayDate, localDay } from "@alrai/kit/day";
 import { calendar, date, type Period, type Piece } from "../content";
-import { Filter, Icon, More } from "./ui";
+import { Filter, Icon, More, Overdue } from "./ui";
 
 type Props = {
-  today: string; day: string; period: Period; select(day: string, period?: Period): void;
+  today: string; day: string; period: Period; select(day: string, period?: Period): void; plan(day: string): void;
   pieces: Piece[]; platform: string; platforms: string[]; filter(value: string): void; focus(id: string): void;
 };
 
-export function Calendar({ today, day, period, select, pieces, platform, platforms, filter, focus }: Props) {
+export function Calendar({ today, day, period, select, pieces, platform, platforms, filter, focus, plan }: Props) {
   const month = period === "month";
   const view = useMemo(() => calendar({ command: "calendar", day, period }, today, pieces), [day, period, today, pieces]);
   const first = month ? date(view.from) : date(day);
@@ -48,10 +48,11 @@ export function Calendar({ today, day, period, select, pieces, platform, platfor
           const outside = value < view.from || value > view.to;
           const items = groups.get(value) ?? [];
           return <section key={value} className={outside ? "cs-outside" : value === today ? "cs-today" : ""}>
-            {month ? <button className="cs-day" disabled={outside} title={"Week of " + displayDate(value)}
-              onClick={() => select(value, "week")}>{displayDate(value, value)}</button>
-              : <h3 className="cs-day">{displayDate(value, value)}</h3>}
-            <Day items={items} focus={focus} month={month} />
+            <button className="cs-day" disabled={outside} title={"Schedule for " + displayDate(value)}
+              aria-label={"Schedule for " + displayDate(value)} onClick={() => plan(value)}>
+              {displayDate(value, value)}
+            </button>
+            <Day items={items} focus={focus} month={month} today={today} />
             {month && items.length > 2 && <button className="cs-link cs-extra" onClick={() => select(value, "week")}>
               +{items.length - 2} more</button>}
           </section>;
@@ -61,18 +62,19 @@ export function Calendar({ today, day, period, select, pieces, platform, platfor
     <footer className="cs-legend">
       <span data-step="scheduled"><i className="diamond" />Scheduled</span>
       <span data-step="posted"><i className="diamond" />Posted</span>
-      {!view.pieces.length && <span>No pieces this {period}. Schedule one from Pipeline.</span>}
+      <span>{!view.pieces.length && "No pieces this " + period + ". "}Choose a day to schedule a ready piece.</span>
     </footer>
   </>;
 }
 
-function Day({ items, focus, month }: { items: Piece[]; focus(id: string): void; month: boolean }) {
+function Day({ items, focus, month, today }: { items: Piece[]; focus(id: string): void; month: boolean; today: string }) {
   const [limit, setLimit] = useState(20);
   return <>
     {items.slice(0, month ? 2 : limit).map(p => <button className="cs-slot" key={p.id} data-step={p.stage}
       title={[p.title, p.platform, p.stage].join(" · ")} onClick={() => focus(p.id)}>
       <small><Icon name={p.stage === "posted" ? "check" : "date"} />{p.platform}</small>
       <span>{p.title}</span>
+      <Overdue piece={p} today={today} />
     </button>)}
     {!month && <More remaining={items.length - limit} show={() => setLimit(limit + 20)} />}
   </>;

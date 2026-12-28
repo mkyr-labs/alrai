@@ -4,7 +4,7 @@ import type { Change, ChangeResult, Period, Piece } from "../content";
 import { Calendar } from "./Calendar";
 import { Form } from "./Forms";
 import { PieceView } from "./Piece";
-import { Filter, formats, Icon, More, stages, useRead, type Action, type Controls, type ScreenProps, type Step } from "./ui";
+import { Filter, formats, Icon, More, Overdue, stages, useRead, type Action, type Controls, type ScreenProps, type Step } from "./ui";
 import "./content.css";
 
 type View = "Ideas" | "Pipeline" | "Calendar" | "Trash";
@@ -105,11 +105,12 @@ export default function ContentStudio({ run, at, refresh, setNotice, busy, chang
       <button className="btn primary" disabled={busy} onClick={() => open({ kind: "idea" })}>+ New idea</button>
     </header>
     {!rows ? status : item ? <PieceView key={item.id + item.version} {...controls} run={run}
-      item={item} revision={refreshKey} origin={view} back={back} />
+      item={item} revision={refreshKey} origin={view} back={back} today={today} />
     : selected ? <div className="empty"><strong>This piece is no longer available.</strong>
       <button className="btn" onClick={back}>Back to {view}</button></div>
     : view === "Calendar" ? <Calendar today={today} pieces={visible} platform={active} platforms={options}
       filter={setFilter} focus={focus} day={anchor || today} period={period}
+      plan={day => open({ kind: "plan", day, ready: visible.filter(p => p.stage === "ready") })}
       select={(day, next) => { setDay(day); if (next) setPeriod(next); }} />
     : <>
       <div className="cs-tools">
@@ -136,7 +137,8 @@ export default function ContentStudio({ run, at, refresh, setNotice, busy, chang
           p.format ? "Restored to Pipeline." : "Restored to Ideas.",
           item => ({ command: "delete", id: item.id, version: item.version }))} />}
     </>}
-    {action && <Form action={action} Editor={Editor} busy={busy} today={today} save={save} close={() => open(undefined)} />}
+    {action && <Form action={action} Editor={Editor} busy={busy} today={today} save={save}
+      pipeline={() => navigate("Pipeline")} close={() => open(undefined)} />}
   </section>;
 }
 
@@ -170,7 +172,7 @@ function Column({ step, items, focus, today, busy, move, open }: Controls & {
   const ordered = step === "scheduled" ? [...items].sort((a, b) => a.plannedDay!.localeCompare(b.plannedDay!))
     : step === "posted" ? [...items].sort((a, b) => b.postedDay!.localeCompare(a.postedDay!)) : items;
   return <section className="cs-column" data-step={step}>
-    <h2><i className="diamond" />{stages[step]}<span>{items.length}</span></h2>
+    <h2>{step === "posted" ? <Icon name="check" /> : <i className="diamond" />}{stages[step]}<span>{items.length}</span></h2>
     {!items.length && <p className="cs-hint">No pieces here</p>}
     {ordered.slice(0, limit).map(p => {
       const day = p.postedDay ?? p.plannedDay;
@@ -179,7 +181,8 @@ function Column({ step, items, focus, today, busy, move, open }: Controls & {
           <div className="cs-meta"><Icon name={p.format!} />{formats[p.format!]}<span>{p.platform}</span></div>
           <strong>{p.title}</strong>
           {p.tag && <small>#{p.tag}</small>}
-          {day && <time><Icon name={p.postedDay ? "check" : "date"} />{displayDate(day, today)}</time>}
+          {day && <time><Icon name={p.postedDay ? "check" : "date"} />{displayDate(day, today)}
+            <Overdue piece={p} today={today} /></time>}
         </button>
         <div className="cs-step">
           <button onClick={() => focus(p.id)} aria-label={"Open script for " + p.title}><Icon name="edit" /> Script</button>

@@ -38,7 +38,7 @@
   grid-template-columns: minmax(0, 1fr) minmax(110px, 23%) 150px;
   border-bottom: 1px solid var(--line);
 }
-.cs-line.caption { position: sticky; top: 0; background: var(--canvas); z-index: 1; padding-block: 10px; }
+.cs-line.caption { position: sticky; top: 0; background: var(--canvas); z-index: 1; padding-block: 10px; margin: 0; }
 .cs-line:not(.caption) { content-visibility: auto; contain-intrinsic-block-size: auto 61px; }
 .cs-line > :last-child:not(:nth-child(2)) { justify-self: end; }
 .cs-title { text-align: left; font-size: 14.5px; font-weight: 600; overflow-wrap: anywhere; padding: 6px 0; }
@@ -51,9 +51,9 @@
   padding: 4px 8px; width: fit-content; max-width: 100%; overflow-wrap: anywhere; }
 .cs-more { margin: 14px auto; }
 .cs-board { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); flex: 1; min-height: 0; border-top: 1px solid var(--line); }
-.cs-root [data-step="scripting"] { --step: var(--steel); --wash: var(--steelsoft); }
+.cs-root [data-step="scripting"] { --step: var(--blue); }
 .cs-root [data-step="ready"] { --step: var(--green); --wash: var(--greensoft); }
-.cs-root [data-step="scheduled"] { --step: var(--blue); --wash: var(--bluesoft); }
+.cs-root [data-step="scheduled"] { --step: var(--steel); --wash: var(--steelsoft); }
 .cs-root [data-step="posted"] { --step: var(--green); --wash: var(--greensoft); }
 .cs-root .diamond { background: var(--step); margin-inline: 2px; }
 .cs-column { padding: 0 14px 20px; }
@@ -61,6 +61,7 @@
 .cs-column h2 { display: flex; align-items: center; gap: 8px; font-size: 14px; padding-block: 16px;
   position: sticky; top: 0; background: var(--canvas); z-index: 1; }
 .cs-column h2 span { margin-left: auto; color: var(--muted); font: 500 12px var(--display); }
+.cs-column h2 svg { color: var(--step); width: 15px; height: 15px; stroke-width: 2.5; }
 .cs-tile { border: 1px solid var(--line); border-radius: 3px; margin-bottom: 12px; overflow: hidden;
   content-visibility: auto; contain-intrinsic-block-size: auto 150px; }
 .cs-tile:hover, .cs-tile:focus-within { border-color: var(--step); }
@@ -71,7 +72,10 @@
 .cs-meta span:first-child, .cs-main .cs-meta span { font-weight: 600; color: var(--text); margin-right: 6px; }
 .cs-main strong { font: 600 16px/1.35 var(--display); letter-spacing: -.01em; }
 .cs-main small { color: var(--muted); font-size: 12px; }
-.cs-main time { font-size: 12.5px; color: var(--step); font-weight: 500; }
+.cs-main time { font-size: 12.5px; color: var(--step); font-weight: 500; flex-wrap: wrap; }
+.cs-overdue { display: block; width: fit-content; color: var(--cord); background: var(--cordsoft);
+  font-size: 11.5px; font-weight: 600; padding: 2px 5px; }
+.cs-slot .cs-overdue { margin-top: 5px; }
 .cs-step { display: flex; justify-content: space-between; padding: 0; border-top: 1px solid var(--line); background: var(--chip); }
 .cs-step button { display: flex; align-items: center; gap: 6px; padding: 9px 12px; }
 .cs-step button:last-child { color: var(--text); }
@@ -103,13 +107,14 @@
 .cs-dates { flex: 1; border-top: 1px solid var(--line); }
 .cs-week, .cs-month { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); min-height: 100%; }
 .cs-month { grid-auto-rows: minmax(92px, auto); }
-.cs-dates section { padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.cs-dates section { position: relative; padding: 5px; border-bottom: 1px solid var(--line); }
 .cs-dates section:not(:nth-child(7n)) { border-right: 1px solid var(--line); }
-.cs-day { display: block; width: 100%; font-size: 12.5px; font-weight: 600; padding: 6px 2px 8px; text-align: left; }
-.cs-week .cs-day { padding-block: 10px 16px; font-size: 13px; }
-.cs-today { background: var(--chip); }
-.cs-today .cs-day { color: var(--blue); }
-.cs-outside { background: var(--soft); color: var(--muted); }
+.cs-day { display: block; color: var(--muted); font-size: 12px; font-weight: 600; padding: 3px 4px; margin-bottom: 5px; }
+.cs-day:enabled::after { content: ""; position: absolute; inset: 0; }
+.cs-day:enabled:hover::after { box-shadow: inset 0 0 0 1px var(--steel); }
+.cs-dates section > :not(.cs-day) { position: relative; }
+.cs-today .cs-day { background: var(--text); color: var(--on-accent); }
+.cs-outside { background: var(--chip); }
 .cs-slot { background: var(--wash); border-left: 2px solid var(--step); display: block; width: 100%; text-align: left;
   font-size: 13px; padding: 10px 8px; margin-bottom: 8px; overflow-wrap: anywhere; }
 .cs-slot small { display: flex; align-items: center; gap: 5px; font-size: 11.5px; font-weight: 600; color: var(--step); margin-bottom: 6px; }
@@ -148,7 +153,7 @@
   .cs-publishing h3 { display: none; }
   .cs-state { margin: 0 auto 0 0; }
   .cs-week { display: block; }
-  .cs-week section { display: grid; gap: 6px; grid-template-columns: 110px 1fr; padding: 10px; }
+  .cs-week section { display: grid; align-items: start; gap: 6px; grid-template-columns: 110px minmax(0, 1fr); padding: 10px; }
   .cs-week section > :not(.cs-day) { grid-column: 2; margin-bottom: 0; }
   .cs-month .cs-day { font-size: 11px; }
   .cs-search { flex: 1 1 170px; }
@@ -171,12 +176,11 @@
   .cs-jump { margin-inline: auto; font-size: 12px; }
   .cs-month { display: block; }
   .cs-month section { display: grid; align-items: start; grid-template-columns: 90px minmax(0, 1fr); gap: 4px; padding: 8px; }
-  .cs-month section:not(:has(.cs-slot)) { display: none; }
+  .cs-month section.cs-outside { display: none; }
   .cs-month section > :not(.cs-day) { grid-column: 2; }
   .cs-month .cs-day { font-size: 12px; }
   .cs-month .cs-slot span { white-space: normal; }
   .cs-month .cs-slot { padding: 8px; margin: 0; }
-  .cs-dates:has(.cs-month):not(:has(.cs-slot)) { flex: none; }
   .cs-root select { max-width: 150px; }
   .cs-tools .cs-count { display: none; }
   .cs-fields { grid-template-columns: 1fr; }
