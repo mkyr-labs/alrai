@@ -83,15 +83,26 @@
 .money .money-remove { color: var(--cord); }
 .money-import { display: flex; flex-direction: column; min-height: 0; flex: 1; overflow-y: auto; scrollbar-width: thin; }
 .money-import > .empty { max-width: 600px; align-self: center; padding-inline: 34px; }
-.money-file, .money-matches, .money-overview, .money-retry { padding: 14px var(--pad); justify-content: space-between; }
+.money-file, .money-matches, .money-overview { padding: 14px var(--pad); justify-content: space-between; }
 .money-file { border-bottom: 1px solid var(--line); }
+.money-file + .money-warning { margin-top: 16px; }
 .money-file .btn, .money-matches .btn { flex: none; }
 .money-question { padding: 24px var(--pad); }
 .money-question h2 { font-size: 16px; font-weight: 600; margin-bottom: 14px; }
 .money-question .btn { margin: 0 8px 8px 0; }
-.money-retry { justify-content: start; flex-wrap: wrap; }
-.money-retry label { font-size: 13px; }
-.money-retry input { margin-left: 8px; width: 104px; }
+.money-retry { flex-wrap: wrap; }
+.money-retry input { width: 110px; }
+.money .money-retry .btn { margin: 0; }
+.money-columns { display: grid; max-width: 440px; gap: 14px; }
+.money-columns label { display: grid; gap: 6px; font-size: 13px; }
+.money-columns select { min-width: 0; color: var(--text); background: var(--canvas); border: 1px solid var(--line); padding: 7px; }
+.money-columns button { justify-self: start; }
+.money-question p { color: var(--muted); font-size: 13px; margin-bottom: 12px; }
+.money-mapping, .money-options { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin: 0 var(--pad) 12px; font-size: 13px; }
+.money-mapping span { overflow-wrap: anywhere; }
+.money-options label, .money-preview-grid label { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 12.5px; }
+.money-import input[type=checkbox] { width: 14px; height: 14px; accent-color: var(--text); }
+.money-name .money-suggestion { color: var(--blue); }
 .money-overview { font-size: 13px; flex-wrap: wrap; }
 .money-overview span, .money-confirm span { font-size: 12.5px; color: var(--muted); }
 .money-preview-grid { grid-template-columns: 34px minmax(0, 1fr) minmax(0, 1fr) minmax(126px, 18%) 84px; }

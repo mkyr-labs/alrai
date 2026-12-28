@@ -13,22 +13,36 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
   const [error, setError] = useState("")
   const [reading, setReading] = useState(false)
   const [currency, setCurrency] = useState("")
+  const [suggest, setSuggest] = useState(true)
   const [choices, setChoices] = useState(new Map<number, string>())
   const locked = busy || reading
-  const preview = result && "rows" in result ? result : undefined
+  const statement = result && "rows" in result ? result : undefined
+  const askDirection = statement?.positiveOnly && !input.positive
+  const preview = askDirection ? undefined : statement
+  const refunds = new Set(input.refunds?.split(",").map(Number))
   const matches = preview?.rows.filter(row => row.duplicate) ?? []
   const decision = (row: Preview["rows"][number]) => choices.get(row.record) ?? (row.exact ? "skip" : "")
   const undecided = matches.filter(row => !decision(row)).length
   const kept = matches.filter(row => decision(row) === "keep").map(row => row.record)
   const skipped = matches.filter(row => !row.exact && decision(row) === "skip").map(row => row.record)
   const count = preview ? preview.rows.length - matches.length + kept.length : 0
-  async function inspect(next: Csv) {
+  async function inspect(next: Csv, preserveChoices = false) {
     setReading(true)
-    setInput(next)
-    setResult(undefined)
-    setChoices(new Map())
+    if (!preserveChoices) {
+      setInput(next)
+      setResult(undefined)
+      setChoices(new Map())
+    }
     setError("")
-    try { setResult(await run("preview", next) as Preview | Question) }
+    try {
+      const data = await run("preview", next) as Preview | Question
+      if (preserveChoices && preview && "rows" in data) {
+        setChoices(new Map([...choices].filter(([record]) =>
+          data.rows[record - 2]?.match?.id === preview.rows[record - 2]?.match?.id)))
+      }
+      setInput(next)
+      setResult(data)
+    }
     catch (e) { setError(message(e)) }
     finally { setReading(false) }
   }
@@ -36,6 +50,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
     setReading(true)
     setName(chosen.name)
     setCurrency("")
+    setSuggest(true)
     setResult(undefined)
     setError("")
     try {
@@ -51,7 +66,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
     if (!preview || !count || locked || undecided) return
     let response: Imported
     const saved = await change(async () => {
-      response = await run("import", { ...input, review: preview.review,
+      response = await run("import", { ...input, review: preview.review, suggestCategories: suggest,
         ...(kept.length ? { keep: kept.join(",") } : {}),
         ...(skipped.length ? { skip: skipped.join(",") } : {}) }) as Imported
     }, "", setError)
@@ -76,30 +91,50 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
       {error && <p className="money-warning" role="alert">{error}</p>}
       {result && "needs" in result && <div className="money-question">
         <h2>{result.question}</h2>
-        <div>{(result.needs === "dateOrder"
+        {result.needs === "columns" ? <Mapping columns={result.columns!} locked={locked} answer={values => inspect({ ...input, ...values })} />
+          : result.needs === "currency" ? <form className="money-retry" onSubmit={e => {
+            e.preventDefault()
+            void inspect({ ...input, currency })
+          }}>
+            <input list="money-codes" aria-label="Account currency" required placeholder="e.g. EUR" maxLength={3}
+              value={currency} onChange={e => setCurrency(e.target.value.toUpperCase())} />
+            <Currencies /><button className="btn" disabled={locked}>Check again</button>
+          </form> : <div>{(result.needs === "dateOrder"
           ? [["Day first · 31/01", "dmy"], ["Month first · 01/31", "mdy"]]
           : [["Dot · 1,234.56", "dot"], ["Comma · 1.234,56", "comma"]]).map(([label, choice]) =>
           <button key={choice} disabled={locked} className="btn"
-            onClick={() => inspect({ ...input, [result.needs]: choice })}>{label}</button>)}</div>
+            onClick={() => inspect({ ...input, [result.needs]: choice })}>{label}</button>)}</div>}
       </div>}
-      {error && input.csv && !preview && <form className="money-retry" onSubmit={e => {
-        e.preventDefault()
-        void inspect({ csv: input.csv, ...(currency ? { currency } : {}) })
-      }}>
-        <label>Currency for rows without one<input list="money-codes" placeholder="e.g. EUR" maxLength={3}
-          value={currency} onChange={e => setCurrency(e.target.value.toUpperCase())} /></label>
-        <Currencies /><button className="btn" disabled={locked}>Check again</button>
-      </form>}
+      {askDirection && <div className="money-question">
+        <h2>Are these purchases (money out) or money in?</h2>
+        <p>All the amounts are positive. You can mark individual refunds in the preview.</p>
+        <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: "out" })}>Purchases (money out)</button>
+        <button className="btn" disabled={locked} onClick={() => inspect({ ...input, positive: "in" })}>Money in</button>
+      </div>}
       {preview && <>
         <div className="money-overview">
           <strong>{preview.rows.length} {preview.rows.length === 1 ? "row" : "rows"} · Money in {preview.inCount} · Money out {preview.outCount}</strong>
           <span>{{ dmy: "Day first", mdy: "Month first", ymd: "Year first" }[preview.dateOrder]} · {
             preview.decimal === "whole numbers" ? "Whole numbers" : preview.decimal === "dot" ? "Decimal point" : "Decimal comma"}
             {input.currency && " · Missing currencies use " + input.currency}</span>
-          <button className="btn" disabled={locked} onClick={() => inspect({ csv: input.csv, ...(currency ? { currency } : {}) })}>Review again</button>
+          <button className="btn" disabled={locked} onClick={() => inspect(input, true)}>Check again</button>
         </div>
-        {!!preview.unusedColumns.length && <p className="money-warning">Unused columns: {preview.unusedColumns.join(", ")}.
-          Check payments marked as money in before you import.</p>}
+        {preview.mapping && <div className="money-mapping">
+          <span>Date · {preview.mapping.dateColumn}　 Amount · {preview.mapping.amountColumn}
+            {preview.mapping.descriptionColumn && "　 Description · " + preview.mapping.descriptionColumn}</span>
+          <button className="btn" disabled={locked} onClick={() => setResult({ needs: "columns",
+            question: "Which columns does your bank use?", columns: preview.headers })}>Change columns</button>
+        </div>}
+        {!!preview.unusedColumns.length && <p className="money-warning">
+          Money won’t import {preview.unusedColumns.map(name => "“" + name + "”").join(", ")}. Check which payments came in and which went out.</p>}
+        {(input.positive || preview.rows.some(row => row.suggestion)) && <div className="money-options">
+          {input.positive && <button className="btn" disabled={locked} onClick={() => {
+            const { positive, refunds, ...rest } = input
+            void inspect(rest)
+          }}>Change direction</button>}
+          {preview.rows.some(row => row.suggestion) && <label><input type="checkbox" checked={suggest} disabled={locked}
+            onChange={e => setSuggest(e.target.checked)} />Use suggested categories from past entries</label>}
+        </div>}
         {!!preview.duplicates && <div className="money-matches">
           <span><b>{matches.length} possible {matches.length === 1 ? "match" : "matches"}.</b> Keep both only for separate payments.
             {!!undecided && " Choose Keep or Skip for " + undecided + (undecided === 1 ? " row." : " rows.")}</span>
@@ -108,13 +143,21 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
             {kept.length === matches.length ? "Skip matches" : "Keep all"}</button>
         </div>}
         <div className="money-preview-grid money-head"><span>Row</span><span>Statement</span><span>Saved entry</span><span>Amount</span><span>Import</span></div>
-        <Rows items={preview.rows} height={84} label="CSV preview" render={row =>
+        <Rows items={preview.rows} height={preview.positiveOnly ? 112 : 84} label="CSV preview" render={row =>
           <div className={"money-preview-grid money-row" + (row.duplicate && decision(row) === "skip" ? " money-skip" : "")}>
             <span>{row.record}</span>
             <span className="money-name" title={[dayLabel(row.day), kindName(row), row.status, row.party, row.category, row.note].filter(Boolean).join(" · ")}>
               <b>{row.party || row.note || row.category || kindName(row)}</b>
               <small>{dayLabel(row.day)} · {kindName(row)}{row.status === "planned" ? " · Planned" : ""}
                 {row.category && " · " + row.category}{row.note && row.party && " · " + row.note}</small>
+              {suggest && row.suggestion && <small className="money-suggestion" title={row.suggestion}>Suggested · {row.suggestion}</small>}
+              {preview.positiveOnly && <label><input type="checkbox" checked={refunds.has(row.record)} disabled={locked}
+                aria-label={"Refund on row " + row.record} onChange={e => {
+                  if (e.target.checked) refunds.add(row.record)
+                  else refunds.delete(row.record)
+                  const { refunds: previous, ...rest } = input
+                  void inspect(refunds.size ? { ...rest, refunds: [...refunds].join(",") } : rest, true)
+                }} />Refund</label>}
             </span>
             <span className="money-name money-saved">
               {row.match && <Saved item={row.match} />}
@@ -135,6 +178,26 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
       </>}
     </>}
   </section>
+}
+
+function Mapping({ columns, answer, locked }: {
+  columns: string[], answer(value: Partial<Csv>): void, locked: boolean
+}) {
+  return <form className="money-columns" onSubmit={e => {
+    e.preventDefault()
+    answer(Object.fromEntries([...new FormData(e.currentTarget)].filter(([, value]) => value)))
+  }}>
+    <p>Money will remember these columns for files with the same headings after you import.</p>
+    {["Date", "Amount", "Description", "Currency"].map((label, index) =>
+      <label key={label}>{label}
+        <select required={index < 2} name={label.toLowerCase() + "Column"}
+          defaultValue={columns.find(name => name.toLowerCase() === label.toLowerCase()) ?? ""}>
+          <option value="">{index < 2 ? "Choose a column" : "No column"}</option>
+          {columns.map((name, i) => <option key={i}>{name}</option>)}
+        </select>
+      </label>)}
+    <button className="btn primary" disabled={locked}>Continue</button>
+  </form>
 }
 
 function Saved({ item }: { item: NonNullable<Preview["rows"][number]["match"]> }) {

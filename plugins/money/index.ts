@@ -72,7 +72,7 @@ export function describePreview(result: Preview) {
   const header = `${count} ${count === 1 ? 'row' : 'rows'}, ${result.inCount} money in, ${result.outCount} money out. ` +
     `Dates ${result.dateOrder.toUpperCase()}, ${format}. ${result.newEntries} to import, ${result.skipped} to skip.`
   const unused = result.unusedColumns.map(name => JSON.stringify(name)).join(', ')
-  return [header, ...(unused ? [`Unused columns: ${unused}. Check the direction of each payment before confirming.`] : []),
+  return [header, ...(unused ? [`Money won’t import these columns. ${unused}.`] : []),
     ...result.rows.map(row => {
       const action = row.skip ? 'Skip likely duplicate  ' : row.duplicate ? 'Keep likely duplicate  ' : ''
       const saved = row.match ? '\n  ' + (row.match.trashed ? 'In trash' : 'Saved') + '  ' + describe(row.match) : ''
@@ -83,7 +83,7 @@ export function describePreview(result: Preview) {
 // Build the member's review and the operation from the same data under a write lock.
 function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
   if (change.command === 'import') {
-    const batch = parsed ?? parseCsv(change)
+    const batch = parsed ?? parseCsv(change, home)
     const result = preview(batch, store.sources())
     if (change.review !== undefined && change.review !== result.review)
       throw new Error('The ledger changed. Review the file again before importing.')
@@ -92,8 +92,10 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
       apply() {
         const ids: string[] = []
         batch.rows.forEach(({ item, source }, i) => {
-          if (!result.rows[i]!.skip) ids.push(store.insert(item, source).id)
+          const row = result.rows[i]!
+          if (!row.skip) ids.push(store.insert({ ...item, category: row.category }, source).id)
         })
+        batch.remember()
         return { imported: ids.length, duplicates: result.skipped, ...(change.review ? { ids } : {}) }
       },
     }
@@ -143,7 +145,7 @@ export function money(home: string, input: Input) {
   if (input.command === 'pending') return readLedger(home, today, store => store?.pending() ?? [])
   if (input.command === 'preview') {
     let batch: Batch
-    try { batch = parseCsv(input) }
+    try { batch = parseCsv(input, home) }
     catch (error) {
       if (error instanceof FormatQuestion) return error.details
       throw error
@@ -156,7 +158,7 @@ export function money(home: string, input: Input) {
     if (!spec.tool || !spec.requiresApproval) throw new Error('Choose a Money change for approval.')
   }
   const change = input.command === 'propose' ? input.change : input
-  const batch = change.command === 'import' ? parseCsv(change) : undefined
+  const batch = change.command === 'import' ? parseCsv(change, home) : undefined
   return withLedger(home, today, store => {
     if (input.command === 'undoImport') return store.undoImport(input.ids)
     if (input.command === 'cancel') {

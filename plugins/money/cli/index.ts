@@ -20,6 +20,8 @@ Refunds you receive lower spending. Refunds you pay lower income. Both count on 
 Transfers between your own accounts never change totals.`
 
 function ask({ needs, question }: Question) {
+  if (needs === 'currency') return question + ' Use --currency EUR or another three-letter code.'
+  if (needs === 'columns') return question + ' Use --date-column NAME --amount-column NAME and optionally --description-column NAME --currency-column NAME.'
   return question + (needs === 'dateOrder'
     ? ' Choose --date-order dmy for day first or --date-order mdy for month first.'
     : ' Choose --decimal dot or --decimal comma.')
@@ -114,7 +116,9 @@ export function runMoney(home: string, args: string[], json: boolean) {
       const hint = (example ? `\nTo include matches, use --keep ${example}.` : '') +
         (nearby ? `\nTo leave out other matches, use --skip ${nearby}.` : '') +
         (csv.keep || csv.skip ? '\nRepeat your choices when confirming.' : '')
-      return describePreview(result) + hint +
+      const direction = result.positiveOnly && !csv.positive
+        ? '\nAre these purchases (money out) or money in? Use --positive out or --positive in. Mark refund rows with --refunds 4,7.' : ''
+      return describePreview(result) + direction + hint +
         '\nNothing saved. Check these rows, then repeat money import with --confirm.'
     }
     case 'export': return output(money(home, { command, ...range }), json)

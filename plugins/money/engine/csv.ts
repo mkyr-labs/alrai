@@ -1,17 +1,23 @@
-import { localDay } from '@alrai/kit'
+import { localDay, pathIn, save } from '@alrai/kit'
+import { existsSync, readFileSync } from 'node:fs'
 import { createHash } from 'node:crypto'
 import { fields, validDay, type Add, type Entry, type Fields } from './ledger.ts'
+import { currencyCodes } from './currencies.ts'
 
 type Order = 'ymd' | 'mdy' | 'dmy'
 type Decimal = 'dot' | 'comma'
-export type Csv = { csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal, keep?: string, skip?: string }
-export type Question = { needs: 'dateOrder' | 'decimal', question: string }
+type Mapping = { dateColumn: string, amountColumn: string, descriptionColumn?: string, currencyColumn?: string }
+export type Csv = Partial<Mapping> & {
+  csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal, keep?: string, skip?: string,
+  positive?: 'in' | 'out', refunds?: string, suggestCategories?: boolean
+}
+export type Question = { needs: 'dateOrder' | 'decimal' | 'currency' | 'columns', question: string, columns?: string[] }
 
 export class FormatQuestion extends Error {
   details: Question
-  constructor(needs: Question['needs'], question: string) {
+  constructor(needs: Question['needs'], question: string, columns?: string[]) {
     super(question)
-    this.details = { needs, question }
+    this.details = { needs, question, ...(columns && { columns }) }
   }
 }
 
@@ -41,24 +47,50 @@ function records(csv: string, separator: string) {
   return rows
 }
 
-function columns(header: string[]) {
+const notBank = "This doesn't look like a bank file. Choose a CSV with dates and amounts."
+
+function columns(header: string[], data: string[][], input: Csv, home: string) {
   const names = header.map(name => name.toLowerCase().replace(/[\s_-]/g, ''))
   function find(...choices: string[]) {
     const matches = names.map((name, i) => choices.includes(name) ? i : -1).filter(i => i >= 0)
     if (matches.length > 1) throw new Error(`Keep one CSV column for ${choices[0]}.`)
     return matches[0] ?? -1
   }
-  const date = find('day', 'date', 'transactiondate', 'bookingdate')
-  const amount = find('amount', 'value')
+  let date = find('day', 'date', 'transactiondate', 'bookingdate')
+  let amount = find('amount', 'value')
+  let note = find('note', 'description', 'memo', 'details')
+  let currency = find('currency', 'currencycode')
   const debit = find('debit', 'moneyout', 'withdrawal')
   const credit = find('credit', 'moneyin', 'deposit')
-  if (date < 0 || (amount < 0 && (debit < 0 || credit < 0)))
-    throw new Error('Include a Date column and either Amount or both Debit and Credit.')
+  let mapping: Mapping | undefined
+  const file = pathIn(home, 'money/columns-' + hash(header) + '.json')
+  if (input.dateColumn || input.amountColumn || date < 0 || (amount < 0 && (debit < 0 || credit < 0))) {
+    if (!input.dateColumn && !input.amountColumn && existsSync(file)) {
+      try { mapping = JSON.parse(readFileSync(file, 'utf8')) } catch { /* Ask again for unreadable settings. */ }
+    } else if (input.dateColumn && input.amountColumn) {
+      const { dateColumn, amountColumn, descriptionColumn, currencyColumn } = input
+      mapping = { dateColumn, amountColumn, descriptionColumn, currencyColumn }
+    }
+    if (!mapping) {
+      if (header.length < 2 || !data.some(row => row.some(cell => /^\d{1,4}[./-]\d{1,2}[./-]\d{1,4}$/.test(cell))
+        && row.some(cell => /^[+-]?\d[\d.,]*$/.test(cell)))) throw new Error(notBank)
+      throw new FormatQuestion('columns', 'Which columns does your bank use?', header)
+    }
+    date = header.indexOf(mapping.dateColumn)
+    amount = header.indexOf(mapping.amountColumn)
+    if (mapping.descriptionColumn) note = header.indexOf(mapping.descriptionColumn)
+    if (mapping.currencyColumn) currency = header.indexOf(mapping.currencyColumn)
+    const mapped = [date, amount, note, currency].filter(i => i >= 0)
+    if (date < 0 || amount < 0 || (mapping.descriptionColumn && note < 0) || (mapping.currencyColumn && currency < 0)
+      || new Set(mapped).size !== mapped.length)
+      throw new FormatQuestion('columns', 'Choose a different column for each field.', header)
+  }
   if (amount >= 0 && (debit >= 0 || credit >= 0))
     throw new Error('Use either Amount or Debit and Credit in the CSV.')
-  return { date, amount, debit, credit, currency: find('currency', 'currencycode'), direction: find('direction'),
+  const col = { date, amount, debit, credit, currency, direction: find('direction'),
     kind: find('kind'), status: find('status'), category: find('category'), party: find('party', 'payee', 'counterparty', 'merchant'),
-    note: find('note', 'description', 'memo', 'details'), bankId: find('transactionid'), moneyId: find('moneyid') }
+    note, bankId: find('transactionid'), moneyId: find('moneyid') }
+  return { col, mapping, remember() { if (mapping && input.dateColumn) save(file, JSON.stringify(mapping)) } }
 }
 
 function parseDay(raw: string, order: Order) {
@@ -85,17 +117,17 @@ function fingerprint(item: Omit<Fields, 'amount'>) {
 
 const unescapeCell = (value: string) => value.replace(/^'(?=['=+@-])/, '')
 
-export function parseCsv(input: Csv) {
-  if ([input.keep, input.skip].some(list => list !== undefined && !/^[1-9]\d*(?:,\s*[1-9]\d*)*$/.test(list)))
+export function parseCsv(input: Csv, home: string) {
+  if ([input.keep, input.skip, input.refunds].some(list => list !== undefined && !/^[1-9]\d*(?:,\s*[1-9]\d*)*$/.test(list)))
     throw new Error('Use the row numbers from the preview, separated by commas, such as 4,7.')
   const csv = input.csv.replace(/^\uFEFF/, '')
   const header = csv.split(/[\r\n]/, 1)[0]!
   const separator = [';', '\t', ','].find(s => header.includes(s)) ?? ','
   const [first, ...data] = records(csv, separator)
-  if (!first || !data.length) throw new Error('Provide a CSV header and at least one entry.')
-  const col = columns(first)
+  if (!first || !data.length) throw new Error(notBank)
+  const { col, mapping, remember } = columns(first, data, input, home)
   const used = new Set(Object.values(col))
-  const unusedColumns = first.filter((_, i) => !used.has(i))
+  const unusedColumns = first.filter((name, i) => !used.has(i) && !/^(value[ _-]?date|balance|reference)$/i.test(name))
   const rows = data.map((row, i) => {
     const record = i + 2
     if (row.length !== first.length) throw new Error(`Check the number of columns in CSV row ${record}. Quote amounts that contain the separator.`)
@@ -109,25 +141,37 @@ export function parseCsv(input: Csv) {
     return { row, record, raw, direction }
   })
   // Test conventions across the whole file before removing even one thousands separator.
-  const orders: Order[] = input.dateOrder ? [input.dateOrder] : ['ymd', 'dmy', 'mdy']
-  const dates = orders.filter(order => rows.every(({ row }) => parseDay(row[col.date]!, order)))
-  if (!dates.length) throw new Error('Check the dates. Use one date order and four-digit years throughout the CSV.')
+  let dates: Order[] = input.dateOrder ? [input.dateOrder] : ['ymd', 'dmy', 'mdy']
+  let formats: Decimal[] = input.decimal ? [input.decimal] : ['dot', 'comma']
+  for (const { row, record, raw } of rows) {
+    dates = dates.filter(order => parseDay(row[col.date]!, order))
+    if (!dates.length) throw new Error(`Row ${record} has an invalid date. Use the same date order and four-digit years throughout.`)
+    formats = formats.filter(format => parseAmount(raw, format))
+    if (!formats.length) throw new Error(`Row ${record} has an invalid amount. Use one number format throughout the file.`)
+  }
   if (dates.length > 1) throw new FormatQuestion('dateOrder', 'Does the day or the month come first in these dates?')
-  const choices: Decimal[] = input.decimal ? [input.decimal] : ['dot', 'comma']
-  const formats = choices.filter(format => rows.every(({ raw }) => parseAmount(raw, format)))
-  if (!formats.length) throw new Error('Check the amounts. Use one number format throughout the CSV.')
   const integers = rows.every(({ raw }) => /^[+-]?\d+$/.test(raw))
   if (!integers && formats.length > 1) throw new FormatQuestion('decimal', 'Does this file use a dot or a comma for decimal places?')
   const dateOrder = dates[0]!, format = formats[0]!
+  if (rows.some(({ row }) => !row[col.currency]) && !currencyCodes.includes(input.currency?.toUpperCase() ?? ''))
+    throw new FormatQuestion('currency', input.currency ? 'Choose a currency code such as EUR, USD or JPY.' : 'Which currency is this account in?')
+  const positiveOnly = col.amount >= 0 && rows.every(({ raw, row }) =>
+    !raw.startsWith('-') && !row[col.direction] && !row[col.kind])
+  const refunds = new Set(input.refunds?.split(',').map(Number))
+  if ((!positiveOnly && (input.positive || refunds.size)) || [...refunds].some(n => n < 2 || n > rows.length + 1))
+    throw new Error('Only change directions for rows in an all-positive statement.')
   return {
-    dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns,
+    dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns, positiveOnly,
+    suggestCategories: input.suggestCategories, mapping, remember, headers: first,
     keep: input.keep?.split(',').map(Number) ?? [], skip: input.skip?.split(',').map(Number) ?? [],
     rows: rows.map(({ row, record, raw, direction }) => {
       const cell = (index: number) => row[col.moneyId] ? unescapeCell(row[index] ?? '') : row[index] ?? ''
       try {
         const day = parseDay(row[col.date]!, dateOrder)!
-        const item = fields({ day, direction: direction as Add['direction'], amount: parseAmount(raw, format)!,
-          currency: row[col.currency] || input.currency, kind: (row[col.kind]?.toLowerCase() || undefined) as Add['kind'],
+        const normal = input.positive ?? direction as Add['direction']
+        const refund = refunds.has(record)
+        const item = fields({ day, direction: refund ? (normal === 'in' ? 'out' : 'in') : normal, amount: parseAmount(raw, format)!,
+          currency: row[col.currency] || input.currency, kind: refund ? 'refund' : (row[col.kind]?.toLowerCase() || undefined) as Add['kind'],
           status: (row[col.status]?.toLowerCase() || undefined) as Add['status'],
           category: cell(col.category), party: cell(col.party), note: cell(col.note) }, day)
         const source = row[col.bankId] ? 'bank:' + hash([row[col.bankId]!, item.currency, item.direction, item.amountMinor, item.status])
@@ -190,12 +234,18 @@ function matches(batch: Batch, existing: Saved[]) {
 
 export function preview(batch: Batch, existing: Saved[]) {
   const found = matches(batch, existing)
+  const categories = new Map<string, string>()
+  for (const row of existing) {
+    if (row.party && row.category && !row.trashed) categories.set(row.party.toLowerCase(), row.category)
+  }
   const keep = new Set(batch.keep), skip = new Set(batch.skip)
   const rows = batch.rows.map(({ record, item }) => {
     const pair = found.get(record)
     const kept = pair && keep.delete(record)
     const skipped = pair && !kept && skip.delete(record)
-    return { record, ...item, duplicate: !!pair, match: pair?.match, exact: !!pair?.exact,
+    const suggestion = !item.category && categories.get((item.party || item.note).toLowerCase()) || ''
+    return { record, ...item, suggestion, category: batch.suggestCategories && suggestion || item.category,
+      duplicate: !!pair, match: pair?.match, exact: !!pair?.exact,
       skip: !!skipped || (!!pair?.exact && !kept) }
   })
   if (keep.size || skip.size) throw new Error('Choose keep or skip only once per matched row. Check the preview and row numbers.')
@@ -203,8 +253,9 @@ export function preview(batch: Batch, existing: Saved[]) {
   const skipped = rows.filter(row => row.skip).length
   const inCount = rows.filter(row => row.direction === 'in').length
   // Keep choices can change after the member has checked these rows, but the matches cannot.
-  const review = createHash('sha256').update(JSON.stringify([batch.rows, rows.map(row => row.match)])).digest('hex')
+  const review = createHash('sha256').update(JSON.stringify([batch.rows, rows.map(row => [row.match, row.suggestion])])).digest('hex')
   return { review, dateOrder: batch.dateOrder, decimal: batch.decimal, unusedColumns: batch.unusedColumns,
+    positiveOnly: batch.positiveOnly, mapping: batch.mapping, headers: batch.headers,
     inCount, outCount: rows.length - inCount, rows, duplicates, skipped, newEntries: rows.length - skipped }
 }
 
