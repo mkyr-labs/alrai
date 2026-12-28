@@ -25,6 +25,25 @@ function bullets(lines: string[], empty: string, source: string) {
   return shown.map(line => '- ' + line).join('\n')
 }
 
+type Fact = { id: string, text: string }
+
+function learnedLines(facts: Fact[]) {
+  return bullets(facts.map(f => plain(f.text)), 'No new facts yesterday.', 'Alrai’s memory')
+}
+
+// Keep the other sections, handwritten notes and line endings intact. Older pages
+// have no IDs, so only retain lines that still match a fact from the original day.
+export function refreshLearned(markdown: string, facts: Fact[], legacy: boolean) {
+  const block = new RegExp('(^## ' + labels.learned + '\\r?\\n\\r?\\n)(- [^\\r\\n]*(?:\\r?\\n- [^\\r\\n]*)*)', 'm')
+  const match = block.exec(markdown)
+  if (!match) return { markdown, ids: [] }
+  const lines = new Set(match[2]!.split(/\r?\n/))
+  const kept = legacy ? facts.filter(f => lines.has('- ' + plain(f.text))) : facts
+  const eol = match[1]!.includes('\r') ? '\r\n' : '\n'
+  const replacement = learnedLines(kept).replaceAll('\n', eol)
+  return { markdown: markdown.replace(block, () => match[1] + replacement), ids: kept.map(f => f.id) }
+}
+
 function schedule(home: string, at: string) {
   const day = localDay(at)
   // A reminder can lead by 24 hours, even across a 23-hour local day.
@@ -51,7 +70,7 @@ function todos(home: string) {
 export function makePage(home: string, at: string, sections: Section[], ownPending: number) {
   const day = localDay(at)
   const learned = sections.includes('learned')
-  const memory = learned || sections.includes('approvals') ? memoryDigest(home, at, learned) : undefined
+  const memory = learned || sections.includes('approvals') ? memoryDigest(home, at, learned && localDay(at, -1)) : undefined
   const page = [`# Daily brief · ${displayDate(day)}`]
   for (const section of sections) {
     page.push('## ' + labels[section])
@@ -76,8 +95,8 @@ export function makePage(home: string, at: string, sections: Section[], ownPendi
         break
       }
       case 'learned':
-        page.push(bullets(memory!.learned.map(plain), 'No new facts yesterday.', 'Alrai’s memory'))
+        page.push(learnedLines(memory!.learned))
     }
   }
-  return page.join('\n\n') + '\n'
+  return { markdown: page.join('\n\n') + '\n', ids: memory?.learned.map(f => f.id) ?? [] }
 }

@@ -49,15 +49,20 @@ test('the pretend clock changes pages at local midnight and places a reminder on
   assert.deepEqual(JSON.parse(await run(['brief', 'show', first.day, '--json'])), first)
 })
 
+function remember(home: string, key: string, text: string) {
+  const memory = new Memory(home)
+  try {
+    memory.remember({ id: 't' + key, session: 'test', at: now(home), user: text, answer: 'OK', links: [] },
+      { summary: text, facts: [{ about: 'map:work', key, kind: 'preference', text, quote: text,
+        action: 'add', confidence: 1, oldLine: '', replaces: '', reason: 'Posting schedule' }] }, memory.recall(text))
+    return memory.facts().find(f => f.text === text)!.id
+  } finally { memory.close() }
+}
+
 test('building from a real calendar and yesterday’s memory leaves all source files byte-for-byte unchanged', async t => {
   const home = fixture(t)
-  const memory = new Memory(home)
   const text = 'Send the draft on Fridays.'
-  try {
-    memory.remember({ id: 't1', session: 'test', at: now(home), user: text, answer: 'OK', links: [] },
-      { summary: text, facts: [{ about: 'map:work', key: 'draft', kind: 'preference', text, quote: text,
-        action: 'add', confidence: 1, oldLine: '', replaces: '', reason: 'Posting schedule' }] }, memory.recall(text))
-  } finally { memory.close() }
+  remember(home, 'draft', text)
   planner(home, { command: 'add', fields: { title: 'Review draft', kind: 'todo', day: '2026-12-27' } })
   planner(home, { command: 'propose', change: { command: 'add', fields: { title: 'Buy paper', kind: 'todo' } } })
   setClock(home, '2026-12-28')
@@ -76,4 +81,22 @@ test('building from a real calendar and yesterday’s memory leaves all source f
   assert.match(page, /2 changes/)
   assert.ok(page.includes(text))
   assert.deepEqual(snapshot(), before)
+})
+
+test('showing yesterday’s brief removes a forgotten fact from the output and Markdown but keeps other facts', async t => {
+  const home = fixture(t)
+  const forgotten = 'Review the draft on Tuesdays.'
+  const keep = 'Publish on Fridays.'
+  const id = remember(home, 'review', forgotten)
+  remember(home, 'publish', keep)
+  setClock(home, '2026-12-28')
+  const path = join(home, 'brief', '2026-12-28.md')
+  assert.ok((await run(['brief', 'today'])).includes(forgotten))
+  assert.ok(readFileSync(path, 'utf8').includes(forgotten))
+  setClock(home, '2026-12-29')
+  await run(['memory', 'forget', id])
+  const page = await run(['brief', 'show', '2026-12-28'])
+  assert.ok(!page.includes(forgotten))
+  assert.ok(page.includes(keep))
+  assert.equal(readFileSync(path, 'utf8').trimEnd(), page)
 })

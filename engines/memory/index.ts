@@ -20,16 +20,19 @@ export { period } from './dates.ts'
 const file = 'memory/memory.sqlite'
 
 // Read without opening Memory, which also migrates, reflects and refreshes the lookup.
-export function memoryDigest(home: string, at: string, includeFacts = true) {
+export function memoryDigest(home: string, at: string, source: string | string[] | false = localDay(at, -1)) {
   const path = pathIn(home, file)
   if (!existsSync(path)) return { pending: 0, learned: [] }
   const db = new DatabaseSync(path, { readOnly: true, timeout: 5000 })
   try {
     db.exec('BEGIN')
     const pending = db.prepare("SELECT count(*) AS n FROM suggestions WHERE status='pending'").get()!
-    const learned = includeFacts ? db.prepare(`SELECT text FROM facts WHERE created >= ? AND created < ?
-      AND (validUntil IS NULL OR validUntil > ?) ORDER BY created DESC, rowid DESC`)
-      .all(midnight(localDay(at, -1)), midnight(localDay(at)), at).map(row => String(row.text)) : []
+    // Recheck stored IDs independently of the member's current time zone.
+    const filter = typeof source === 'string' ? 'created >= ? AND created < ?' : 'id IN (SELECT value FROM json_each(?))'
+    const args = typeof source === 'string' ? [midnight(source), midnight(localDay(midnight(source), 1))] : [JSON.stringify(source)]
+    const learned = source === false ? [] : db.prepare(`SELECT id, text FROM facts WHERE ${filter}
+      AND replacedBy IS NULL AND (validUntil IS NULL OR validUntil > ?) ORDER BY created DESC, rowid DESC`)
+      .all(...args, at).map(row => ({ id: String(row.id), text: String(row.text) }))
     return { pending: Number(pending.n), learned }
   } finally { db.close() }
 }

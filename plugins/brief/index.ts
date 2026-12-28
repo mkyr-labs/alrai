@@ -22,7 +22,7 @@ export function brief(home: string, input: Input) {
   if (!Object.hasOwn(manifest.commands, input.command)) throw new Error('Unknown Daily brief command.')
   switch (input.command) {
     case 'show': return show(home, input.day ?? localDay(now(home)))
-    case 'history': return read(home, db => history(home, db))
+    case 'history': return history(home)
     case 'settings': return read(home, settings)
     case 'pending': return read(home, pending)
     case 'cancel': return write(home, db => {

@@ -13,14 +13,14 @@
       "arguments": {}, "required": []
     },
     "show": {
-      "description": "Read a saved Daily brief. Defaults to today. Returns null if there is no page yet.",
-      "tool": true, "requiresApproval": false, "readOnly": true,
+      "description": "Show a saved Daily brief after removing forgotten or replaced facts. Defaults to today. Returns null if there is no page yet.",
+      "tool": true, "requiresApproval": false,
       "arguments": { "day": { "type": "string", "format": "date", "description": "Local date, YYYY-MM-DD" } },
       "required": []
     },
     "history": {
-      "description": "List saved Daily briefs, newest day first.",
-      "tool": true, "requiresApproval": false, "readOnly": true,
+      "description": "Remove forgotten or replaced facts from saved briefs and list the dates, newest first.",
+      "tool": true, "requiresApproval": false,
       "arguments": {}, "required": []
     },
     "settings": {
