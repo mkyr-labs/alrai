@@ -1,11 +1,12 @@
-import { useEffect, useLayoutEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import {
   amount, dueRows, openTotals, totalsByCurrency, type Change, type ClientDetail, type ClientRow,
-  type Client, type DealRow, type Entry, type Group, type Interaction, type Stage,
+  type Client, type DealRow, type Entry, type Group, type Interaction, type Request, type Stage,
 } from "../engine/fields";
 import { clientLabels, DealList, Icon, matches, Page, Search, Stages, title, type Actions } from "./Lists";
 import { Edit, target, type EditorComponent, type Form, type Save } from "./Edit";
+import Review from "./Review";
 import "./deals.css";
 
 export type ScreenProps = {
@@ -22,7 +23,7 @@ export type ScreenProps = {
   Editor: EditorComponent;
 };
 type Trashed = (Client & { latest: string; dealCount: number }) | DealRow | (Interaction & { clientName: string });
-type Data = { clients: ClientRow[]; groups: Group[]; currency: string };
+type Data = { clients: ClientRow[]; groups: Group[]; currency: string; proposals: Request[] };
 type Tab = "Pipeline" | "Clients" | "Follow-ups" | "Trash";
 
 function Empty({ heading, hint, children }: { heading: string; hint?: string; children?: ReactNode }) {
@@ -92,10 +93,10 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
   useEffect(() => {
     if (busy) return;
     let live = true;
-    Promise.all([run("directory"), run("pipeline"), inTrash ? run("trash") : undefined])
-      .then(([directory, groups, removed]) => {
+    Promise.all([run("directory"), run("pipeline"), inTrash ? run("trash") : undefined, run("pending")])
+      .then(([directory, groups, removed, pending]) => {
         if (!live) return;
-        setData({ ...directory as Pick<Data, "clients" | "currency">, groups: groups as Group[] });
+        setData({ ...directory as Pick<Data, "clients" | "currency">, groups: groups as Group[], proposals: pending as Request[] });
         setTrash(removed as Trashed[] | undefined);
         setError("");
       }).catch(() => { if (live) setError("Couldn’t load Deals & clients."); });
@@ -193,6 +194,21 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
     done: row => open({ kind: "done", row }),
   };
   const newClient = tab === "Clients" || !clients.length;
+  const proposals = !data || error ? [] : data.proposals.filter(item =>
+    tab === "Pipeline" ? item.change.command === "add" : tab === "Clients" &&
+      (item.change.command === "client-add" || item.change.command === "client-edit" || item.newClient || item.restoreClient));
+  const proposalList = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const list = proposalList.current;
+    const first = list?.firstElementChild;
+    if (!list || !first) return;
+    // Wrapping changes when the assistant opens, dates are added or a card is replaced.
+    const measure = () => list.style.setProperty("--first-card", Math.ceil(first.getBoundingClientRect().height) + "px");
+    const observer = new ResizeObserver(measure);
+    observer.observe(first);
+    measure();
+    return () => observer.disconnect();
+  }, [proposals[0]?.id]);
   const isDue = tab === "Follow-ups";
   const shown = useMemo(() => (isDue ? due : deals).filter(d => "name" in d ? matches(d.name, query) :
     (!stage || d.stage === stage) && (!query || matches(d.title + " " + d.clientName, query))),
@@ -220,6 +236,9 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
           ? { kind: "client" } : { kind: "deal", stage: stage || undefined })}>+ New {newClient ? "client" : "deal"}</button>
       </div>
     </header>
+    {proposals.length > 0 && <div className="dl-proposals" ref={proposalList}>
+      {proposals.map(item => <Review key={item.id} {...{ item, run, change, busy, setNotice }} />)}
+    </div>}
     {exportFolder && <div className="dl-export" role="status">
       <p>Saved in <b>deals/{exportFolder}</b>. These CSV files contain contact details and notes.</p>
       <button className="btn" onClick={() => reveal(exportFolder)
@@ -245,6 +264,7 @@ export default function Deals({ run, reveal, at, refreshCount, busy, refresh, ch
           </div>)}</Page>
           : <div className="empty"><strong tabIndex={-1} data-trash-empty>Trash is empty</strong>Removed clients, deals and interactions appear here.</div>}
       </div>
+      : !clients.length && proposals.length ? null
       : !clients.length ? <div className="dl-state">
         <Empty heading="Start with a client" hint="Add a person or company, then create a deal or set a follow-up.">
           <button className="btn primary" onClick={() => open({ kind: "client" })}>+ New client</button>

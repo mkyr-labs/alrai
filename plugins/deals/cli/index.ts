@@ -1,7 +1,7 @@
 import { localDay } from '@alrai/kit'
 import { deadlines } from '../engine/fields.ts'
 import {
-  amount, cliCommand, manifest, type ClientDetail, type ClientRow, type Deal, type DealRow,
+  amount, cliCommand, deals, manifest, type ClientDetail, type ClientRow, type Deal, type DealRow,
   type Entry, type Group, type Input, type Interaction, type Request,
 } from '../index.ts'
 
@@ -9,6 +9,8 @@ export const help = `alrai deals client-add "name" [--kind person|company] [--em
 alrai deals clients ["name"] | client ID | client-edit ID [--name "name"] [contact options]
 alrai deals contact CLIENT email|phone
 alrai deals add "title" --client ID [--value 1500.00 --currency USD] [--stage lead] [--deliver-by DATE] [--payment-due DATE] [--follow-up DATE]
+alrai deals propose "title" --client "full name or ID" [same options as add]
+Approval adds a new client or restores a single match from Trash with the deal.
 alrai deals pipeline | move ID lead|talking|agreed|delivering|delivered|paid|lost
 alrai deals edit ID [--title "title"] [--value amount --currency code] [date options]
 alrai deals log CLIENT "note" | log-edit ID "note" | follow-up ID DATE|clear [--note "text"] | due
@@ -87,6 +89,14 @@ function groupLines(groups: Group[]) {
 export function runDeals(home: string, args: string[], json: boolean) {
   const [command, ...rest] = args
   if (!command || command === '--help' || command === 'help') return json ? JSON.stringify({ help }) : help
+  if (command === 'propose') {
+    const change = parse('add', rest[0] === 'add' && rest[1] && !rest[1].startsWith('--') ? rest.slice(1) : rest)
+    if (change.command !== 'add') throw new Error(help)
+    const request = deals(home, { command, change })
+    if (json) return JSON.stringify(request)
+    return (request.reused ? 'Already waiting for approval  ' : 'Waiting for approval  ') +
+      request.id + '\nReview with alrai deals pending.'
+  }
   if (command === 'purge') {
     if (!rest.includes('--yes')) throw new Error("Add --yes to delete forever. This can't be undone.")
     const [key] = rest.filter(arg => arg !== '--yes')

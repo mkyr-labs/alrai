@@ -59,7 +59,7 @@
       }, "required": []
     },
     "client-add": {
-      "description": "Propose adding a new client, even if another client has the same name. Include email, phone and notes only when the member supplied them for this client in the current request. Never infer them.",
+      "description": "Propose adding a client by full name. An exact match updates that client or restores a single match from Trash. Approval keeps omitted details and appends new notes. Include email, phone and notes only when the member supplied them for this client in the current request. Never infer them.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "name": {"type": "string", "maxLength": 200},
@@ -85,11 +85,11 @@
       }, "required": ["id", "version"]
     },
     "add": {
-      "description": "Create a deal for a client. Defaults to lead. Omit both value and currency for an unpriced lead. Use the client version if available.",
+      "description": "Propose one deal. Approval adds a new client or restores a single matching client from Trash with the deal. Do not propose a separate client-add. Defaults to lead. Omit both value and currency for an unpriced lead.",
       "tool": true, "requiresApproval": true,
       "arguments": {
-        "client": {"type": "string"},
-        "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
+        "client": {"type": "string", "maxLength": 200, "description": "Client ID or full name. Match the whole name, ignoring case and extra spaces. Never guess from a partial match."},
+        "version": {"type": "integer", "minimum": 1, "description": "Use the selected client's version when available. Omit for a new client."},
         "title": {"type": "string", "maxLength": 200},
         "value": {"type": "string", "description": "Exact decimal amount, such as 1500.00."},
         "currency": {"type": "string", "description": "Currency code, such as USD."},
@@ -211,7 +211,7 @@
       "arguments": {}, "required": []
     },
     "propose": {
-      "description": "Queue a validated change for review.",
+      "description": "Queue a validated change for review. A deal with an unknown client name includes the new client in the same approval.",
       "tool": false, "requiresApproval": false,
       "arguments": {
         "change": {"type": "object"},

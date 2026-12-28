@@ -11,7 +11,7 @@ Open **Deals & clients** from the rail. Start with **New client**, then add a de
 - **Follow-ups** shows client reminders, deal reminders, deliveries and payments through today, oldest first. Choose a date to reschedule. **Done** lets you log what happened and choose another follow-up in one step. Both fields are optional. Change the stage when delivered or paid.
 - Use **Undo** after a change, or open **Trash** to restore a removed record later. The export button saves a private CSV copy after confirmation. Choose **Open folder** to see those files.
 
-Chat proposals appear under **Needs your OK**. Check the details before choosing **Approve** or **Cancel**.
+Chat proposals appear under **Needs your OK**. You can review deals in **Pipeline** and new or returning clients in **Clients**. A deal marked **New client** adds the client and deal together when you choose **Approve**. **Restore client** brings the client back from Trash with their history and saves any deal shown on the card. **Cancel** changes nothing.
 
 ## Follow a sponsorship
 
@@ -34,6 +34,14 @@ alrai deals export
 - A deal starts as a **lead** unless you give `--stage`. Choose lead, talking, agreed, delivering, delivered, paid or lost. Delivered ends delivery reminders. Paid and lost close the deal and clear its follow-up. There is no payment ledger.
 - Leave out the value and currency for an unpriced lead. It appears as **No price yet** and stays out of totals. The hub remembers the last currency used. Enter amounts as `1500.00`, `1,500.00` or `1500,00`. The plugin uses [ISO 4217 minor units](https://www.six-group.com/en/products-services/financial-information/market-reference-data/data-standards.html) and rejects extra decimal places. For example, 1500.00 USD is stored as the integer string `150000`, 1500 JPY as `1500` and 1.250 KWD as `1250`. The pipeline totals each currency separately within its stage.
 - Dates use local calendar days in YYYY-MM-DD. Add `--follow-up 2027-01-15` to `client-add` to schedule a call before opening a deal. Run `due` for all reminders and deadlines through today. Use `follow-up CLIENT 2027-01-20 --note "Sent proposal"` or `follow-up DEAL clear` when done.
+
+## Propose a deal by name
+
+Run `alrai deals propose "Video" --client "Nike" --value 2000 --currency EUR` and check `alrai deals pending`. Use the same options as `add`. Approve or cancel with the request ID.
+
+Deals matches the full name, ignoring case and extra spaces. Nike and Nike Inc stay separate. If more than one active client has the same name, choose a client ID. If the only match is in Trash, approval restores that client and saves the deal together.
+
+If someone adds the client while a deal is waiting, Deals replaces the card with one showing the existing client. Use the updated card or the new ID from `alrai deals pending`. A separate request to create the same new client goes out of date.
 
 ## Correct or undo a change
 
@@ -66,7 +74,7 @@ The connector can read `overview` immediately. It shows a short list of clients 
 
 If you explicitly ask chat for one client's email address or phone number, the `contact` tool can share just that field with your AI provider. If several names match, the question, client lookup and approval show the same clue. It can be a recent deal title, even after the deal closes, or a follow-up date. The connector cannot read saved notes or timeline entries.
 
-When adding a client in chat, you can include an email address, phone number and notes in your request. Check these fields in the approval summary before saving. To keep them off your AI provider, enter them locally instead.
+When adding a client in chat, a full name match updates the existing client, ignoring case and extra spaces. If the only match is in Trash, approval restores that client. The card shows the old and new values for each change. Approval appends new notes and keeps omitted details. If another approval creates or restores the client first, the card in Clients shows any remaining changes. If nothing needs changing, there’s no card to approve. To add a second client with the same name, use **+ New client** in Clients. To keep contact details off your AI provider, enter them locally instead.
 
 All changes, including exports, wait for a member to review them locally with `alrai deals pending` and run `alrai deals approve ID` or `alrai deals cancel ID`. The connector cannot approve requests. It tells you if the same request is already waiting. In hub chat, a retry within the same message reuses the pending ID. A new message creates a separate request.
 
