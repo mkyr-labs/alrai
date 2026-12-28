@@ -10,6 +10,7 @@ import "./deals.css";
 
 export type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>;
+  reveal(path: string): Promise<void>;
   at: string;
   busy: boolean;
   refresh(): Promise<void>;
@@ -66,7 +67,7 @@ function Details({ client, actions, open }: { client: ClientDetail; actions: Act
   </>;
 }
 
-export default function Deals({ run, at, busy, refresh, change, setNotice, Editor }: ScreenProps) {
+export default function Deals({ run, reveal, at, busy, refresh, change, setNotice, Editor }: ScreenProps) {
   const [tab, setTab] = useState<Tab>("Pipeline");
   const [stage, setStage] = useState<Stage | "">("");
   const [form, open] = useState<Form>();
@@ -76,6 +77,7 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
   const [detail, setDetail] = useState<ClientDetail>();
   const [trash, setTrash] = useState<(Entry & { latest?: string; clientName?: string })[]>();
   const [error, setError] = useState("");
+  const [exportFolder, setExportFolder] = useState("");
   const [revision, reload] = useState(0);
   const retry = () => { setError(""); reload(n => n + 1); };
   const today = localDay(at);
@@ -142,8 +144,10 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
     }
     if (input.command === "client-edit") { select(row.id); search(""); }
     await refresh();
-    if (input.command === "export") setNotice((result as { message: string }).message);
-    else notice(message, undo?.(row));
+    if (input.command === "export") {
+      setExportFolder((result as { folder: string }).folder.replace(/^deals\//, ""));
+      setNotice("");
+    } else notice(message, undo?.(row));
   };
   async function apply(input: Change, message: string, undo?: (saved: Entry) => Change) {
     let saved: Entry;
@@ -184,6 +188,12 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
           ? { kind: "client" } : { kind: "deal", stage: stage || undefined })}>+ New {newClient ? "client" : "deal"}</button>
       </div>
     </header>
+    {exportFolder && <div className="dl-export" role="status">
+      <p>Saved in <b>deals/{exportFolder}</b>. These CSV files contain contact details and notes.</p>
+      <button className="btn" onClick={() => reveal(exportFolder)
+        .catch(() => setNotice("Couldn’t open the export folder. Check that it’s still in Deals."))}>Open folder</button>
+      <button className="icon-button" aria-label="Dismiss export notice" onClick={() => setExportFolder("")}>×</button>
+    </div>}
     {error ? <div className="dl-state" role="alert">{error} <button className="btn" onClick={retry}>Try again</button></div>
       : !data ? <div className="dl-state" role="status">Loading deals…</div>
       : inTrash ? <div className="dl-main">

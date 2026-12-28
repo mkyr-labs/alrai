@@ -9,7 +9,7 @@ Open **Deals & clients** from the rail. Start with **New client**, then add a de
 - **Pipeline** shows each stage's totals by currency and each open deal's next date. Select a stage to filter. Choose a deal's stage to move it, its title to edit it or its client name to open the client page. With the keyboard, choose a stage with the arrows and confirm with Enter. You can add a new client without leaving a deal draft.
 - **Clients** lets you search, edit contacts, set a follow-up before you have a deal, and log or correct a call, meeting or message. Names with and without accents match. The local client picker shows the email address or latest deal for matching names.
 - **Follow-ups** shows client reminders, deal reminders, deliveries and payments through today, oldest first. Choose a date to reschedule. **Done** lets you log what happened and choose another follow-up in one step. Both fields are optional. Change the stage when delivered or paid.
-- Use **Undo** after a change, or open **Trash** to restore a removed record later. The export button saves a private CSV copy after confirmation.
+- Use **Undo** after a change, or open **Trash** to restore a removed record later. The export button saves a private CSV copy after confirmation. Choose **Open folder** to see those files.
 
 Chat proposals appear under **Needs your OK**. Check the details before choosing **Approve** or **Cancel**.
 
