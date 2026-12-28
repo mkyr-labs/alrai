@@ -496,16 +496,19 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
   const asked = new Set(itemWords(message))
   const relevant = rules.filter(f => {
     const selected = query.matches?.includes(f.id) && asked.has('minimum')
-    return (selected || (asked.has('minimum') || translation(query)) && matchesProperty(f.key, asked)) &&
-      terms(f.key.replaceAll('_', ' ')).every(w => terms(f.text).includes(w))
+    return selected || (asked.has('minimum') || translation(query)) && matchesProperty(f.key, asked)
   })
-  if (query.scope === 'topic' && relevant.length === 1) {
-    // Identify the stored rule by its own verified name. Never pass
-    // the minimum off as a price for a different product on a bad pick.
-    const rule = relevant[0]!
-    const name = terms(rule.key.replaceAll('_', ' ')).join(' ')
-    return { answer: name[0]!.toUpperCase() + name.slice(1) + ' — ' + display(rule.amount!, rule.currency || currency), ids: [rule.id] }
+  // The key is only a name when the member used the same words.
+  // Otherwise repeat what they said, so a minimum never looks like a price.
+  const minimum = (rule: Fact) => {
+    const property = terms(rule.key.replaceAll('_', ' '))
+    const name = property.join(' ')
+    const words = terms(rule.text)
+    return { ids: [rule.id], answer: property.every(w => words.includes(w))
+      ? name[0]!.toUpperCase() + name.slice(1) + ' — ' + display(rule.amount!, rule.currency || currency)
+      : measureText(rule, currency) }
   }
+  if (query.scope === 'topic' && relevant.length === 1) return minimum(relevant[0]!)
   // Only fold a handwritten price into a fact when the same page,
   // property, unit and amount identify it. Equal prices alone are common.
   const typed = rates.filter(f => !rules.includes(f)).map(f => {
@@ -528,7 +531,10 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
   // The model can translate or paraphrase the name of the service.
   const matched = entries.filter(e => e.id && query.matches?.includes(e.id))
   const result = (selected: typeof entries) => {
-    if (!selected.length) return { answer: translation(query)?.price ?? unknownPrice, ids: [] }
+    if (!selected.length) {
+      const picked = query.scope === 'topic' ? rules.filter(f => query.matches?.includes(f.id)) : []
+      return picked.length === 1 ? minimum(picked[0]!) : { answer: translation(query)?.price ?? unknownPrice, ids: [] }
+    }
     const ids = selected.flatMap(e => e.id ? [e.id] : [])
     const text = [...new Set(selected.map(e => {
       if (query.scope !== 'all' || query.from || !e.next) return e.answer

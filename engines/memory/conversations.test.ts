@@ -4081,6 +4081,24 @@ replay('Priya current and scheduled course prices', 11, async (t, check) => {
   both(check, 'starts December 1', await askPrice('2027-12-01', 'course seat price'), s => s.includes('99') && !s.includes('89'))
 })
 
+replay('r10- sponsor minimums in the member’s own words', 6, async (t, check) => {
+  for (const [text, key] of [
+    ['my minimum for sponsors is 300 EUR', 'sponsor_minimum'],
+    ["I don't do sponsored videos under 300 EUR, that's my minimum", 'sponsored_video_minimum'],
+    ['sponsor minimum 300 EUR', 'sponsor_minimum'],
+    ['My minimum rate for brand deals is 300 EUR', 'brand_deal_minimum'],
+    ['Minimum fee per collab: 300 EUR', 'collab_minimum_fee'],
+    ['sponsors have to pay at least 300 EUR', 'minimum_sponsor_rate']
+  ] as const) {
+    const { send, accept } = trial(t)
+    await send(13, text, [fact(text, '300', '', 'rate', '', { about: 'map:business/sponsors', key, currency: 'EUR' })])
+    accept()
+    both(check, text, await send(14, 'What is my sponsor minimum?', [], { operation: 'rate', scope: 'topic' },
+      k => marker('PRICE', 'sponsor minimum', 'topic', { matches: k.filter(f => f.kind === 'rate').map(f => f.id) })),
+      s => /€300|300 EUR/.test(s) && /minimum|at least/i.test(s))
+  }
+})
+
 replay('Priya stated main currency and editable cards', 12, async (t, check) => {
   const { send, accept, memory, home } = trial(t)
   const note = 'Most of my money is EUR, only some US sponsors pay USD.'
