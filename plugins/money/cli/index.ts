@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
-import { describe, describePreview, duplicates, manifest, money, type Change, type Csv, type Entry,
-  type Exported, type Group, type Imported, type Period } from '../index.ts'
+import { describe, describePreview, duplicates, FormatQuestion, manifest, money, type Change, type Csv, type Entry,
+  type Exported, type Group, type Imported, type Period, type Question } from '../index.ts'
 
 export const help = `alrai money add in|out AMOUNT CURRENCY [--day YYYY-MM-DD] [--kind income|spending|refund|transfer] [--status planned|done] [--category NAME] [--party NAME] [--note TEXT]
 alrai money list [--trash] | totals [--by category|party]
@@ -18,6 +18,12 @@ Dates include both ends. Use --so-far for this month through today. Omit dates f
 Planned entries count only when you mark them done.
 Refunds you receive lower spending. Refunds you pay lower income. Both count on the day of the refund.
 Transfers between your own accounts never change totals.`
+
+function ask({ needs, question }: Question) {
+  return question + (needs === 'dateOrder'
+    ? ' Choose --date-order dmy for day first or --date-order mdy for month first.'
+    : ' Choose --decimal dot or --decimal comma.')
+}
 
 function line(item: Entry) {
   return `${item.trashed ? 'Moved to trash  ' : ''}${describe(item)}  ${item.id}  v${item.version}`
@@ -93,9 +99,16 @@ export function runMoney(home: string, args: string[], json: boolean) {
     }
     case 'import': case 'preview': {
       const csv = { ...values, csv: readCsv(home, String(values.csv)) } as Csv
-      if (confirm) return output(money(home, { command: 'import', ...csv }), json)
+      if (confirm) {
+        try { return output(money(home, { command: 'import', ...csv }), json) }
+        catch (error) {
+          if (error instanceof FormatQuestion) throw new Error(ask(error.details))
+          throw error
+        }
+      }
       const result = money(home, { command: 'preview', ...csv })
       if (json) return JSON.stringify(result)
+      if ('needs' in result) return ask(result)
       const example = result.rows.filter(row => row.skip).slice(0, 2).map(row => row.record).join(',')
       const hint = csv.keep ? '\nInclude the same --keep choices when you confirm.'
         : example ? `\nTo include flagged rows, use their row numbers. For example, --keep ${example}.` : ''

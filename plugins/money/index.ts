@@ -1,13 +1,13 @@
 import { createHash } from 'node:crypto'
 import { id, localDay, now, pathIn, save } from '@alrai/kit'
 import manifest from './plugin.json' with { type: 'json' }
-import { asCsv, parseCsv, preview, type Batch, type Csv } from './engine/csv.ts'
+import { asCsv, FormatQuestion, parseCsv, preview, type Batch, type Csv, type Question } from './engine/csv.ts'
 import { period, totals, type Entry, type Fields, type Group, type Period } from './engine/ledger.ts'
 import { readLedger, withLedger, type Change, type Export, type Import, type Request, type Store, type Write } from './engine/store.ts'
 
-export { manifest }
+export { FormatQuestion, manifest }
 export type * from './engine/ledger.ts'
-export type { Change, Csv, Request, Write }
+export type { Change, Csv, Question, Request, Write }
 export type Preview = ReturnType<typeof preview>
 export type Imported = { imported: number, duplicates: number }
 export type Exported = { path: string, exported: number }
@@ -98,7 +98,7 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
 export function money(home: string, input: List): Entry[]
 export function money(home: string, input: Totals): ReturnType<typeof totals>
 export function money(home: string, input: Change): Entry
-export function money(home: string, input: { command: 'preview' } & Csv): Preview
+export function money(home: string, input: { command: 'preview' } & Csv): Preview | Question
 export function money(home: string, input: Import): Imported
 export function money(home: string, input: Export): Exported
 export function money(home: string, input: { command: 'propose', change: Write }): Request & { reused?: boolean }
@@ -115,7 +115,12 @@ export function money(home: string, input: Input) {
   }
   if (input.command === 'pending') return readLedger(home, today, store => store?.pending() ?? [])
   if (input.command === 'preview') {
-    const batch = parseCsv(input)
+    let batch: Batch
+    try { batch = parseCsv(input) }
+    catch (error) {
+      if (error instanceof FormatQuestion) return error.details
+      throw error
+    }
     return readLedger(home, today, store => preview(batch, store?.sources() ?? []))
   }
   if (input.command === 'propose') {

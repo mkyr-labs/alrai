@@ -4,6 +4,15 @@ import { fields, validDay, type Add, type Entry, type Fields } from './ledger.ts
 type Order = 'ymd' | 'mdy' | 'dmy'
 type Decimal = 'dot' | 'comma'
 export type Csv = { csv: string, currency?: string, dateOrder?: Order, decimal?: Decimal, keep?: string }
+export type Question = { needs: 'dateOrder' | 'decimal', question: string }
+
+export class FormatQuestion extends Error {
+  details: Question
+  constructor(needs: Question['needs'], question: string) {
+    super(question)
+    this.details = { needs, question }
+  }
+}
 
 // Quoted fields may contain the delimiter, doubled quotes and line breaks.
 function records(csv: string, separator: string) {
@@ -77,7 +86,7 @@ const unescapeCell = (value: string) => value.replace(/^'(?=['=+@-])/, '')
 
 export function parseCsv(input: Csv) {
   if (input.keep !== undefined && !/^[1-9]\d*(?:,\s*[1-9]\d*)*$/.test(input.keep))
-    throw new Error('Use the row numbers from the preview, for example --keep 4,7.')
+    throw new Error('Use the row numbers from the preview, separated by commas, such as 4,7.')
   const csv = input.csv.replace(/^\uFEFF/, '')
   const header = csv.split(/[\r\n]/, 1)[0]!
   const separator = [';', '\t', ','].find(s => header.includes(s)) ?? ','
@@ -102,12 +111,12 @@ export function parseCsv(input: Csv) {
   const orders: Order[] = input.dateOrder ? [input.dateOrder] : ['ymd', 'dmy', 'mdy']
   const dates = orders.filter(order => rows.every(({ row }) => parseDay(row[col.date]!, order)))
   if (!dates.length) throw new Error('Check the dates. Use one date order and four-digit years throughout the CSV.')
-  if (dates.length > 1) throw new Error('Which date comes first? Choose --date-order dmy for day first or --date-order mdy for month first.')
+  if (dates.length > 1) throw new FormatQuestion('dateOrder', 'Does the day or the month come first in these dates?')
   const choices: Decimal[] = input.decimal ? [input.decimal] : ['dot', 'comma']
   const formats = choices.filter(format => rows.every(({ raw }) => parseAmount(raw, format)))
   if (!formats.length) throw new Error('Check the amounts. Use one number format throughout the CSV.')
   const integers = rows.every(({ raw }) => /^[+-]?\d+$/.test(raw))
-  if (!integers && formats.length > 1) throw new Error('Which mark separates the decimal places? Choose --decimal dot or --decimal comma.')
+  if (!integers && formats.length > 1) throw new FormatQuestion('decimal', 'Does this file use a dot or a comma for decimal places?')
   const dateOrder = dates[0]!, format = formats[0]!
   return {
     dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns,
