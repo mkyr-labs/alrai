@@ -708,11 +708,14 @@ export class Memory {
       if (item.intent === 'same' && target?.kind !== 'unpaid') return
       if (target?.kind === 'payment' && !change) { target = undefined; item.action = 'add' }
     }
+    // Amounts help settle debts, but neither an equal amount nor a
+    // shared property key identifies the same promise or its due date.
+    const priced = item.kind !== 'unpaid' && item.amount
     const prior = target ??
       current.find(f => !payment && f.kind === item.kind && normalize(f.text) === normalize(item.text)) ??
-      (item.kind !== 'payment' && (change || payment || same?.kind === item.kind && same.amount && item.amount) ? same : undefined)
+      (item.kind !== 'payment' && (change || payment || priced && same?.kind === item.kind && same.amount) ? same : undefined)
     if (prior && !(payment && change) && (normalize(prior.text) === normalize(item.text) || payment && additional ||
-        item.action === 'none' || prior.amount && prior.amount === item.amount && (!prior.currency || prior.currency === item.currency))) {
+        item.action === 'none' || priced && prior.amount === priced && (!prior.currency || prior.currency === item.currency))) {
       this.reinforce(prior, item, at)
       return prior.id
     }

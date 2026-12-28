@@ -3598,3 +3598,43 @@ replay('r7-record approvals, corrections, dismissal and Forget', 24, async (t, c
     }
   }
 })
+
+replay('r8-debt independent promises and changed due date', 5, async (t, check) => {
+  const about = 'map:finance/open'
+  const debt = (text: string, amount: string, person = 'Nike') =>
+    fact(text, amount, person, 'unpaid', '', { about, key: 'unpaid', currency: 'EUR' })
+  const campaign = debt('Nike owes me 2000 EUR for the campaign', '2000')
+  const reel = debt('Nike owes me 500 EUR for the reel', '500')
+  const august = debt('Nike owes me 500 EUR for August', '500')
+  const september = debt('Nike owes me 500 EUR for September', '500')
+  const blog = debt('I am owed 320 EUR for the blog payout', '320', '')
+  const marco = debt('Marco owes me 120 EUR', '120', 'Marco')
+  for (const [label, first, second] of [
+    ['different amounts', campaign, reel], ['equal amounts', august, september],
+    ['one message', campaign, reel], ['unnamed payer', blog, marco]
+  ] as const) {
+    const { memory, home, send, accept } = trial(t)
+    if (label === 'one message') await send(18, first.text + '. ' + second.text, [first, second])
+    else {
+      await send(18, first.text, [first])
+      accept()
+      await send(19, second.text, [second])
+    }
+    const cards = memory.suggestions()
+    accept()
+    const body = readPage(home, about)?.text ?? ''
+    check(label, cards.length > 0 && cards.every(c => c.action === 'add') &&
+      memory.facts().filter(f => f.kind === 'unpaid').length === 2 && includes(first.text, second.text)(body), body)
+  }
+  const { memory, send, accept, home } = trial(t)
+  const due = debt('Nike will pay the 500 EUR on 1 September', '500')
+  await send(18, due.text, [due])
+  accept()
+  const moved = debt('Nike will pay the 500 EUR on 15 September instead', '500')
+  await send(19, moved.text, k => [{ ...moved, action: 'change', replaces: k[0]!.id, oldLine: due.text }])
+  const card = memory.suggestions()[0]
+  accept()
+  const body = readPage(home, about)?.text ?? ''
+  check('date correction with unchanged amount', card?.action === 'change' && memory.facts().length === 1 &&
+    body.includes(moved.text) && !body.includes(due.text), body)
+})
