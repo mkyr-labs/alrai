@@ -8,7 +8,7 @@ import { clientLabels, DealList, Icon, matches, Page, Search, Stages, title, typ
 import { Edit, target, type EditorComponent, type Form, type Save } from "./Edit";
 import "./deals.css";
 
-type ScreenProps = {
+export type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>;
   at: string;
   busy: boolean;
@@ -76,7 +76,7 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
   const [query, search] = useState("");
   const [data, setData] = useState<Data>();
   const [detail, setDetail] = useState<ClientDetail>();
-  const [trash, setTrash] = useState<Entry[]>();
+  const [trash, setTrash] = useState<(Entry & { latest?: string; clientName?: string })[]>();
   const [error, setError] = useState("");
   const [revision, reload] = useState(0);
   const retry = () => { setError(""); reload(n => n + 1); };
@@ -195,7 +195,9 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
         {!trash ? <p>Loading trash…</p> : trash.length ? <Page rows={trash}>{rows => rows.map(row =>
           <div className="dl-removed" key={row.id}><div>
             <b>{"name" in row ? row.name : "title" in row ? row.title + " · " + amount(row) : row.note}</b>
-            <small>{"name" in row ? "Client" : "title" in row ? "Deal" : "Interaction"} · Removed {displayDate(localDay(row.deletedAt!), today)}</small>
+            <small>{["name" in row ? "Client" : "title" in row ? "Deal" : "Interaction",
+              "name" in row ? row.email || row.latest : row.clientName,
+              "Removed " + displayDate(localDay(row.deletedAt!), today)].filter(Boolean).join(" · ")}</small>
           </div><button className="btn" disabled={busy} onClick={() => apply({ command: "restore", ...target(row) }, "Restored.",
             restored => ({ command: "name" in restored ? "client-delete" : "delete", ...target(restored) }))}>Restore</button></div>)}</Page>
           : <Empty heading="Trash is empty" hint="Removed clients, deals and interactions appear here." />}

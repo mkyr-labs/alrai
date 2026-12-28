@@ -3,6 +3,7 @@
   "id": "deals",
   "version": "0.1.0",
   "screen": "@alrai/deals/screen",
+  "review": "@alrai/deals/screen/Review",
   "icon": "M3 7h18v13H3z M8 7V4h8v3 M3 11l9 3 9-3 M12 12v4",
   "reads": [],
   "commands": {
@@ -185,7 +186,7 @@
       }, "required": ["id"]
     },
     "export": {
-      "description": "Save deals, clients and interactions as CSV files on this PC. These files contain contact details and notes.",
+      "description": "Save CSV files to a new export folder in Alrai/deals on this PC. These files contain contact details and notes.",
       "tool": true, "requiresApproval": true,
       "arguments": {}, "required": []
     },

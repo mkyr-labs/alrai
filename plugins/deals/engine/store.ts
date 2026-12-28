@@ -70,14 +70,15 @@ function followDate(stage: Deal['stage'], day: string) {
 }
 
 const exportSummary = 'Save CSV files in a new export folder under Alrai → deals on this PC. These files contain contact details and notes.'
-type Export = { file: string, clientsFile: string, interactionsFile: string, count: number, message: string }
+type Export = { folder: string, file: string, clientsFile: string, interactionsFile: string, count: number, message: string }
 type Plan = { change: Change, summary: string, apply: () => Entry | Export }
 
 function csv<T>(rows: T[], keys: (keyof T & string)[]) {
   function cell(value: unknown) {
     let s = String(value)
     // Keep spreadsheet formulas inert, including in an interaction pasted from elsewhere.
-    if (/^\s*[=+@-]/u.test(s)) s = "'" + s
+    const phone = /\d/.test(s) && /^[+\d ()\[\]-]+$/.test(s)
+    if (!phone && /^\s*[=+@-]/u.test(s)) s = "'" + s
     return /[",\r\n]/.test(s) ? '"' + s.replaceAll('"', '""') + '"' : s
   }
   // Excel uses the UTF-8 marker to recognize accented names when opening a CSV.
@@ -265,8 +266,14 @@ class Store {
   }
 
   trash() {
-    return Object.values(tables).flatMap(name => this.rows<Entry>('SELECT * FROM ' + name + ' WHERE deletedAt IS NOT NULL'))
-      .sort((a, b) => b.deletedAt!.localeCompare(a.deletedAt!))
+    const clients = this.rows<Client & { latest: string }>(`SELECT *,${this.clientDate()},
+      (SELECT title FROM deals WHERE client=clients.id ORDER BY rowid DESC LIMIT 1) AS latest
+      FROM clients WHERE deletedAt IS NOT NULL`)
+    const deals = this.rows<DealRow>(`SELECT d.*,c.name AS clientName FROM deals d JOIN clients c ON c.id=d.client
+      WHERE d.deletedAt IS NOT NULL`)
+    const notes = this.rows<Interaction & { clientName: string }>(`SELECT i.*,c.name AS clientName FROM interactions i
+      JOIN clients c ON c.id=i.client WHERE i.deletedAt IS NOT NULL`)
+    return [...clients, ...deals, ...notes].sort((a, b) => b.deletedAt!.localeCompare(a.deletedAt!))
   }
 
   private record(key: string, deleted = false) {
@@ -294,25 +301,26 @@ class Store {
 
   private export() {
     const clients = this.rows<Client>(`SELECT *,${this.clientDate()} FROM clients WHERE deletedAt IS NULL ORDER BY rowid`)
-    const deals = this.rows<Deal>('SELECT * FROM deals WHERE deletedAt IS NULL ORDER BY rowid')
-      .map(deal => ({ ...deal, value: decimal(deal) }))
-    const interactions = this.rows<Interaction>(`SELECT i.* FROM interactions i JOIN clients c ON c.id=i.client
+    const deals = this.deals().map(deal => ({ ...deal, value: decimal(deal) }))
+    const interactions = this.rows<Interaction & { clientName: string }>(`SELECT i.*,c.name AS clientName FROM interactions i JOIN clients c ON c.id=i.client
       WHERE i.deletedAt IS NULL AND c.deletedAt IS NULL ORDER BY i.createdAt,i.rowid`)
-    const folder = 'deals/export-' + this.today + '-' + id('')
-    const temp = pathIn(this.home, folder + '.tmp')
+    const base = 'deals/export-' + this.today
+    let folder = base
+    for (let n = 2; existsSync(pathIn(this.home, folder)); n++) folder = base + '-' + n
+    const temp = pathIn(this.home, folder + '-' + id('') + '.tmp')
     // Publish the three files together. Never replace an earlier export.
     mkdirSync(temp)
     try {
       save(pathIn(temp, 'clients.csv'), csv(clients, ['id', 'name', 'kind', 'email', 'phone', 'notes', 'followUp', 'createdAt', 'updatedAt']))
-      save(pathIn(temp, 'deals.csv'), csv(deals, ['id', 'client', 'title', 'stage', 'value', 'currency', 'valueMinor',
+      save(pathIn(temp, 'deals.csv'), csv(deals, ['id', 'client', 'clientName', 'title', 'stage', 'value', 'currency', 'valueMinor',
         'deliverBy', 'paymentDue', 'followUp', 'stageSince', 'createdAt', 'updatedAt']))
-      save(pathIn(temp, 'interactions.csv'), csv(interactions, ['id', 'client', 'note', 'createdAt', 'updatedAt']))
+      save(pathIn(temp, 'interactions.csv'), csv(interactions, ['id', 'client', 'clientName', 'note', 'createdAt', 'updatedAt']))
       renameSync(temp, pathIn(this.home, folder))
     } catch (error) {
       rmSync(temp, { recursive: true, force: true })
       throw error
     }
-    return { file: folder + '/deals.csv', clientsFile: folder + '/clients.csv', interactionsFile: folder + '/interactions.csv',
+    return { folder, file: folder + '/deals.csv', clientsFile: folder + '/clients.csv', interactionsFile: folder + '/interactions.csv',
       count: deals.length, message: 'Saved CSV files to ' + folder + '. These files contain contact details and notes.' }
   }
 
