@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { pluginPath, webLink } from "../electron/links.ts";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test, type TestContext } from "node:test";
@@ -21,6 +22,23 @@ function setup(t: TestContext) {
   });
   return { home, host, loaded };
 }
+
+test("screen links stay on the web and files stay inside the plugin folder", t => {
+  const { home } = setup(t);
+  const folder = join(home, "echo");
+  mkdirSync(folder);
+  mkdirSync(join(home, "other"));
+  writeFileSync(join(folder, "note.md"), "Hello");
+  symlinkSync(join(home, "other"), join(folder, "linked"), "junction");
+  assert.equal(pluginPath(home, "echo", "note.md").directory, false);
+  for (const path of ["../other", join(home, "other"), "linked"]) {
+    assert.throws(() => pluginPath(home, "echo", path), /inside/);
+  }
+  assert.equal(webLink("https://example.org/"), "https://example.org/");
+  for (const url of ["file:///outside", "javascript:alert(1)", "custom://launch"]) {
+    assert.throws(() => webLink(url), /web link/);
+  }
+});
 
 test("a bundled fixture appears and runs without starting other engines", async t => {
   const { host, loaded } = setup(t);

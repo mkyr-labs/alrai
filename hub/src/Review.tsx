@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Proposal } from "../shared";
 import { errorText, type Hub } from "./model";
 
@@ -7,30 +7,54 @@ export function Editor({ title, children, submit, close, save, danger, disabled,
   save: () => Promise<void>; danger?: boolean; disabled?: boolean; dirty?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const lastField = useRef<HTMLElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [discard, setDiscard] = useState(false);
+  function rememberField() {
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && field.matches("input,textarea,select")) lastField.current = field;
+  }
   function cancel() {
     if (busy) return;
+    if (!discard) rememberField();
     if (dirty) setDiscard(!discard);
     else close();
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
+    const opener = document.activeElement;
     dialog.showModal();
-    dialog.querySelector<HTMLElement>("input,textarea")?.focus();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
   }, []);
+  // Keep the draft mounted so returning from the discard prompt also
+  // restores the cursor and selection in the field the member was editing.
+  useLayoutEffect(() => {
+    if (discard) return;
+    const field = lastField.current?.isConnected ? lastField.current : ref.current?.querySelector<HTMLElement>("input,textarea");
+    field?.focus();
+  }, [discard]);
   return <dialog className="card editor" ref={ref} aria-label={title}
+    onKeyDown={e => {
+      // Chromium can send a non-cancelable dialog cancel event on repeated Escape.
+      // Handle the key first so a dirty editor never closes behind React's back.
+      if (e.key !== "Escape" || e.nativeEvent.isComposing || e.defaultPrevented) return;
+      e.preventDefault();
+      if (!e.repeat) cancel();
+    }}
     onCancel={e => { e.preventDefault(); cancel(); }}>
-    {discard ? <div className="discard">
+    {discard && <div className="discard">
       <h2>Discard your changes?</h2>
       <p>Your edits haven’t been saved.</p>
       <footer>
         <button className="btn primary" autoFocus onClick={cancel}>Keep editing</button>
         <button className="btn danger" onClick={close}>Discard</button>
       </footer>
-    </div> : <form onChange={() => setError("")} onClick={event => {
+    </div>}
+    <form hidden={discard} onFocus={rememberField} onChange={() => setError("")} onClick={event => {
       if ((event.target as HTMLElement).closest("button[type=button]")) setError("");
     }} onInvalid={event => {
       event.preventDefault();
@@ -49,12 +73,12 @@ export function Editor({ title, children, submit, close, save, danger, disabled,
       {children}
       <footer>
         {error && <p role="alert">{error}</p>}
-        <button type="button" className="btn" disabled={busy} onClick={cancel}>Cancel</button>
+        <button type="button" className="btn" disabled={busy} onPointerDown={rememberField} onClick={cancel}>Cancel</button>
         <button className={danger ? "btn danger" : "btn primary"} disabled={disabled || busy}>
           {busy ? "Saving…" : submit}
         </button>
       </footer>
-    </form>}
+    </form>
   </dialog>;
 }
 

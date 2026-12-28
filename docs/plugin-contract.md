@@ -79,6 +79,9 @@ and take the props you need.
 type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>
   open(address: string): void
+  openLink(url: string): Promise<void>
+  reveal(path: string): Promise<void>
+  target?: string
   at: string
   refreshCount: number
   busy: boolean
@@ -115,6 +118,20 @@ Use `open(address)` for a navigation link. Use `approvals` for Needs your OK,
 summary, `map:<path>` for a page and `chat:<session>` for an existing chat.
 For example, `open("planner:2026-12-28")` opens that day. This prop only
 navigates. It does not dispatch commands or open URLs.
+
+Call `openLink(url)` or `reveal(path)` directly in a member's click handler,
+before any await. The desktop opens HTTP and HTTPS links in the browser.
+Give `reveal` a relative path inside **your** plugin's data folder, such as
+`"exports"`, `"meeting.md"` or `"."` for the folder itself. It opens folders
+and Markdown files, and shows other files in the file manager. Absolute
+paths, parent steps and links are refused. Handle a rejected call on screen.
+
+To join **Search everything** (Ctrl+K), declare a `search` command with
+`readOnly: true`, `requiresApproval: false` and a string argument `query`.
+Return an array of `{ id, title, detail }` strings in the order to display.
+The palette shows up to 12 items per plugin with a short plain text detail.
+Choosing one opens a fresh screen with that item's ID in `target`. Select
+it on mount, including the right view if it is archived.
 
 Planner also declares `calendar: true`. The first such screen provides
 Home’s agenda through `view({ day?, itemId? })`, search through `search({ query })`,

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { setClock } from '@alrai/kit'
-import type { Client, ClientDetail, Deal, Group } from '@alrai/deals'
+import { deals, openTotals, type Client, type ClientDetail, type Deal, type Group, type Request } from '@alrai/deals'
 import { run } from './run.ts'
 
 function fixture(t: TestContext) {
@@ -25,6 +25,9 @@ function fixture(t: TestContext) {
 
 test('two Sams stay separate and an ambiguous name cannot select a client or log an interaction', async t => {
   const go = fixture(t)
+  await assert.rejects(go('client-add', ' '), /client name/)
+  assert.deepEqual((await go<{ clients: Client[] }>('overview')).clients, [])
+  assert.deepEqual(await go('pending'), [])
   const first = await go<Client>('client-add', 'Sam', '--email', 'one@example.invalid')
   const second = await go<Client>('client-add', 'Sam', '--email', 'two@example.invalid')
   assert.notEqual(first.id, second.id)
@@ -37,6 +40,23 @@ test('two Sams stay separate and an ambiguous name cannot select a client or log
   assert.equal(b.email, 'two@example.invalid')
   assert.deepEqual(a.timeline.map(i => i.note), ['Call about sponsorship'])
   assert.deepEqual(b.timeline, [])
+})
+
+test('a same-name choice keeps its client ID and clue from the question through approval', async t => {
+  const go = fixture(t)
+  const first = await go<Client>('client-add', 'Sam')
+  const second = await go<Client>('client-add', 'Sam', '--follow-up', '2027-01-01')
+  await go('add', 'Spring campaign', '--client', first.id, '--stage', 'paid', '--value', '500', '--currency', 'USD')
+  await assert.rejects(go('contact', 'Sam', 'email'), /1\. Sam · Spring campaign\n2\. Sam · follow up Fri, Jan 1/)
+  const { clients } = await go<{ clients: { id: string, version: number, clue: string }[] }>('overview', '--query', 'Sam')
+  assert.deepEqual(clients.map(c => [c.id, c.clue]), [[first.id, 'Spring campaign'], [second.id, 'follow up Fri, Jan 1']])
+  const chosen = clients[0]!
+  const request = deals(process.env.ALRAI_HOME!, { command: 'propose',
+    change: { command: 'log', client: chosen.id, version: chosen.version, note: 'Called' } })
+  assert.equal((await go<Request[]>('pending'))[0]?.summary, 'Log for Sam · Spring campaign · Called')
+  await go('approve', request.id)
+  assert.equal((await go<ClientDetail>('client', first.id)).timeline[0]?.note, 'Called')
+  assert.deepEqual((await go<ClientDetail>('client', second.id)).timeline, [])
 })
 
 test('deal values and stage totals stay exact in minor units, separately for each currency', async t => {
@@ -52,13 +72,28 @@ test('deal values and stage totals stay exact in minor units, separately for eac
   const moved = await add('10.00', 'USD')
   await go('move', moved.id, 'agreed')
   await assert.rejects(add('1.001', 'USD'), /decimal places/)
-  await assert.rejects(add('1.5', 'JPY'), /decimal places/)
+  await assert.rejects(add('1.5', 'JPY'), /no decimals/)
   const groups = await go<Group[]>('pipeline')
   assert.deepEqual(groups.find(g => g.stage === 'lead')?.totals, [
     { currency: 'USD', valueMinor: '9007199254741000' }, { currency: 'EUR', valueMinor: '29' },
     { currency: 'JPY', valueMinor: '123' }, { currency: 'KWD', valueMinor: '1' },
   ])
   assert.deepEqual(groups.find(g => g.stage === 'agreed')?.totals, [{ currency: 'USD', valueMinor: '1000' }])
+})
+
+test('open totals include delivered deals and exclude paid and lost deals in each currency', async t => {
+  const go = fixture(t)
+  const client = await go<Client>('client-add', 'Studio')
+  const add = (stage: string, value: string, currency: string) =>
+    go<Deal>('add', 'Sponsor', '--client', client.id, '--stage', stage, '--value', value, '--currency', currency)
+  const rows = [
+    await add('lead', '4800', 'EUR'), await add('paid', '1200', 'EUR'),
+    await add('agreed', '4300', 'USD'), await add('delivered', '4800', 'USD'),
+    await add('paid', '700', 'USD'), await add('lost', '800', 'USD'),
+  ]
+  assert.deepEqual(openTotals(rows), [
+    { currency: 'EUR', valueMinor: '480000' }, { currency: 'USD', valueMinor: '910000' },
+  ])
 })
 
 test('a client with deals cannot be deleted and both records can be restored from trash', async t => {
