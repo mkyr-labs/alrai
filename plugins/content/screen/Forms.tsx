@@ -1,0 +1,120 @@
+import { useState } from "react";
+import { displayDate } from "@alrai/kit/day";
+import type { Change, Format } from "../content";
+import { formats, type Action, type ScreenProps } from "./ui";
+
+type Props = {
+  action: Action; today: string; Editor: ScreenProps["Editor"]; busy: boolean;
+  save(change: Change): Promise<void>; close(): void;
+};
+
+export function Form({ action, today, Editor, busy, save, close }: Props) {
+  const piece = action.kind === "idea" ? undefined : action.piece;
+  const [title, setTitle] = useState(piece?.title ?? "");
+  const [tag, setTag] = useState(piece?.tag ?? "");
+  const [format, setFormat] = useState<Format>(piece?.format ?? "post");
+  const [platform, setPlatform] = useState(piece?.platform ?? "");
+  const [link, setLink] = useState(piece?.link ?? "");
+  const [day, setDay] = useState((action.kind === "posted" ? piece?.postedDay : piece?.plannedDay) ?? today);
+  const [text, setText] = useState(action.kind === "script" ? action.text : "");
+  const details = <>
+    <label>Title<input required maxLength={200} value={title} onChange={e => setTitle(e.target.value)}
+      placeholder="What’s the idea?" /></label>
+    <label>Tag (optional)<input maxLength={50} value={tag} onChange={e => setTag(e.target.value)}
+      placeholder="For example, tutorials" /></label>
+  </>;
+  const channel = <label>Platform<input required maxLength={50} placeholder="For example, YouTube"
+    value={platform} onChange={e => setPlatform(e.target.value)} /></label>;
+  const production = <div className="cs-fields">
+    <label>Format<select value={format} onChange={e => setFormat(e.target.value as Format)}>
+      {Object.entries(formats).map(([v, name]) => <option key={v} value={v}>{name}</option>)}
+    </select></label>
+    {channel}
+  </div>;
+  const date = <label>{action.kind === "posted" ? "Posted on" : "Planned day"}
+    <span className="date-field">{displayDate(day)}
+      <input required type="date" min="1000-01-01" max={action.kind === "posted" ? today : "2999-12-31"}
+        data-error={action.kind === "posted" ? "Choose today or an earlier posting day." : "Choose a valid date."}
+        value={day} onClick={e => e.currentTarget.showPicker()} onChange={e => setDay(e.target.value)} />
+    </span>
+  </label>;
+  const heading = <p className="cs-subject">{piece?.title}</p>;
+  const target = { id: piece?.id ?? "", version: piece?.version };
+  const editor = { close, disabled: busy };
+  switch (action.kind) {
+    case "idea":
+      return <Editor {...editor} title="New idea" submit="Save idea" dirty={!!(title || tag)}
+        save={() => save({ command: "idea", title, ...(tag.trim() && { tag }) })}>{details}</Editor>;
+    case "edit": {
+      const idea = action.piece.stage === "idea";
+      const changed = title !== action.piece.title || tag !== action.piece.tag ||
+        (!idea && (format !== action.piece.format || platform !== action.piece.platform));
+      return <Editor {...editor} title={idea ? "Edit idea" : "Edit details"} submit="Save changes"
+        dirty={changed} disabled={busy || !changed}
+        save={() => save({ command: "edit", ...target, title, tag, ...(!idea && { format, platform }) })}>
+        {details}{!idea && production}
+      </Editor>;
+    }
+    case "develop":
+      return <Editor {...editor} title="Develop idea" submit="Start piece" dirty={!!platform || format !== "post"}
+        save={() => save({ command: "develop", ...target, platform, format })}>
+        {heading}{production}
+      </Editor>;
+    case "script": {
+      const restoring = !!action.previous;
+      return <Editor {...editor} title={restoring ? "Restore version " + action.previous : "Edit script"}
+        dirty={text !== action.text} disabled={busy || !text.trim() || text === action.script.text}
+        submit={restoring ? "Save as current" : "Save script"}
+        save={() => save({ command: "script-write", id: action.piece.id, text, version: action.script.version })}>
+        <label className="cs-write">{action.piece.title}
+          <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Write the script or post here…"
+            onKeyDown={e => {
+              if ((e.ctrlKey || e.metaKey) && e.key === "Enter") e.currentTarget.form?.requestSubmit();
+            }} />
+        </label>
+        <div className="cs-footnote"><span>{action.script.text ? "Your current draft will stay in Previous versions." : "Saved as Markdown."}</span>
+          <span>{words(text)}</span></div>
+      </Editor>;
+    }
+    case "schedule": {
+      const changed = day !== (action.piece.plannedDay ?? today) || platform !== action.piece.platform;
+      return <Editor {...editor} title={action.piece.plannedDay ? "Edit schedule" : "Schedule piece"} submit="Save schedule"
+        dirty={changed} disabled={busy || (!!action.piece.plannedDay && !changed)}
+        save={() => save({ command: "schedule", ...target, day, platform })}>
+        {heading}<div className="cs-fields">{date}{channel}</div>
+        <p className="cs-hint">This adds the piece to your calendar. You’ll publish it yourself.</p>
+      </Editor>;
+    }
+    case "posted": {
+      const posted = action.piece.stage === "posted";
+      const changed = link !== (action.piece.link ?? "") || day !== (action.piece.postedDay ?? today);
+      return <Editor {...editor} title={posted ? "Edit posted details" : "Mark as posted"}
+        submit={posted ? "Save changes" : "Mark as posted"}
+        dirty={changed} disabled={busy || (posted && !changed)}
+        save={() => save({ command: "posted", ...target, link, day })}>
+        {heading}
+        <label>Published link<input required type="url" maxLength={2048} placeholder="https://"
+          value={link} onChange={e => setLink(e.target.value)} /></label>
+        {date}
+      </Editor>;
+    }
+    case "unpost":
+    case "unschedule":
+      return <Editor {...editor} title={action.kind === "unpost" ? "Undo posted status?" : "Remove from calendar?"}
+        submit="Move to ready" save={() => save({ command: "stage", ...target, stage: "ready" })}>
+        {heading}<p className="cs-hint">{action.kind === "unpost"
+          ? "This clears the posting date, link and any planned day in Content Studio. The public post stays untouched."
+          : "This removes the planned day. Your script stays saved."}</p>
+      </Editor>;
+    case "delete":
+      return <Editor {...editor} title="Move to trash?" submit="Move to trash" danger
+        save={() => save({ command: "delete", ...target })}>
+        {heading}<p className="cs-hint">You can restore this {action.piece.format ? "piece and its script" : "idea"} from Trash.</p>
+      </Editor>;
+  }
+}
+
+export function words(text: string) {
+  const count = text.match(/\S+/g)?.length ?? 0;
+  return count.toLocaleString() + (count === 1 ? " word" : " words");
+}

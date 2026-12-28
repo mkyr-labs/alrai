@@ -2,6 +2,14 @@
 
 Save ideas, develop scripts and plan what to publish. Content Studio works locally without the hub, a model or a platform account. It never uploads or posts anything.
 
+## In the hub
+
+Open **Content Studio** from the rail. In **Ideas**, capture a topic with **New idea**. Select **Develop** to choose a format and platform, then write the script. In **Pipeline**, open a card to edit details, schedule a piece or record its published link. **Calendar** shows a week or month and can filter by platform.
+
+On a piece, use **Current script** to preview a previous version. **Restore version** opens it for review. **Save as current** keeps a copy of the draft it replaces. To undo a mistaken posting, choose **Undo posted status** on the piece. **Trash** lets you restore deleted ideas and pieces.
+
+You can also ask for a change in chat. Review the proposed change under **Needs your OK**. Approve saves it and Cancel leaves your content unchanged.
+
 ## From idea to post
 
 Run `npm ci` at the repository root with Node 24 or later. Use the workspace `alrai` command or `npm run alrai -- content help`. Replace ID below with the ID from the idea. It stays the same as the idea becomes a piece. Add `--json` for structured output.
@@ -45,4 +53,4 @@ Use `alrai content delete ID --confirm` to move a piece or idea to the trash. Th
 
 Register a local stdio MCP server named `content` with command `node` and one argument, the absolute path to `plugins/content/connector/index.ts`. Install [the skill](connector/SKILL.md) as `alrai-content/SKILL.md` in your client's skills directory. Use the same `ALRAI_HOME` for each client.
 
-The connector reads immediately and proposes changes for approval. It accepts script text and cannot import a local draft file. When the client supports forms, review and accept or decline there. Otherwise use `alrai content pending`, then `alrai content approve ID` or `alrai content cancel ID` with the request ID. Only the member can make this decision. Repeated proposals share a pending request. A stale request cannot replace a newer edit.
+The connector reads immediately and proposes changes for approval. It accepts script text and cannot import a local draft file. When the client supports forms, review and accept or decline there. Otherwise use **Needs your OK** in the hub or run `alrai content pending`, then `alrai content approve ID` or `alrai content cancel ID` with the request ID. Only the member can make this decision. Repeated proposals share a pending request. A stale request cannot replace a newer edit.
