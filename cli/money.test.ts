@@ -200,6 +200,23 @@ test('refunds reverse the correct side, transfers and plans do not affect comple
   assert.equal(money(home, { command: 'totals' })[0]?.spending, '135.01')
 })
 
+test('a confirmed statement replaces older date and direction choices with the conventions it proves', t => {
+  const home = fixture(t)
+  const bank = (rows: string) => 'Date;Payee;Amount;Currency;Direction\n' + rows
+  money(home, { command: 'import', dateOrder: 'mdy', positive: 'out', csv: bank('02.03.2027;Cafe;5,10;EUR;') })
+  const march = bank('08.03.2027;Rossmann;-7,35;EUR;out\n25.03.2027;Meadow Books;120,00;EUR;in')
+  const april = bank('05.04.2027;Rossmann;-3,10;EUR;')
+  money(home, { command: 'preview', csv: march })
+  const before = money(home, { command: 'preview', csv: april })
+  assert.ok('rows' in before)
+  assert.equal(before.rows[0]?.day, '2027-05-04')
+  money(home, { command: 'import', csv: march })
+  const after = money(home, { command: 'preview', csv: april })
+  assert.ok('rows' in after)
+  assert.equal(after.rows[0]?.day, '2027-04-05')
+  assert.equal(after.rows[0]?.direction, 'out')
+})
+
 test('even confirm cannot bypass unclear dates or amounts, and choosing both still only previews', async t => {
   const home = fixture(t)
   const file = join(home, 'bank.csv')

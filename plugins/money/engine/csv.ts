@@ -97,9 +97,8 @@ function columns(header: string[], data: string[][], input: Csv, home: string) {
     kind: find('kind'), status: find('status'), category: find('category'), party: party < 0 ? description : party,
     note: note < 0 && party >= 0 ? description : note, bankId: find('transactionid'), moneyId: find('moneyid') }
   const fallback = data.some(row => !row[currency]) ? input.currency?.toUpperCase() ?? saved.currency : undefined
-  function remember() {
-    const settings = JSON.stringify({ ...mapping, currency: fallback ?? saved.currency,
-      dateOrder: input.dateOrder ?? saved.dateOrder, positive: input.positive ?? saved.positive })
+  function remember(dateOrder: Order, positive: Csv['positive']) {
+    const settings = JSON.stringify({ ...mapping, currency: fallback ?? saved.currency, dateOrder, positive })
     if (settings !== JSON.stringify(saved)) save(file, settings)
   }
   return { col, mapping, fallback, saved, remember }
@@ -206,10 +205,22 @@ export function parseCsv(input: Csv & { command: 'preview' | 'import' }, home: s
     throw new Error('The file already specifies the direction of the payments.')
   if ([...refunds, ...transfers].some(n => n < 2 || n > rows.length + 1 || (refunds.has(n) && transfers.has(n))))
     throw new Error('Choose a refund or transfer only once per row. Check the preview and row numbers.')
+  function provenDirection() {
+    // Separate debit and credit columns can use positive numbers for both.
+    // Only carry a sign rule forward if the explicit directions agree.
+    const rules = new Set<Fields['direction']>()
+    for (const { row, raw, direction } of rows) {
+      if (col.amount >= 0 && !row[col.direction] && !/^(income|spending)$/i.test(row[col.kind] ?? '')) continue
+      const positiveIn = raw.startsWith('-') ? direction === 'out' : direction === 'in'
+      rules.add(positiveIn ? 'in' : 'out')
+    }
+    return rules.size === 1 ? [...rules][0] : undefined
+  }
   return {
     dateOrder, canChangeDateOrder: dates.length > 1, decimal: integers ? 'whole numbers' : format,
     unusedColumns, directionWarning, positiveOnly, negativeOnly, signed, positive, directionQuestion, directionLabel,
-    suggestCategories: input.suggestCategories, mapping, fallback, remember, headers: first,
+    suggestCategories: input.suggestCategories, mapping, fallback, headers: first,
+    remember: () => remember(dateOrder, positive ?? provenDirection()),
     keep: input.keep?.split(',').map(Number) ?? [], skip: input.skip?.split(',').map(Number) ?? [],
     rows: rows.map(({ row, record, raw, direction }) => {
       const cell = (index: number) => row[col.moneyId] ? unescapeCell(row[index] ?? '') : row[index] ?? ''
