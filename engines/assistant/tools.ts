@@ -33,7 +33,7 @@ export async function reply(ai: Provider, prompt: object, session: string, turn:
   const results: object[] = []
   let lastError = ''
   for (let step = 0; step < 5; step++) {
-    const input = JSON.stringify({ ...prompt, tools: tools.catalog, results })
+    const input = JSON.stringify({ tools: tools.catalog, ...prompt, results })
     const draft = await ai.complete('chat', rules + input, undefined, signal)
     if (!draft.includes(marker) || sensitive(draft)) return answer(draft)
     if (step === 4) break
