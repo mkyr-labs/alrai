@@ -1,3 +1,43 @@
 # Notes
 
-Pages and notes in plain Markdown. Follows [the plugin contract](../../docs/plugin-contract.md).
+Keep quick notes, meeting minutes, ideas and longer documents as Markdown. Notes never puts anything in memory or the Map. The command line and connector use the same local files and work without the hub.
+
+## Command line
+
+With the workspace installed, run `alrai notes help` or `npm run alrai -- notes help` from the repository root. Add `--json` for structured results. Replace `ID` and `VERSION` with the values shown by the last command.
+
+```sh
+alrai notes add "Sponsor call" --text "Send a quote by Friday." --tag deals --tag meetings
+alrai notes list --tag deals
+alrai notes search "sponsor Friday"
+alrai notes read ID --json
+alrai notes append ID "Ask about the launch date." --version VERSION
+alrai notes edit ID --title "Sponsor follow-up" --version VERSION
+alrai notes tag ID urgent
+alrai notes pin ID
+alrai notes list --pinned
+alrai notes archive ID
+alrai notes list --archived
+alrai notes delete ID --confirm
+alrai notes list --trash
+alrai notes restore ID
+```
+
+- List shows active notes by default. Search checks every word across titles, tags and text, including archived notes. Both show the newest notes first. Filters can be combined. Use `--trash` to list, search or read deleted notes.
+- Append starts a new line. With edit, `--text` replaces **all** the text. Omit it to keep the body. Both commands need the latest version. After a conflict, read the note again and check the new text before retrying.
+- Use `tag ID urgent --remove` to remove that tag, `pin ID --undo` to unpin or `archive ID --undo` to return a note to the active list. These changes, delete and restore also accept `--version`.
+
+## Files and recovery
+
+The folder is `Documents/Alrai/notes/` or `notes/` under `ALRAI_HOME`. Back up the folder while Alrai is closed.
+
+- Each UTF-8 `.md` file holds a complete note. The filename without `.md` is its ID. A short suffix distinguishes matching titles. Editing the title keeps the ID. Renaming the file by hand changes it.
+- The header holds the title, a JSON list of tags, UTC creation time, pinned and archived flags. The Markdown body starts after the second `---`. Save in any text editor. List and search refresh on the next call. A file without a header uses its filename as its title and has no creation date. If a header is broken, correct it in the editor. Notes skips that file with a warning and leaves it untouched.
+- Delete moves the file into `.trash/`. Restore moves the same file back, including any archive or pin settings. If another file occupies the destination, both stay in place.
+- `notes.sqlite` holds the search index and approval queue. If you delete it with Alrai closed, the next list or search rebuilds the index from the files. **Pending requests are lost.** Saved notes, including deleted notes in the trash, stay intact.
+
+## Claude Code or Codex
+
+Register a local stdio MCP server named `notes` with command `node` and one argument, the absolute path to `plugins/notes/connector/index.ts`. Install [the skill](connector/SKILL.md) as `alrai-notes/SKILL.md` in your client's skills directory. If you set `ALRAI_HOME`, use the same value for both clients.
+
+Reading works immediately. A proposed change needs your approval. If the client cannot show the approval form or it times out, run `alrai notes pending`, then `alrai notes approve REQUEST_ID` or `alrai notes cancel REQUEST_ID`. A repeated proposal keeps the same request ID while pending. A proposal cannot overwrite a newer version.

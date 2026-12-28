@@ -34,6 +34,12 @@ All application timestamps come from `kit.now()`. It reads `ALRAI_NOW`, then the
 - **Plugin tables** belong in one SQLite file per data owner. A row has a stable address, a type, a Map area and optional links. CSV is the interchange format for spreadsheet exports. Each plugin supplies its own records through its commands. It never opens another plugin's database. Adding structure to existing pages is a later member-approved operation.
 - **The shared lookup** in `.index/lookup.sqlite` can be removed while Alrai is closed. It contains searchable copies of titles, text, addresses, relative source paths and edges, including previous facts marked as replaced. It is never the only copy. Back up the source folders together while Alrai is closed.
 
+## Notes
+
+Notes keeps working documents separate from memory and the Map. Each UTF-8 file in `notes/*.md` holds its title, tags, creation time, pin and archive settings, and Markdown text. The filename without the extension is its ID. A hand edit changes the version. Run `alrai notes read ID` for the latest version before editing or appending. Delete moves the original file to `notes/.trash/`. Use `alrai notes list --trash` and `alrai notes restore ID` to recover it.
+
+`notes/notes.sqlite` holds a local search index and unapproved requests. List and search pick up file changes and rebuild a missing index. Removing this database discards pending requests only. See [Notes](../plugins/notes/README.md) for commands and connector setup.
+
 ## Addresses and links
 
 Addresses start with their owner, for example `map:business/clients/pit`, `memory:f123` or `chat:s45`. Use lower-case Map filenames with hyphens between words. A short Markdown header has a plain title and a JSON array of addresses. The filename determines the address. A page may also use inline links.
