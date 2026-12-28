@@ -60,13 +60,14 @@ export function PluginReview({ hub, request }: { hub: Hub; request: Pending }) {
   const props = usePlugin(hub, plugin);
   const custom = hub.data.plugins.find(p => p.id === plugin)?.review;
   const Card = custom === "@alrai/" + plugin + "/screen/Review" && reviews.get(plugin);
-  if (Card) return <PluginBoundary name={name}><Card {...props} item={item} /></PluginBoundary>;
+  if (Card && !item.stale) return <PluginBoundary name={name}><Card {...props} item={item} /></PluginBoundary>;
   const { run, busy, change } = props;
   return <section className="card approval plan-review">
     <h3 className="caption">Needs your OK · {name}</h3>
     <p className="plugin-summary">{item.summary || "This change has no preview. Cancel it and try again."}</p>
+    {item.stale && <p>Out of date: {item.stale.replace(/\.$/, "")}. Cancel it and ask again in chat.</p>}
     <div>
-      {item.summary && <button className="btn primary" disabled={busy}
+      {item.summary && !item.stale && <button className="btn primary" disabled={busy}
         onClick={() => change(() => run("approve", { id: item.id }), name + " updated.")}>Approve</button>}
       <button className="btn" disabled={busy}
         onClick={() => change(() => run("cancel", { id: item.id }), "Cancelled. Nothing changed.")}>Cancel</button>

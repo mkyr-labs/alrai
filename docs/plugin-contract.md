@@ -146,9 +146,12 @@ must use the plugin’s same persistent queue and four `tool: false` commands.
 1. `propose({ change: { command, ...args } })` validates the proposed
    change and returns `{ id }` without applying it. If the manifest declares
    optional `session` and `turn` strings on `propose`, chat supplies them.
-2. `pending({})` returns an array of `{ id, summary, session?, turn? }`.
+2. `pending({})` returns an array of `{ id, summary, session?, turn?, stale? }`.
    Use a stable string ID and a plain-language summary showing exactly
-   what will change, including old → new values. The hub checks for new
+   what will change, including old → new values. For an outdated request,
+   set `stale` to a short reason such as “This piece changed after the request.”
+   The hub shows the reason and only Cancel, even for plugins with a custom
+   review card. Check again in `approve` before writing. The hub checks for new
    connector requests while open. It skips plugins with no data folder.
 3. `approve({ id })` checks the saved version and applies that request
    once, atomically. Reject stale or already resolved requests.

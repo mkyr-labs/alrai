@@ -35,7 +35,7 @@ export type Change =
     | { command: 'posted', link?: string, day?: string }
     | { command: 'delete' | 'restore' }
   ))
-export type Request = { id: string, summary: string, change: Change, requestedDay?: string }
+export type Request = { id: string, summary: string, change: Change, requestedDay?: string, stale?: string }
 
 export function date(day: string) {
   const d = new Date(day + 'T12:00:00')

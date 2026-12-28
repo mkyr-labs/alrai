@@ -271,10 +271,15 @@ class Store {
     return { change: { ...change, version: before.version }, before, after }
   }
 
-  apply(change: Change, approved?: Request) {
-    const { before, after, previous } = this.preview(change)
-    if (approved && approved.summary !== summary(change, before, after, approved.requestedDay))
+  private check(request: Request) {
+    const preview = this.preview(request.change)
+    if (request.summary !== summary(request.change, preview.before, preview.after, request.requestedDay))
       throw new Error('The details have changed. Review a new request before approving it.')
+    return preview
+  }
+
+  apply(change: Change, approved?: Request) {
+    const { before, after, previous } = approved ? this.check(approved) : this.preview(change)
     if (!before || change.command === 'copy') {
       this.db.prepare('INSERT INTO pieces (id, version, title, tag, stage, format, platform, scriptPath) VALUES (?,1,?,?,?,?,?,?)')
         .run(after.id, after.title, after.tag, after.stage, after.format, after.platform, after.scriptPath)
@@ -308,7 +313,18 @@ class Store {
   }
 
   pending(): Request[] {
-    return this.db.prepare('SELECT proposal FROM requests ORDER BY rowid').all().map(row => JSON.parse(String(row.proposal)))
+    return this.db.prepare('SELECT proposal FROM requests ORDER BY rowid').all().map(row => {
+      const request = JSON.parse(String(row.proposal)) as Request
+      try {
+        this.check(request)
+      } catch {
+        const { command } = request.change
+        request.stale = command === 'script-write' || command === 'copy'
+          ? 'The script or piece changed or is no longer available.'
+          : 'The idea or piece changed after the request.'
+      }
+      return request
+    })
   }
 
   take(key: string) {

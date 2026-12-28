@@ -95,7 +95,7 @@ function connect() {
   let pending = "";
   const approvals = setInterval(async () => {
     try {
-      const ids = (await plugins.pending()).map(({ plugin, item }) => plugin + ":" + item.id).join(",");
+      const ids = JSON.stringify((await plugins.pending()).map(({ plugin, item }) => [plugin, item.id, item.stale]));
       if (ids !== pending) { pending = ids; refreshWindows(); }
     } catch { console.warn("Could not check approvals. Will retry."); }
   }, 3000);

@@ -134,7 +134,8 @@ export function runContent(home: string, args: string[], json: boolean) {
     case 'pending': {
       check(0)
       const rows = content(home, { command })
-      return json ? JSON.stringify(rows) : rows.map(r => r.id + '  ' + r.summary).join('\n') || 'No changes waiting.'
+      return json ? JSON.stringify(rows) : rows.map(r => r.id + '  ' + r.summary +
+        (r.stale ? '\nOut of date: ' + r.stale + ' Cancel this request.' : '')).join('\n') || 'No changes waiting.'
     }
     case 'approve':
       check(1)
