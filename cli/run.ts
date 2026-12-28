@@ -39,7 +39,7 @@ function required(value: string | undefined, what: string) {
   return value
 }
 
-export async function run(args: string[], provider?: Provider) {
+export async function run(args: string[], provider?: Provider, onReply?: (reply: string) => void) {
   const json = args.includes('--json')
   const [command, sub, arg, value, ...other] = args.filter(v => v !== '--json')
   if (!command || command === '--help' || command === 'help') return help
@@ -64,7 +64,7 @@ export async function run(args: string[], provider?: Provider) {
     switch (command) {
       case 'chat': {
         if (arg && (arg !== '--session' || !value || other.length)) throw new Error(help)
-        const result = await chat(memory, required(sub, 'a message'), value, provider)
+        const result = await chat(memory, required(sub, 'a message'), value, provider, { onReply: json ? undefined : onReply })
         if (result.warning) console.error(result.warning)
         return output(result, result.answer)
       }
