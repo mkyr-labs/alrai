@@ -61,6 +61,13 @@ test('overlapping exports match each saved entry once and add only the remaining
     Array.from({ length: 15 }, (_, i) => i + 1))
   const twoCoffees = csv(15, 15) + '\n2027-02-15,-3.50,EUR'
   assert.deepEqual(money(home, { command: 'import', csv: twoCoffees }), { imported: 1, duplicates: 1 })
+
+  // Some banks restart their sequence each month. Either a new amount or direction matters.
+  const statement = (day: string, a: string, b: string) => money(home, { command: 'import',
+    csv: `Date,Amount,Currency,Transaction ID\n${day},${a},USD,1\n${day},${b},USD,2` })
+  assert.equal(statement('2027-01-19', '10.00', '-25.00').imported, 2)
+  assert.equal(statement('2027-02-19', '10.01', '25.00').imported, 2)
+  assert.equal(statement('2027-02-19', '10.01', '25.00').imported, 0)
 })
 
 test('refunds reverse the correct side, transfers and plans do not affect completed totals', t => {

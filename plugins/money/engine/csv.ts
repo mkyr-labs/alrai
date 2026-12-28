@@ -129,7 +129,7 @@ export function parseCsv(input: Csv) {
           currency: row[col.currency] || input.currency, kind: (row[col.kind]?.toLowerCase() || undefined) as Add['kind'],
           status: (row[col.status]?.toLowerCase() || undefined) as Add['status'],
           category: cell(col.category), party: cell(col.party), note: cell(col.note) }, day)
-        const source = row[col.bankId] ? 'bank:' + hash([row[col.bankId]!, item.currency])
+        const source = row[col.bankId] ? 'bank:' + hash([row[col.bankId]!, item.currency, item.direction, item.amountMinor])
           : row[col.moneyId] ? 'money:' + row[col.moneyId] : fingerprint(item)
         return { record, item, source }
       } catch (error) {
