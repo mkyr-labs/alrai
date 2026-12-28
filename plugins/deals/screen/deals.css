@@ -62,6 +62,11 @@
   display:flex; align-items:center; gap:10px; justify-content:space-between;
 }
 .dl-bar { margin-bottom:16px; }
+.dl-totals {
+  margin:-8px 0 12px; font-size:13px; font-weight:500; line-height:1.55; font-variant-numeric:tabular-nums;
+  max-height:5em; overflow-y:auto; scrollbar-width:thin;
+}
+.dl-totals span { display:inline-block; max-width:100%; overflow-wrap:anywhere; white-space:pre-wrap; }
 .dl-search {
   display:flex; align-items:center; border:1px solid var(--line); border-radius:2px; gap:8px;
   padding:7px 10px; min-width:0; color:var(--muted);

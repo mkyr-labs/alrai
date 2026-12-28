@@ -150,12 +150,16 @@ export function dueRows<T extends DatedRow>(rows: T[], today: string) {
     .sort((a, b) => a.day.localeCompare(b.day)).map(d => d.row)
 }
 
+export function totalsByCurrency(deals: Money[]): Money[] {
+  const totals = new Map<string, bigint>()
+  for (const { currency, valueMinor } of deals)
+    if (valueMinor) totals.set(currency, (totals.get(currency) ?? 0n) + BigInt(valueMinor))
+  return Array.from(totals, ([currency, sum]) => ({ currency, valueMinor: sum.toString() }))
+}
+
 export function pipeline(rows: DealRow[]): Group[] {
   return stages.map(stage => {
     const deals = rows.filter(deal => deal.stage === stage)
-    const totals = new Map<string, bigint>()
-    for (const { currency, valueMinor } of deals)
-      if (valueMinor) totals.set(currency, (totals.get(currency) ?? 0n) + BigInt(valueMinor))
-    return { stage, deals, totals: Array.from(totals, ([currency, sum]) => ({ currency, valueMinor: sum.toString() })) }
+    return { stage, deals, totals: totalsByCurrency(deals) }
   })
 }
