@@ -23,8 +23,23 @@ const flag = { type: 'boolean' } as const
 export function runNotes(home: string, args: string[], json: boolean) {
   const [command, ...rest] = args
   if (!command || command === '--help' || command === 'help') return help
+  // Markdown bullets are positional text, even when options follow them.
+  const flags: string[] = []
+  const positionals: string[] = []
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]!
+    if (arg === '--') {
+      positionals.push(...rest.slice(i + 1))
+      break
+    }
+    if (['--text', '--title', '--tag', '--version'].includes(arg)) {
+      if (i + 1 === rest.length) throw new Error('Provide a value for ' + arg + '.')
+      flags.push(arg + '=' + rest[++i])
+    } else if (arg.startsWith('-') && arg !== '-' && !arg.startsWith('- ')) flags.push(arg)
+    else positionals.push(arg)
+  }
   function parse<T extends NonNullable<ParseArgsConfig['options']>>(options: T, count: number) {
-    const { values, positionals } = parseArgs({ args: rest, options, allowPositionals: true })
+    const { values } = parseArgs({ args: flags, options })
     if (positionals.length !== count) throw new Error(help)
     const [arg = '', second = ''] = positionals
     return { values, arg, second, id: arg.replace(/^notes:/, '') }
@@ -54,8 +69,7 @@ export function runNotes(home: string, args: string[], json: boolean) {
       return output(notes(home, { command, id, ...values, version: values.version ?? '' }))
     }
     case 'append': {
-      const { id, values, second } = parse({ version: string, text: string },
-        rest.some(arg => arg === '--text' || arg.startsWith('--text=')) ? 1 : 2)
+      const { id, values, second } = parse({ version: string, text: string }, flags.some(arg => arg.startsWith('--text=')) ? 1 : 2)
       return output(notes(home, { command, id, version: values.version ?? '', text: values.text ?? second }))
     }
     case 'tag': {
