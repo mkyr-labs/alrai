@@ -26,6 +26,7 @@ export function PieceView({ item, origin, back, run, revision, busy, open, move,
   const dates = data?.versions.map(v => displayDate(localDay(v.at), today) + " · " + displayTime(new Date(v.at))) ?? [];
   const posted = item.stage === "posted";
   const scheduled = item.stage === "scheduled";
+  const firstDraft = item.stage === "scripting" && data && !data.current.text.trim() && !version;
   const stage = item.stage === "idea" ? "Idea" : stages[item.stage];
   const action = (kind: "schedule" | "posted" | "edit" | "delete" | "unpost" | "unschedule") =>
     () => open({ kind, piece: item });
@@ -57,14 +58,14 @@ export function PieceView({ item, origin, back, run, revision, busy, open, move,
                 {(dates[i] === dates[i + 1] || dates[i] === dates[i - 1]) && " · #" + v.version}</option>)}</optgroup>
           </select>}
           {version && <button className="cs-link" onClick={() => select(undefined)}>Back to current</button>}
-          {data && <button className="btn" disabled={busy || (!!version && text === data.current.text)}
+          {data && <button className={firstDraft ? "btn primary" : "btn"} disabled={busy || (!!version && text === data.current.text)}
             onClick={() => open({ kind: "script", piece: item, script: data.current, text, previous: version })}>
-            <Icon name="edit" />{version ? "Restore version" : text ? "Edit script" : "Write script"}</button>}
+            <Icon name="edit" />{version ? "Restore version" : text.trim() ? "Edit script" : "Write script"}</button>}
         </div>
         {!data ? status : <>
           {version && <p className="cs-history">{text === data.current.text ? "This matches the current script." :
             "Previewing a previous version. Your current script is unchanged."}</p>}
-          {text ? <ScriptText text={text} />
+          {text.trim() ? <ScriptText text={text} />
             : <div className="empty"><Icon name="post" /><strong>No script yet</strong>Write your first draft here or ask Alrai for help.</div>}
           <div className="cs-footnote"><span>{words(text)}</span>
             {!!data.versions.length && <span>{data.versions.length} previous {data.versions.length === 1 ? "version" : "versions"}</span>}
@@ -77,7 +78,8 @@ export function PieceView({ item, origin, back, run, revision, busy, open, move,
         {item.plannedDay && <p>Planned for <strong>{displayDate(item.plannedDay)}</strong></p>}
         {item.postedDay && <p>Posted on <strong>{displayDate(item.postedDay)}</strong></p>}
         {item.link && <label>Published link<input readOnly value={item.link} onFocus={e => e.currentTarget.select()} /></label>}
-        {item.stage === "scripting" && <button className="btn primary" disabled={busy} onClick={() => move(item, "ready")}>Mark ready</button>}
+        {item.stage === "scripting" && <button className={firstDraft || !data ? "btn" : "btn primary"}
+          disabled={busy} onClick={() => move(item, "ready")}>Mark ready</button>}
         {!posted && <button className={item.stage === "ready" ? "btn primary" : "btn"} disabled={busy}
           onClick={action("schedule")}>{scheduled ? "Edit schedule" : "Schedule"}</button>}
         <button className={posted || scheduled ? "btn primary" : "btn"} disabled={busy}

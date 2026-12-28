@@ -104,7 +104,7 @@ export function Form({ action, today, Editor, busy, save, close, pipeline, run }
     case "script": {
       const restoring = !!action.previous;
       const current = latest ?? action.script;
-      const title = restoring ? "Restore previous script" : action.script.text ? "Edit script" : "Write script";
+      const title = restoring ? "Restore previous script" : action.script.text.trim() ? "Edit script" : "Write script";
       async function write() {
         try {
           await save({ command: "script-write", id: current.id, text, version: current.version });
