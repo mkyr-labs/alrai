@@ -1,5 +1,5 @@
 import { hash } from 'node:crypto'
-import { existsSync, readdirSync, readFileSync, statSync, utimesSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { basename } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
@@ -73,10 +73,22 @@ export function readDraft(path: string) {
 }
 
 const archive = 'content/scripts/previous'
-const prefix = (script: Script) => basename(script.scriptPath, '.md') + '-v'
+const prefix = (scriptPath: string) => basename(scriptPath, '.md') + '-v'
+
+function drafts(home: string, scriptPath: string) {
+  const directory = pathIn(home, archive)
+  if (!existsSync(directory)) return []
+  const start = prefix(scriptPath)
+  return readdirSync(directory, { withFileTypes: true }).flatMap(entry => {
+    if (!entry.isFile() || !entry.name.startsWith(start)) return []
+    const version = Number(entry.name.slice(start.length, -3))
+    if (!Number.isSafeInteger(version) || version < 1 || entry.name !== start + version + '.md') return []
+    return [{ version, path: pathIn(home, archive + '/' + entry.name) }]
+  })
+}
 
 function keepDraft(home: string, previous: Script, version: number) {
-  const copy = `${archive}/${prefix(previous)}${version}.md`
+  const copy = `${archive}/${prefix(previous.scriptPath)}${version}.md`
   const path = pathIn(home, copy)
   // A retry after an interrupted save may already have this copy.
   if (!existsSync(path)) {
@@ -162,23 +174,33 @@ class Store {
 
   history(piece: Piece, version?: number) {
     const current = this.script(piece)
-    const directory = pathIn(this.home, archive)
-    const start = prefix(current)
-    const versions: { version: number, at: string }[] = []
-    if (existsSync(directory)) {
-      for (const entry of readdirSync(directory, { withFileTypes: true })) {
-        if (!entry.isFile() || !entry.name.startsWith(start)) continue
-        const number = Number(entry.name.slice(start.length, -3))
-        if (Number.isSafeInteger(number) && number > 0 && entry.name === start + number + '.md') {
-          const at = statSync(pathIn(this.home, archive + '/' + entry.name)).mtime.toISOString()
-          versions.push({ version: number, at })
-        }
-      }
-    }
+    const versions = drafts(this.home, current.scriptPath).map(({ version, path }) =>
+      ({ version, at: statSync(path).mtime.toISOString() }))
     versions.sort((a, b) => b.version - a.version)
     if (version === undefined) return { current, versions }
     if (!versions.some(v => v.version === version)) throw new Error('That draft is no longer available. Choose another version.')
-    return { current, versions, previous: readDraft(pathIn(this.home, archive + '/' + start + version + '.md')) }
+    return { current, versions, previous: readDraft(pathIn(this.home, archive + '/' + prefix(current.scriptPath) + version + '.md')) }
+  }
+
+  purge(key: string, version?: number) {
+    const piece = this.db.prepare('SELECT * FROM pieces WHERE id=? AND deletedAt IS NOT NULL')
+      .get(key) as Piece | undefined
+    if (!piece) throw new Error('Move it to Trash first.')
+    if (version !== undefined && version !== piece.version) throw new Error(stale)
+    // Validate every path before deleting anything. A member can remove scripts by hand.
+    const files: string[] = []
+    if (piece.scriptPath) {
+      const current = scriptFile(this.home, piece)
+      for (const draft of drafts(this.home, piece.scriptPath)) files.push(draft.path)
+      if (existsSync(current)) {
+        if (!statSync(current).isFile()) throw new Error('Check the script filename for this piece.')
+        files.push(current)
+      }
+    }
+    this.db.prepare("DELETE FROM requests WHERE json_extract(proposal,'$.change.id')=?").run(key)
+    this.db.prepare('DELETE FROM pieces WHERE id=? AND version=? AND deletedAt IS NOT NULL').run(key, piece.version)
+    for (const file of files) unlinkSync(file)
+    return { purged: key }
   }
 
   private preview(change: Change, reviewDay?: string) {

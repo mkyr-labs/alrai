@@ -15,7 +15,7 @@ const saved = {
   "script-write": "Script saved.", copy: "Piece and script copied.",
 };
 
-export default function ContentStudio({ run, at, refresh, setNotice, setView, busy, change, Editor }: ScreenProps) {
+export default function ContentStudio({ run, at, refresh, setNotice, setView, busy, change, Editor, confirmPurge }: ScreenProps) {
   const [view, setTab] = useState<View>("Ideas");
   useLayoutEffect(() => setView(view), [view, setView]);
   const [selected, focus] = useState("");
@@ -187,6 +187,10 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
         {(Object.keys(stages) as Step[]).map(step => <Column key={step} step={step} today={today} {...controls}
           items={visible.filter(p => p.stage === step)} focus={focus} />)}
       </div> : <List key={view} items={visible} open={open} busy={busy} trash={trash}
+        purge={p => confirmPurge({
+          title: p.title, related: p.scriptPath ? ", its script and previous drafts" : undefined,
+          purge: () => run("purge", { id: p.id, version: p.version }).finally(reload),
+        })}
         restore={p => quick({ command: "restore", id: p.id, version: p.version },
           p.format ? "Restored to Pipeline." : "Restored to Ideas.",
           item => ({ command: "delete", id: item.id, version: item.version }))} />}
@@ -196,11 +200,11 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
   </section>;
 }
 
-function List({ items, trash, open, busy, restore }: {
-  items: Piece[]; trash: boolean; open(action: Action): void; busy: boolean; restore(p: Piece): void;
+function List({ items, trash, open, busy, restore, purge }: {
+  items: Piece[]; trash: boolean; open(action: Action): void; busy: boolean; restore(p: Piece): void; purge(p: Piece): void;
 }) {
   const [limit, setLimit] = useState(40);
-  return <div className="cs-list">
+  return <div className={trash ? "cs-list cs-removed" : "cs-list"}>
     <div className="cs-line caption"><span>{trash ? "Deleted item" : "Idea"}</span><span>{trash ? "Deleted on" : "Tag"}</span></div>
     {items.slice(0, limit).map(p => <div key={p.id} className="cs-line">
       {trash ? <span className="cs-title">{p.title}<small>{p.format ? formats[p.format] + " · " + p.platform : "Idea"}</small></span>
@@ -208,7 +212,10 @@ function List({ items, trash, open, busy, restore }: {
           {p.title}<Icon name="edit" /></button>}
       {p.deletedAt ? <time>{displayDate(localDay(p.deletedAt))}</time>
         : p.tag ? <span className="cs-tag">#{p.tag}</span> : <span className="cs-untagged">—</span>}
-      {trash ? <button className="btn" disabled={busy} onClick={() => restore(p)}>Restore</button>
+      {trash ? <div className="cs-actions">
+          <button className="btn" disabled={busy} onClick={() => restore(p)}>Restore</button>
+          <button className="btn" disabled={busy} onClick={() => purge(p)}>Delete forever</button>
+        </div>
         : <div className="cs-actions">
           <button className="btn" disabled={busy} onClick={() => open({ kind: "develop", piece: p })}>Develop <Icon name="next" /></button>
           <button className="icon-button cs-delete" disabled={busy} title="Move to trash"
