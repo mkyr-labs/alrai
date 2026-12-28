@@ -95,10 +95,14 @@ export function price(value: string, code: string): Money {
   return { valueMinor: BigInt(whole + fraction.padEnd(scale, '0')).toString(), currency }
 }
 
-export function amount({ valueMinor, currency }: Money) {
+export function decimal({ valueMinor, currency }: Money) {
   const scale = currencies.findIndex(list => list.has(currency))
   const digits = valueMinor.padStart(scale + 1, '0')
-  return (scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits) + ' ' + currency
+  return scale ? digits.slice(0, -scale) + '.' + digits.slice(-scale) : digits
+}
+
+export function amount(money: Money) {
+  return decimal(money) + ' ' + money.currency
 }
 
 export function pipeline(rows: DealRow[]): Group[] {

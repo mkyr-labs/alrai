@@ -38,7 +38,7 @@ Everything lives in `Documents/Alrai/deals/deals.sqlite` including contact detai
 Each export creates a new `deals/export-YYYY-MM-DD-<id>/` folder under the same home. **These files contain contact details and notes.** Keep them private. Records in the trash are excluded.
 
 - `clients.csv` contains client names, types, email addresses, phone numbers and notes.
-- `deals.csv` contains titles, stages, amounts, currencies and key dates. Import valueMinor as text for large amounts.
+- `deals.csv` contains titles, stages, amounts, currencies and key dates. For 500.00 USD, `value` is 500.00 and `valueMinor` is 50000. Import both columns as text to preserve very large amounts.
 - `interactions.csv` contains timeline entries and their timestamps.
 
 The client ID links all three files. Commas, quotes and line breaks stay inside their fields. For spreadsheet safety, values starting with `=`, `+`, `-` or `@` get a leading apostrophe, including international phone numbers. The database keeps the original text.

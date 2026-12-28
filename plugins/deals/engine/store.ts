@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import {
-  amount, clientFields, date, DealsError, matchName, pipeline, price, stage, text,
+  amount, clientFields, date, DealsError, decimal, matchName, pipeline, price, stage, text,
   type Change, type Client, type ClientRow, type Deal, type DealRow, type Entry, type Interaction, type Request,
 } from './fields.ts'
 
@@ -194,6 +194,7 @@ class Store {
   private export() {
     const clients = this.rows<Client>('SELECT * FROM clients WHERE deletedAt IS NULL ORDER BY rowid')
     const deals = this.rows<Deal>('SELECT * FROM deals WHERE deletedAt IS NULL ORDER BY rowid')
+      .map(deal => ({ ...deal, value: decimal(deal) }))
     const interactions = this.rows<Interaction>('SELECT * FROM interactions WHERE deletedAt IS NULL ORDER BY createdAt,rowid')
     const folder = 'deals/export-' + this.today + '-' + id('')
     const temp = pathIn(this.home, folder + '.tmp')
@@ -201,7 +202,7 @@ class Store {
     mkdirSync(temp)
     try {
       save(pathIn(temp, 'clients.csv'), csv(clients, ['id', 'name', 'kind', 'email', 'phone', 'notes', 'createdAt', 'updatedAt']))
-      save(pathIn(temp, 'deals.csv'), csv(deals, ['id', 'client', 'title', 'stage', 'valueMinor', 'currency',
+      save(pathIn(temp, 'deals.csv'), csv(deals, ['id', 'client', 'title', 'stage', 'value', 'currency', 'valueMinor',
         'deliverBy', 'paymentDue', 'followUp', 'stageSince', 'createdAt', 'updatedAt']))
       save(pathIn(temp, 'interactions.csv'), csv(interactions, ['id', 'client', 'note', 'createdAt', 'updatedAt']))
       renameSync(temp, pathIn(this.home, folder))
