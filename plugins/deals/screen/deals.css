@@ -60,7 +60,7 @@
 .dl-list { container-type:inline-size; }
 .dl-row {
   display:grid; grid-template-columns:minmax(0, 1fr) minmax(102px, 19%) 116px 106px; gap:14px;
-  padding:15px 6px; align-items:center; font-size:13px; border-bottom:1px solid var(--line);
+  padding:11px 6px; align-items:center; font-size:13px; border-bottom:1px solid var(--line);
 }
 .dl-due .dl-row { grid-template-columns:minmax(0,1fr) minmax(100px, 18%) 120px 110px 66px; }
 .dl-row.dl-labels {
@@ -97,7 +97,7 @@
 .dl-clients aside .dl-page svg { color:var(--muted); }
 .dl-clients aside .dl-page span { display:grid; gap:3px; min-width:0; }
 .dl-clients strong { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
-.dl-clients small, .dl-removed small { color:var(--muted); font-size:12px; }
+.dl-clients aside small, .dl-removed small { color:var(--muted); font-size:12px; }
 .dl-profile { border-bottom:1px solid var(--line); padding-bottom:18px; }
 .dl-profile-title { justify-content:flex-start; flex-wrap:wrap; }
 .dl-profile-title h2 { font-size:20px; overflow-wrap:anywhere; }

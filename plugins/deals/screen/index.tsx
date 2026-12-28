@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import {
-  amount, followUps, matchName, type Change, type ClientDetail, type ClientRow,
+  amount, followUps, type Change, type ClientDetail, type ClientRow,
   type Entry, type Group, type Stage,
 } from "../engine/fields";
-import { ClientName, DealList, Icon, matches, Page, Search, Stages, title, type Actions } from "./Lists";
+import { clientLabels, DealList, Icon, matches, Page, Search, Stages, title, type Actions } from "./Lists";
 import { Edit, target, type EditorComponent, type Form, type Save } from "./Edit";
 import "./deals.css";
 
@@ -28,7 +28,7 @@ function Details({ client, actions, open }: { client: ClientDetail; actions: Act
   return <>
     <div className="dl-profile">
       <div className="dl-profile-title">
-        <h2>{client.name}</h2>
+        <h2>{actions.labels.get(client.id) ?? client.name}</h2>
         {client.kind && <span>{title(client.kind)}</span>}
         <button className="btn" onClick={() => open({ kind: "client", client })}><Icon name="edit" />Edit client</button>
       </div>
@@ -89,16 +89,9 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
   const lists = useMemo(() => {
     const clients = data?.clients ?? [];
     const deals = data?.groups.flatMap(g => g.deals) ?? [];
-    const seen = new Set<string>();
-    const duplicates = new Set<string>();
-    for (const client of clients) {
-      const key = matchName(client.name);
-      if (seen.has(key)) duplicates.add(key);
-      seen.add(key);
-    }
-    return { clients, deals, duplicates, due: followUps(deals, today) };
+    return { clients, deals, labels: clientLabels(clients), due: followUps(deals, today) };
   }, [data, today]);
-  const { clients, duplicates, deals, due } = lists;
+  const { clients, labels, deals, due } = lists;
   const filtered = useMemo(() => query && tab === "Clients"
     ? clients.filter(c => matches(c.name, query)) : clients, [clients, query, tab]);
   const current = tab === "Clients" ? filtered.find(c => c.id === selected) ?? filtered[0] : undefined;
@@ -125,13 +118,17 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
     }));
   }
   const save: Save = async (input, message, undo) => {
-    const result = await execute(input);
+    // On a stale save, keep the draft open but reload the record behind it.
+    // Reopening the editor must show the latest version even with a fixed clock.
+    const result = await execute(input).finally(retry);
     const row = result as Entry;
     if (input.command === "client-add") navigate("Clients", row.id);
     if (input.command === "client-delete") select("");
-    if (input.command === "add" && tab !== "Clients") navigate("Pipeline");
+    if (input.command === "add") {
+      if (tab === "Clients") navigate("Clients", input.client);
+      else navigate("Pipeline");
+    }
     if (input.command === "client-edit") { select(row.id); search(""); }
-    retry();
     await refresh();
     if (input.command === "export") setNotice((result as { message: string }).message);
     else notice(message, undo?.(row));
@@ -144,7 +141,7 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
     }
   }
   const actions: Actions = {
-    today, busy,
+    today, busy, labels,
     edit: deal => open({ kind: "deal", deal }),
     openClient: id => navigate("Clients", id),
     follow: deal => open({ kind: "follow", deal }),
@@ -197,7 +194,7 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
           {filtered.length ? <Page rows={filtered} key={query} focus={filtered.indexOf(current!)}>{rows => rows.map(c =>
             <button key={c.id} aria-current={current?.id === c.id} onClick={() => select(c.id)}>
               <Icon name={c.kind === "company" ? "company" : "person"} />
-              <span><ClientName client={c} duplicate={duplicates.has(matchName(c.name))} /></span>
+              <span><strong>{labels.get(c.id) ?? c.name}</strong><small>{c.kind ? title(c.kind) : "Client"}</small></span>
             </button>)}</Page> : <p>No clients found.</p>}
         </aside>
         <div className="dl-main dl-detail" key={current?.id}>
@@ -220,6 +217,6 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
             : <Empty heading={stage ? "No deals in this stage" : "No deals yet"} hint="Use New deal to add one." />}
         </div>
       </div>}
-    {form && <Edit {...{ Editor, form, clients, duplicates, save, busy }} close={() => open(undefined)} />}
+    {form && <Edit {...{ Editor, form, clients, labels, save, busy }} close={() => open(undefined)} />}
   </section>;
 }

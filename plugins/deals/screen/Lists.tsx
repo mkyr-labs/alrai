@@ -62,13 +62,25 @@ export function Stages({ groups, stage, select }: {
   </nav>;
 }
 
-export function ClientName({ client, duplicate }: { client: ClientRow; duplicate: boolean }) {
-  return <><strong>{client.name}</strong>
-    <small>{client.kind ? title(client.kind) : "Client"}{duplicate && " · " + client.id.slice(1, 7)}</small></>;
+// Keep same-name clients distinct everywhere without changing their saved names.
+export function clientLabels(clients: ClientRow[]) {
+  const grouped = new Map<string, ClientRow[]>();
+  for (const client of clients) {
+    const key = matchName(client.name);
+    const group = grouped.get(key);
+    if (group) group.push(client);
+    else grouped.set(key, [client]);
+  }
+  const labels = new Map<string, string>();
+  for (const group of grouped.values()) {
+    if (group.length > 1) group.forEach((c, i) => labels.set(c.id, c.name + " (" + (i + 1) + ")"));
+  }
+  return labels;
 }
 
 export type Actions = {
   today: string;
+  labels: Map<string, string>;
   busy: boolean;
   edit: (deal: DealRow) => void;
   openClient: (id: string) => void;
@@ -86,12 +98,13 @@ export function DealList({ rows, actions, mode = "pipeline" }: {
       <span>Value</span><span>Stage</span><span>Follow-up</span></div>
     {rows.map(d => {
       const day = d.followUp;
+      const client = actions.labels.get(d.client) ?? d.clientName;
       const overdue = day && day < today;
       const when = !day ? "Set date" : day === today ? "Today" : displayDate(day, today);
       return <div className="dl-row" key={d.id}>
         <div className="dl-subject">
           <button title={"Edit " + d.title} onClick={() => edit(d)}>{d.title}</button>
-          {mode !== "client" && <button title={"Open " + d.clientName} onClick={() => openClient(d.client)}>{d.clientName}</button>}
+          {mode !== "client" && <button title={"Open " + client} onClick={() => openClient(d.client)}>{client}</button>}
         </div>
         <span className="dl-value">{amount(d)}</span>
         <label className="dl-stage" data-stage={d.stage}>

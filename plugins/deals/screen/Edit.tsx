@@ -25,8 +25,8 @@ function Day({ label, value, set }: { label: string; value: string; set: (day: s
     onChange={e => set(e.target.value)} /></label>;
 }
 
-export function Edit({ Editor, form, clients, duplicates, save, close, busy }: {
-  Editor: EditorComponent; form: Form; clients: ClientRow[]; duplicates: Set<string>;
+export function Edit({ Editor, form, clients, labels, save, close, busy }: {
+  Editor: EditorComponent; form: Form; clients: ClientRow[]; labels: Map<string, string>;
   save: Save; close: () => void; busy: boolean;
 }) {
   const client = form.kind === "client" ? form.client : undefined;
@@ -55,7 +55,7 @@ export function Edit({ Editor, form, clients, duplicates, save, close, busy }: {
 
   if (remove) {
     const isClient = "name" in remove;
-    const label = isClient ? remove.name : "title" in remove ? remove.title : remove.note;
+    const label = isClient ? labels.get(remove.id) ?? remove.name : "title" in remove ? remove.title : remove.note;
     return <Editor key="delete" title="Move to trash?" submit="Move to trash" danger disabled={busy}
       close={() => form.kind === "delete" ? close() : setRemove(undefined)}
       save={() => save({ command: isClient ? "client-delete" : "delete", ...target(remove) },
@@ -100,7 +100,7 @@ export function Edit({ Editor, form, clients, duplicates, save, close, busy }: {
   if (form.kind === "log") return <Editor {...base} title="Log interaction" submit="Add to timeline"
     dirty={!!note} save={() => save({ command: "log", client: form.client.id, version: form.client.version, note },
       "Added to timeline.", row => ({ command: "delete", ...target(row) }))}>
-    <b>{form.client.name}</b>
+    <b>{labels.get(form.client.id) ?? form.client.name}</b>
     <label>What happened?<textarea rows={5} required maxLength={5000} value={note} onChange={e => setNote(e.target.value)}
       placeholder="Call, message or meeting notes" data-error="Enter a note about this interaction." /></label>
   </Editor>;
@@ -111,7 +111,7 @@ export function Edit({ Editor, form, clients, duplicates, save, close, busy }: {
       dirty={followUp !== d.followUp} disabled={busy || followUp === d.followUp}
       save={() => save({ command: "follow-up", ...target(d), day: followUp },
         followUp ? "Follow-up saved." : "Follow-up cleared.", row => ({ command: "follow-up", ...target(row), day: d.followUp }))}>
-      <p>{d.title} · {d.clientName}</p>{followDate}
+      <p>{d.title} · {labels.get(d.client) ?? d.clientName}</p>{followDate}
       {followUp && <button className="btn dl-clear" type="button" onClick={() => setFollowUp("")}>Clear date</button>}
     </Editor>;
   }
@@ -137,7 +137,7 @@ export function Edit({ Editor, form, clients, duplicates, save, close, busy }: {
     dirty={dirty} disabled={busy || !!deal && !dirty} save={saveDeal}>
     <label>Deal name<input required value={subject} maxLength={200} data-error="Enter a deal name."
       onChange={e => setSubject(e.target.value)} placeholder="Q1 sponsorship" /></label>
-    {deal ? <p>{deal.clientName} · {title(deal.stage)}</p> : <>
+    {deal ? <p>{labels.get(deal.client) ?? deal.clientName} · {title(deal.stage)}</p> : <>
       {clients.length > 60 && <div className="dl-find">
         <label>Find client<input type="search" value={query} placeholder="Search by name"
           onChange={e => { setQuery(e.target.value); setShowAll(false); select(undefined); }} /></label>
@@ -149,8 +149,8 @@ export function Edit({ Editor, form, clients, duplicates, save, close, busy }: {
         <label>Client<select required value={selected?.id ?? ""} data-error="Choose a client."
           onChange={e => select(clients.find(c => c.id === e.target.value))}>
           <option value="">{options.length ? "Choose a client" : "No matching clients"}</option>
-          {shown.map(c => <option value={c.id} key={c.id}>{c.name}
-            {duplicates.has(matchName(c.name)) && " · " + (c.kind || "client") + " · " + c.id.slice(1, 7)}</option>)}
+          {shown.map(c => <option value={c.id} key={c.id}>{labels.get(c.id) ?? c.name}
+            {c.kind && " · " + title(c.kind)}</option>)}
         </select></label>
         <label>Stage<select value={stage} onChange={e => setStage(e.target.value as Stage)}>
           {stages.map(s => <option key={s} value={s}>{title(s)}</option>)}
