@@ -53,8 +53,11 @@ export function decimal(minor: string | bigint, currency: string) {
 
 function units(amount: string, currency: string) {
   const places = scale(currency)
+  amount = amount.trim()
+  if (/^\d+,\d{1,2}$/.test(amount)) amount = amount.replace(',', '.')
+  if (/^\d{1,3}(?:,\d{3})+\.\d+$/.test(amount)) amount = amount.replaceAll(',', '')
   if (typeof amount !== 'string' || !/^\d{1,19}(?:\.\d+)?$/.test(amount))
-    throw new Error('Use a positive amount such as 49.99 and set the direction to in or out.')
+    throw new Error('Enter a positive amount. Type it like 1234.50.')
   const [whole, fraction = ''] = amount.split('.')
   if (fraction.length > places) throw new Error(`Use at most ${places} decimal places for ${currency}.`)
   const minor = BigInt(whole + fraction.padEnd(places, '0'))
@@ -65,7 +68,7 @@ function units(amount: string, currency: string) {
 
 function text(value = '') {
   if (typeof value !== 'string' || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(value))
-    throw new Error('Use plain text for the category, party and note.')
+    throw new Error('Use plain text for the category, name and note.')
   return value.trim()
 }
 

@@ -6,6 +6,11 @@
   "icon": "M20 11V7H5a2 2 0 0 1 0-4h13v4M3 5v14a2 2 0 0 0 2 2h15v-5M21 11h-5a2.5 2.5 0 0 0 0 5h5zM16.5 13.5h.1",
   "reads": [],
   "commands": {
+    "suggestions": {
+      "description": "Suggest the last currency, type and categories for a new entry.",
+      "tool": false, "requiresApproval": false, "readOnly": true,
+      "arguments": {}, "required": []
+    },
     "list": {
       "readOnly": true,
       "description": "List entries in a period, including planned entries. Set trash for deleted entries only.",

@@ -37,7 +37,7 @@ export function message(e: unknown) {
 // The engine has already placed the decimal point. Group digits without rounding.
 export function number(value: string) {
   const [whole, fraction] = value.split(".")
-  return whole.replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (fraction ? "." + fraction : "")
+  return whole.replace(/^-/, "−").replace(/\B(?=(\d{3})+(?!\d))/g, ",") + (fraction ? "." + fraction : "")
 }
 
 type Payment = Pick<Fields, "kind" | "direction" | "amount" | "currency">

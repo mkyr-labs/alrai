@@ -13,7 +13,9 @@ export type Imported = { imported: number, duplicates: number, ids?: string[] }
 export type Exported = { path: string, exported: number }
 type List = { command: 'list', trash?: boolean } & Period
 type Totals = { command: 'totals', by?: Group } & Period
+export type Suggestions = ReturnType<Store['suggestions']>
 export type Input = List | Totals | Write | ({ command: 'preview' } & Csv)
+  | { command: 'suggestions' }
   | { command: 'undoImport', ids: string[] }
   | ({ command: 'propose', change: Write } & Origin) | { command: 'pending' }
   | { command: 'approve', id: string } | { command: 'cancel', id: string }
@@ -124,6 +126,7 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
 }
 
 export function money(home: string, input: List): Entry[]
+export function money(home: string, input: { command: 'suggestions' }): Suggestions
 export function money(home: string, input: Totals): ReturnType<typeof totals>
 export function money(home: string, input: Change): Entry
 export function money(home: string, input: { command: 'preview' } & Csv): Preview | Question
@@ -137,6 +140,7 @@ export function money(home: string, input: { command: 'cancel', id: string }): {
 export function money(home: string, input: Input) {
   check(input)
   const today = localDay(now(home))
+  if (input.command === 'suggestions') return readLedger(home, today, store => store?.suggestions())
   if (input.command === 'list' || input.command === 'totals') {
     const range = period(input, today)
     const rows = readLedger(home, today, store => store?.list(range, input.command === 'list' && input.trash) ?? [])

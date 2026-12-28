@@ -1,26 +1,41 @@
 import { useEffect, useState } from "react"
 import { localDay } from "@alrai/kit/day"
-import type { Entry, Exported, Group, Imported, Period, Total } from "../index"
+import type { Entry, Exported, Group, Imported, Period, Suggestions, Total } from "../index"
 import { Edit, editable } from "./Edit"
 import { Import } from "./Import"
 import { Dates, Ledger, Totals } from "./Views"
 import { Mark, message, type ScreenProps } from "./shared"
 import "./money.css"
 
-const tabs = ["Ledger", "Totals", "Import CSV"] as const
+const tabs = ["Entries", "Totals", "Import CSV"] as const
 type Tab = typeof tabs[number]
 type Args = Record<string, unknown>
 const target = (item: Entry) => ({ id: item.id, version: item.version })
+const periodKey = "alrai-money-period"
+
+function initialPeriod(today: string): Period {
+  const saved = localStorage.getItem(periodKey)
+  if (saved === "all") return {}
+  if (saved === "soFar") return { soFar: true }
+  if (saved && /^\d{4}$/.test(saved)) return { year: saved }
+  if (saved && /^\d{4}-\d{2}$/.test(saved)) return { month: saved }
+  if (saved && /^\d{4}-\d\d-\d\d,\d{4}-\d\d-\d\d$/.test(saved)) {
+    const [from, to] = saved.split(",")
+    return { from, to }
+  }
+  return { month: today.slice(0, 7) }
+}
 
 export default function Money({ run, refresh, setNotice, busy, change, Editor, at }: ScreenProps) {
   const today = localDay(at)
-  const [tab, select] = useState<Tab>("Ledger")
-  const [period, setPeriod] = useState<Period>({})
+  const [tab, select] = useState<Tab>("Entries")
+  const [period, setPeriod] = useState(() => initialPeriod(today))
   const [trash, setTrash] = useState(false)
   const [group, setGroup] = useState<Group>()
   const [entries, setEntries] = useState<Entry[]>([])
   const [totals, setTotals] = useState<Total[]>([])
   const [edit, setEdit] = useState<Entry | "new">()
+  const [defaults, setDefaults] = useState<Suggestions>()
   const [exporting, setExporting] = useState<Period>()
   const [file, setFile] = useState<Exported>()
   const [error, fail] = useState("")
@@ -29,11 +44,24 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
   const [ledgerKey, resetFilters] = useState(0)
   const reload = () => update(n => n + 1)
 
+  function choosePeriod(next: Period) {
+    setPeriod(next)
+    if (next.from && next.to && next.from > next.to) return
+    localStorage.setItem(periodKey, next.month ?? next.year ??
+      (next.soFar ? "soFar" : next.from ? next.from + "," + next.to : "all"))
+  }
+  async function add() {
+    try {
+      setDefaults(await run("suggestions") as Suggestions)
+      setEdit("new")
+    } catch (e) { setNotice(message(e)) }
+  }
+
   useEffect(() => {
     if (busy || tab === "Import CSV") return
     let current = true
     fail("")
-    const ledger = tab === "Ledger"
+    const ledger = tab === "Entries"
     const args = ledger ? { ...period, trash } : group ? { ...period, by: group } : period
     run(ledger ? "list" : "totals", args).then(data => {
       if (!current) return
@@ -56,12 +84,9 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
       setLoading(next !== "Import CSV")
     }
   }
-  function showLedger() {
-    navigate("Ledger")
+  function showAll() {
     resetFilters(n => n + 1)
-    setPeriod({})
-    setTrash(false)
-    reload()
+    choosePeriod({})
   }
   function undo(command: string, args: Args) {
     return async () => {
@@ -77,7 +102,8 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
     await refresh()
     setEdit(undefined)
     if (command === "add") {
-      showLedger()
+      setTrash(false)
+      reload()
       setNotice("Entry added.", undo("delete", target(saved)))
     } else if (command === "edit" && edit && edit !== "new") {
       reload()
@@ -95,12 +121,11 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
     }
   }
   function imported({ imported, ids }: Imported) {
-    showLedger()
+    navigate("Entries")
     setNotice(imported === 1 ? "1 entry imported." : imported + " entries imported.",
       ids?.length ? undo("undoImport", { ids }) : undefined)
   }
-  const dates = <Dates period={period} today={today} select={setPeriod} />
-  const currencies = new Set(entries.map(row => row.currency))
+  const dates = <Dates period={period} today={today} select={choosePeriod} />
   return <section className={"card money" + (trash ? " money-trash" : "")}>
     <header>
       <h1>Money</h1>
@@ -108,7 +133,7 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
         <button key={name} disabled={busy} aria-pressed={tab === name} onClick={() => navigate(name)}>{name}</button>)}</div>
       {tab !== "Import CSV" && <div className="money-actions">
         <button disabled={busy} className="btn" onClick={() => setExporting(period)}><Mark name="download" />Export CSV</button>
-        <button disabled={busy} className="btn primary" onClick={() => setEdit("new")}>+ New entry</button>
+        <button disabled={busy} className="btn primary" onClick={add}>+ New entry</button>
       </div>}
     </header>
     {file && <div className="money-info"><span>Saved {file.exported} {file.exported === 1 ? "entry" : "entries"} to {file.path}</span>
@@ -116,11 +141,12 @@ export default function Money({ run, refresh, setNotice, busy, change, Editor, a
     {error && <div className="money-warning" role="alert">{error}
       <button className="btn" onClick={reload}>Try again</button></div>}
     {loading ? <div className="empty" role="status">Opening {tab.toLowerCase()}…</div>
-      : tab === "Ledger" ? <Ledger key={ledgerKey} rows={entries} dates={dates} period={period} trash={trash} busy={busy}
-        toggleTrash={() => { setTrash(!trash); setLoading(true) }} open={setEdit} restore={restore} reset={showLedger} />
+      : tab === "Entries" ? <Ledger key={ledgerKey} rows={entries} dates={dates} period={period} trash={trash} busy={busy}
+        add={add} upload={() => navigate("Import CSV")}
+        toggleTrash={() => { setTrash(!trash); setLoading(true) }} open={setEdit} restore={restore} reset={showAll} />
       : tab === "Totals" ? <Totals rows={totals} group={group} select={setGroup} dates={dates} />
       : <Import run={run} change={change} busy={busy} finish={imported} />}
-    {edit && <Edit item={edit === "new" ? undefined : edit} currency={currencies.size === 1 ? entries[0].currency : ""}
+    {edit && <Edit item={edit === "new" ? undefined : edit} defaults={defaults}
       day={today} rows={entries} save={save} close={() => setEdit(undefined)} Editor={Editor} busy={busy} />}
     {exporting && <Editor title="Export CSV" submit="Export CSV" disabled={busy} close={() => setExporting(undefined)}
       save={async () => {

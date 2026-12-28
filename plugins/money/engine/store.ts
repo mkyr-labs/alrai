@@ -64,6 +64,22 @@ export class Store {
       .map(row => ({ ...entry(row), source: row.source as string | null }))
   }
 
+  suggestions() {
+    const rows = this.db.prepare(`SELECT currency,direction,kind,party,category,source
+      FROM entries WHERE trashed=0 ORDER BY rowid DESC`).all() as unknown as
+      (Pick<Fields, 'currency' | 'direction' | 'kind' | 'party' | 'category'> & { source: string | null })[]
+    const last = rows.find(row => !row.source) ?? rows[0]
+    if (!last) return
+    const { currency, direction, kind } = last
+    const payees = new Map<string, string>()
+    const categories = new Set<string>()
+    for (const { party, category } of rows) {
+      if (party && !payees.get(party)) payees.set(party, category)
+      if (category) categories.add(category)
+    }
+    return { currency, direction, kind, payees: [...payees], categories: [...categories] }
+  }
+
   preview(change: Change) {
     if (change.command === 'add') return { after: fields(change, this.today) }
     const row = this.db.prepare(`SELECT ${columns} FROM entries WHERE id=? AND version=? AND trashed=?`)

@@ -3,32 +3,42 @@ import type { Entry, Group, Period, Total } from "../index"
 import { Amount, dayLabel, kindName, Mark, number, Rows } from "./shared"
 
 export function Dates({ period, today, select }: { period: Period, today: string, select(value: Period): void }) {
+  const [draft, setDraft] = useState(period)
+  function choose(next: Period) {
+    setDraft(next)
+    if (next.year !== undefined && !/^[1-9]\d{3}$/.test(next.year)) return
+    if (next.from !== undefined && (!/^[1-9]\d{3}-/.test(next.from) || !/^[1-9]\d{3}-/.test(next.to ?? ""))) return
+    select(next)
+  }
   const mode = period.month !== undefined ? "month" : period.year !== undefined ? "year" :
     period.soFar ? "soFar" : period.from !== undefined ? "range" : "all"
   const first = today.slice(0, 7)
   return <>
     <select aria-label="Period" value={mode} onChange={e => {
       const mode = e.target.value
-      select(mode === "month" ? { month: first } : mode === "year" ? { year: today.slice(0, 4) } :
+      choose(mode === "month" ? { month: first } : mode === "year" ? { year: today.slice(0, 4) } :
         mode === "soFar" ? { soFar: true } : mode === "range" ? { from: first + "-01", to: today } : {})
     }}>
-      <option value="all">All dates</option><option value="soFar">Month to date</option>
+      <option value="all">All dates</option><option value="soFar">This month so far</option>
       <option value="month">Month</option><option value="year">Year</option><option value="range">Date range</option>
     </select>
     {mode === "month" && <input type="month" aria-label="Month" min="1000-01" max="9999-12" value={period.month}
-      onChange={e => e.target.value && select({ month: e.target.value })} />}
-    {mode === "year" && <input type="number" aria-label="Year" min="1000" max="9999" value={period.year}
-      onChange={e => select({ year: e.target.value })} />}
+      onChange={e => e.target.validity.valid && e.target.value && choose({ month: e.target.value })} />}
+    {mode === "year" && <input type="number" aria-label="Year" required min="1000" max="9999" value={draft.year}
+      onBlur={() => setDraft(period)} onChange={e => choose({ year: e.target.value })} />}
     {mode === "range" && <>
-      <input type="date" aria-label="From" value={period.from} onChange={e => select({ ...period, from: e.target.value })} />
+      <input type="date" aria-label="From" required min="1000-01-01" max="9999-12-31" value={draft.from}
+        onBlur={() => setDraft(period)} onChange={e => choose({ ...draft, from: e.target.value })} />
       <span>to</span>
-      <input type="date" aria-label="Through" value={period.to} onChange={e => select({ ...period, to: e.target.value })} />
+      <input type="date" aria-label="Through" required min="1000-01-01" max="9999-12-31" value={draft.to}
+        onBlur={() => setDraft(period)} onChange={e => choose({ ...draft, to: e.target.value })} />
     </>}
   </>
 }
 
-export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, reset, period }: {
+export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, reset, period, add, upload }: {
   rows: Entry[], dates: ReactNode, trash: boolean, toggleTrash(): void, busy: boolean,
+  add(): void, upload(): void,
   open(item: Entry): void, restore(item: Entry): void, reset(): void, period: Period
 }) {
   const [query, search] = useState("")
@@ -41,7 +51,7 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
   const active = [kind, status, currency].filter(Boolean).length
   const items = useMemo(() => rows.filter(row => (!kind || row.kind === kind) && (!status || row.status === status) &&
     (!currency || currency === row.currency) && (!text ||
-      [row.party, row.category, row.note, row.amount, row.currency].join(" ").toLowerCase().includes(text))), [rows, kind, status, currency, text])
+      [row.party, row.category, row.note, row.amount, number(row.amount), row.currency].join(" ").toLowerCase().includes(text))), [rows, kind, status, currency, text])
   function clear() { search(""); pickKind(""); pickStatus(""); pickCurrency("") }
   const limited = text || active || Object.keys(period).length > 0
   return <>
@@ -71,13 +81,16 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
     {trash && <p className="money-info">Trash · These entries are excluded from totals and exports.</p>}
     {!items.length ? <div className="empty">
       <Mark name={trash ? "trash" : "ledger"} />
-      <strong>{limited ? "No matching entries" : trash ? "Trash is empty" : "Your ledger is empty"}</strong>
-      {limited ? <button className="btn" onClick={() => { clear(); reset() }}>Show all dates and entries</button>
-        : trash ? "Deleted entries will appear here." : "Add a new entry or import a bank CSV to get started."}
+      <strong>{text || active ? "No matching entries" : trash ? "Trash is empty" : limited ? "No entries for this period" : "No entries yet"}</strong>
+      {!trash && !text && !active && <div className="money-start">
+        <button className="btn primary" disabled={busy} onClick={add}>+ New entry</button>
+        <button className="btn" disabled={busy} onClick={upload}><Mark name="upload" />Import CSV</button>
+      </div>}
+      {limited && <button className="btn" onClick={() => { clear(); reset() }}>Show all dates and entries</button>}
     </div> : <>
       <div className="money-grid money-head"><span>Date</span><span>Details</span><span>Category</span>
         <span>Amount</span><span /></div>
-      <Rows key={[query, kind, currency, status, JSON.stringify(period)].join("/")} items={items} height={64} label="Ledger entries"
+      <Rows key={[query, kind, currency, status, JSON.stringify(period)].join("/")} items={items} height={64} label="Entries"
         render={item => <button className="money-grid money-row" disabled={busy} onClick={() => trash ? restore(item) : open(item)}
           title={[item.party, item.category, item.note, trash ? "Restore entry" : "Edit entry"].filter(Boolean).join(" · ")}>
           <time dateTime={item.day}>{dayLabel(item.day)}</time>
@@ -103,12 +116,18 @@ export function Ledger({ rows, dates, trash, toggleTrash, open, restore, busy, r
 export function Totals({ rows, group, select, dates }: {
   rows: Total[], group?: Group, select(group?: Group): void, dates: ReactNode
 }) {
+  const sorted = useMemo(() => {
+    if (group !== "category") return rows
+    const magnitude = (value: bigint) => value < 0n ? -value : value
+    const size = (row: Total) => magnitude(BigInt(row.incomeMinor)) + magnitude(BigInt(row.spendingMinor))
+    return [...rows].sort((a, b) => a.currency.localeCompare(b.currency) || (size(a) === size(b) ? 0 : size(a) > size(b) ? -1 : 1))
+  }, [rows, group])
   return <>
     <div className="money-toolbar">{dates}
       <div className="tabs" aria-label="Group totals">
         {([undefined, "category", "party"] as const).map(by =>
           <button key={by ?? "all"} aria-pressed={group === by} onClick={() => select(by)}>
-            {by === "category" ? "Category" : by === "party" ? "Party" : "Overview"}
+            {by === "category" ? "Category" : by === "party" ? "Paid to / from" : "Overview"}
           </button>)}
       </div>
     </div>
@@ -116,16 +135,16 @@ export function Totals({ rows, group, select, dates }: {
       Planned entries and transfers stay out of totals.
     </div> : <>
       <div className="money-total-grid money-head">
-        <span>{group === "category" ? "Category" : group === "party" ? "Party" : "Currency"}</span>
-        <span>Income</span><span>Spending</span><span>Net</span>
+        <span>{group === "category" ? "Category" : group === "party" ? "Paid to / from" : "Currency"}</span>
+        <span>Income</span><span>Spending</span><span>Left over</span>
       </div>
-      <Rows key={group ?? "all"} label="Totals by currency" items={rows} height={group ? 60 : 78} render={row =>
+      <Rows key={group ?? "all"} label="Totals by currency" items={sorted} height={group ? 60 : 78} render={row =>
         <div className={"money-total-grid money-row" + (group ? "" : " money-summary")}>
           <span className="money-name"><b title={group && row[group]}>{group ? row[group] ||
-            (group === "party" ? "No party" : "No category") : row.currency}</b>{group && <small>{row.currency}</small>}</span>
-          <span title={row.income + " " + row.currency}>{number(row.income)}</span>
-          <span title={row.spending + " " + row.currency}>{number(row.spending)}</span>
-          <b title={row.net + " " + row.currency}>{number(row.net)}</b>
+            (group === "party" ? "No name" : "No category") : row.currency}</b>{group && <small>{row.currency}</small>}</span>
+          <span title={number(row.income) + " " + row.currency}>{number(row.income)}</span>
+          <span title={number(row.spending) + " " + row.currency}>{number(row.spending)}</span>
+          <b title={number(row.net) + " " + row.currency}>{number(row.net)}</b>
         </div>} />
       <div className="money-count">Completed entries only. Refunds reduce income or spending. Transfers are excluded.</div>
     </>}
