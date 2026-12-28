@@ -38,6 +38,10 @@ function label(value: string, field: string, limit = 50) {
   return value.trim()
 }
 
+function cleanTag(value: string) {
+  return value.trim().replace(/^[#\s]+/, '')
+}
+
 function format(value: Format) {
   if (!['post', 'short-video', 'long-video', 'thread'].includes(value))
     throw new Error('Choose a format from post, short-video, long-video or thread.')
@@ -88,7 +92,7 @@ export function list(input: List, store?: Store) {
   if (input.command === 'trash') return rows
   if (input.command === 'ideas') {
     if (input.tag === undefined) return rows
-    const tag = label(input.tag, 'tag').toLowerCase()
+    const tag = cleanTag(label(input.tag, 'tag')).toLowerCase()
     return rows.filter(p => p.tag.toLowerCase() === tag)
   }
   const { stage, platform } = input
@@ -132,15 +136,18 @@ class Store {
       ? this.db.prepare('SELECT * FROM pieces WHERE deletedAt IS NOT NULL ORDER BY deletedAt DESC').all()
       : this.db.prepare("SELECT * FROM pieces WHERE deletedAt IS NULL AND (stage='idea')=? ORDER BY rowid DESC")
         .all(Number(command === 'ideas'))
-    return rows.map(row => ({ ...row, platform: row.platform ? this.platform(String(row.platform)) : null }) as Piece)
+    return rows.map(row => this.normalize(row as Piece))
+  }
+
+  private normalize(piece: Piece): Piece {
+    return { ...piece, tag: cleanTag(piece.tag), platform: piece.platform ? this.platform(piece.platform) : null }
   }
 
   get(key: string, deleted = false) {
     if (typeof key !== 'string' || !key) throw new Error(missing)
     const item = this.db.prepare('SELECT * FROM pieces WHERE id=?').get(key) as Piece | undefined
     if (!item || !!item.deletedAt !== deleted) throw new Error(deleted ? 'That item is not in the trash.' : missing)
-    if (item.platform) item.platform = this.platform(item.platform)
-    return item
+    return this.normalize(item)
   }
 
   script(piece: Piece): Script {
@@ -176,7 +183,7 @@ class Store {
   private preview(change: Change) {
     if (change.command === 'idea') {
       const title = label(change.title, 'title', 200)
-      const tag = change.tag === undefined ? '' : label(change.tag, 'tag')
+      const tag = change.tag === undefined ? '' : cleanTag(label(change.tag, 'tag'))
       const after: Piece = { id: id('c').slice(0, 13), version: 1, title, tag, stage: 'idea',
         format: null, platform: null, plannedDay: null, postedDay: null, link: null, scriptPath: null, deletedAt: null }
       return { change, after }
@@ -214,7 +221,7 @@ class Store {
         if (before.stage === 'idea' && (change.format !== undefined || change.platform !== undefined))
           throw new Error('Develop this idea first to choose a format and platform.')
         if (change.title !== undefined) after.title = label(change.title, 'title', 200)
-        if (change.tag !== undefined) after.tag = change.tag === '' ? '' : label(change.tag, 'tag')
+        if (change.tag !== undefined) after.tag = change.tag === '' ? '' : cleanTag(label(change.tag, 'tag'))
         if (change.format !== undefined) after.format = format(change.format)
         if (change.platform !== undefined) after.platform = this.platform(change.platform)
         if (after.title === before.title && after.tag === before.tag && after.format === before.format && after.platform === before.platform)
