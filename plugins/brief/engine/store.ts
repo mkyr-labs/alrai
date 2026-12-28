@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
+import { displayDate, displayTime } from '@alrai/kit/day'
 import { memoryDigest } from '@alrai/memory'
 import { labels, type Section } from '../sections.ts'
 import { hash, makePage, pageLinks, refreshLearned, updateToday, type SavedLine } from './page.ts'
@@ -216,15 +217,29 @@ export function prepare(db: DatabaseSync, at: string, change: Change): Proposal 
   return { command: 'configure', version: current.version, time, sections: sections as Section[] }
 }
 
+function summarize(current: Settings, next: Proposal) {
+  if (next.command === 'today') return `Save today's brief (${displayDate(next.day, next.day)})`
+  const changes = []
+  if (current.time !== next.time) changes.push(`Brief time ${displayTime(current.time)} → ${displayTime(next.time)}`)
+  const common = (s: Section) => current.sections.includes(s) && next.sections.includes(s)
+  const added = next.sections.filter(s => !common(s))
+  const removed = current.sections.filter(s => !common(s))
+  const names = (sections: Section[]) => sections.map(key => labels[key]).join(', ')
+  if (current.sections.filter(common).join() !== next.sections.filter(common).join())
+    changes.push('Sections in order · ' + names(next.sections))
+  else if (added.length) changes.push('Include ' + names(added))
+  if (removed.length) changes.push('Leave out ' + names(removed))
+  if (!changes.length) throw new Error('Your Daily brief already uses these settings.')
+  return changes.join(' · ')
+}
+
 export function propose(db: DatabaseSync, home: string, proposal: Proposal, session = '', turn = '') {
   if (proposal.command === 'today' && existsSync(pathFor(home, proposal.day)))
     throw new Error("Today's brief is already saved. Use show.")
   const body = JSON.stringify(proposal)
   const existing = db.prepare('SELECT id, summary FROM requests WHERE proposal=?').get(body) as Request | undefined
   if (existing) return { ...existing, reused: true }
-  const describe = (s: Settings) => s.time + ' · ' + s.sections.map(section => labels[section]).join(', ')
-  const summary = proposal.command === 'today' ? `Save the Daily brief for ${proposal.day}`
-    : `${describe(settings(db))} → ${describe(proposal)}`
+  const summary = summarize(settings(db), proposal)
   const key = id('b')
   db.prepare('INSERT INTO requests(id,summary,proposal,session,turn) VALUES (?,?,?,?,?)').run(key, summary, body, session, turn)
   return { id: key, summary, reused: false }
