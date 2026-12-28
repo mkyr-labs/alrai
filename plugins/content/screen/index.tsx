@@ -8,6 +8,7 @@ import { Filter, formats, Icon, More, Overdue, stages, useRead, type Action, typ
 import "./content.css";
 
 type View = "Ideas" | "Pipeline" | "Calendar" | "Trash";
+const listItems = ".cs-tile, .cs-slot, .cs-line:not(.caption)";
 const saved = {
   idea: "Idea saved.", develop: "Piece started.", edit: "Changes saved.", schedule: "Schedule saved.",
   posted: "Posting details saved.", delete: "Moved to trash.", restore: "Restored.", stage: "Moved to ready.",
@@ -19,7 +20,10 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
   useLayoutEffect(() => setView(view), [view, setView]);
   const [selected, focus] = useState("");
   const [action, open] = useState<Action>();
+  const screen = useRef<HTMLElement>(null);
+  const listIndex = useRef(0);
   const opener = useRef<HTMLButtonElement | null>(null);
+  const firstPressOutside = useRef(false);
   const nextStep = useRef<Piece | null>(null);
   useLayoutEffect(() => {
     if (!action) {
@@ -43,6 +47,19 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
   const command = ideas ? "ideas" : trash ? "trash" : "pieces";
   const refreshKey = at + "/" + revision;
   const { data: rows, status } = useRead<Piece[]>(run, command, {}, refreshKey);
+  // The card ref handles a move to a visible stage. After deletion or a move
+  // beyond Show more, use the next visible item in the same keyboard order.
+  useLayoutEffect(() => {
+    const target = nextStep.current;
+    if (action || busy || selected || !target || !rows || !screen.current) return;
+    const current = rows.find(p => p.id === target.id);
+    if (target.deletedAt ? !!current : current?.version !== target.version) return;
+    nextStep.current = null;
+    const items = screen.current.querySelectorAll<HTMLElement>(listItems);
+    const row = items[Math.min(listIndex.current, items.length - 1)];
+    const button = row instanceof HTMLButtonElement ? row : row?.querySelector("button");
+    (button ?? screen.current.querySelector<HTMLElement>(".empty button, .cs-day:enabled, .cs-search input"))?.focus();
+  }, [action, busy, selected, rows]);
   const item = selected && rows?.find(p => p.id === selected);
   const options = useMemo(() => {
     const values = new Map<string, string>();
@@ -106,8 +123,7 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
     });
     if (input.command === "idea") navigate("Ideas");
     if (input.command === "develop" || input.command === "copy") { navigate("Pipeline"); focus(result.id); }
-    if (result.format && !result.deletedAt && (selected || input.command === "develop" || input.command === "copy"))
-      nextStep.current = result;
+    if (input.command === "delete" || (result.format && action?.kind !== "plan")) nextStep.current = result;
     if (input.command === "delete") focus("");
     if (input.command === "edit" && !ideas) { search(""); setFilter(""); }
     if (input.command === "schedule" && active && active !== result.platform) setFilter("");
@@ -120,11 +136,20 @@ export default function ContentStudio({ run, at, refresh, setNotice, setView, bu
       ? () => quick({ command: "restore", id: result.id, version: result.version }, "Restored.") : undefined);
   }
   const back = () => focus("");
-  return <section className="card cs-root" onClickCapture={event => {
-    if (!action) opener.current = (event.target as Element).closest("button");
+  return <section className="card cs-root" ref={screen} onClickCapture={event => {
+    if (action && firstPressOutside.current && event.detail === 2) {
+      event.preventDefault();
+      event.stopPropagation();
+    } else if (!action) {
+      const target = event.target as Element;
+      opener.current = target.closest("button");
+      const row = target.closest(listItems);
+      if (row) listIndex.current = Array.from(event.currentTarget.querySelectorAll(listItems)).indexOf(row);
+    }
   }} onMouseDownCapture={event => {
-    // The second press on an opener lands on the new dialog's backdrop.
-    if (event.detail === 2 && event.target instanceof HTMLDialogElement) event.preventDefault();
+    // A second press on the opener can land on a label or button inside the new dialog.
+    if (event.detail === 1) firstPressOutside.current = !action;
+    if (action && firstPressOutside.current && event.detail === 2) event.preventDefault();
   }}>
     <header>
       <h1>Content Studio</h1>
