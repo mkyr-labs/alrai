@@ -359,9 +359,12 @@ export function ground(item: Observation, input: Source) {
     const priced = item.kind === 'rate' && item.amount ? statements(item.quote)
       .filter(s => numbers(s.source).some(n => n.amount === item.amount && !n.unit)) : []
     const clause = withoutParty(priced.length === 1 ? priced[0]!.source : item.quote, item.person)
-    const nextYear = item.kind === 'rate' && start && Number(start.slice(0, 4)) === new Date(at).getFullYear() + 1 &&
-      !/\b\d{4}\b/.test(clause) && period(clause, at)?.from === new Date(at).getFullYear() + start.slice(4) &&
-      period(clause, at)!.from < localDay(at)
+    // A proposed date in the next year can refer to a month that
+    // has already passed this year. Require the exact month and day.
+    const year = new Date(at).getFullYear()
+    const thisYear = start?.startsWith(String(year + 1)) && year + start.slice(4)
+    const nextYear = item.kind === 'rate' && thisYear && thisYear < localDay(at) &&
+      !/\b\d{4}\b/.test(clause) && period(clause, at)?.from === thisYear
     if (start && !nextYear && !supportedDay(start, clause, at) && !supportedDay(start, withoutParty(message, item.person), at)) item.validFrom = ''
     // A provider can label a future price with today's date. Recover
     // an explicit effective day from this price's own clause only.

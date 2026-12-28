@@ -4276,9 +4276,12 @@ replay('Lucía receipt labels and corrections', 9, async (t, check) => {
   const card = memory.suggestions()[0]
   check('3/34 verified total and main unit', card?.afterText.includes('120 EUR (your usual currency)') === true &&
     jon()[0]?.amount === '12000' && localDay(jon()[0]!.validFrom) === oct(26), card?.afterText)
-  for (const q of ["Jon paid three days ago so the 26th, and it's 2 x 60 = 120 total", 'the Jon one, same payment, only the date was wrong']) {
-    const reply = await send(oct(29), q, k => [fact(q, '120', 'Jon', 'income', oct(26), { ...units, total: '120',
-      action: 'correction', replaces: k.find(f => f.text.includes('Jon'))?.id })], { type: 'correction', operation: 'income' })
+  for (const [q, action, when] of [
+    ["Jon paid three days ago so the 26th, and it's 2 x 60 = 120 total", 'repeat', 'three days ago'],
+    ['the Jon one, same payment, only the date was wrong', 'correction', '']
+  ] as const) {
+    const reply = await send(oct(29), q, k => [fact(q, '120', 'Jon', 'income', when, { ...units, total: '120',
+      currency: 'EUR', action, replaces: k.find(f => f.text.includes('Jon'))?.id })], { type: 'correction', operation: 'income' })
     check('38/39 ' + q, !reply.answer.includes('?') && jon().length === 1 && jon()[0]?.currency === 'EUR' &&
       localDay(jon()[0]!.validFrom) === oct(26) && memory.suggestions().length === 1, reply.answer)
   }

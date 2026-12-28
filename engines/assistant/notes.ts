@@ -1,6 +1,6 @@
 import type { Provider } from '@alrai/ai'
 import { localDay, mapPath } from '@alrai/kit'
-import { addedDay, continuesReceipt, dayReply, display, ground, hasSchedule, itemWords, markUsualCurrency, measureText, minor, needsDirection, period, quoted, quotedCurrency, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
+import { addedDay, continuesReceipt, currencies, dayReply, display, ground, hasSchedule, itemWords, markUsualCurrency, measureText, minor, needsDirection, period, quoted, quotedCurrency, statedAmount, type Context, type Notes, type Observation, type Query } from '@alrai/memory'
 
 const string = { type: 'string' }
 const choice = (...values: string[]) => ({ ...string, enum: values })
@@ -266,7 +266,8 @@ export function parseNotes(data: Partial<Query> & {
   // An echoed correction with no new evidence cannot move a receipt.
   if (ready && picked && correction && chosen === ready.id && ready.kind === 'payment' && ready.amount &&
       ready.amount === minor(line(picked.amount)) && ready.person && quoted(message, ready.person) &&
-      !/\d/.test(message) && !picked.currency && !period(message, input.at, true) &&
+      data.facts.length === 1 && (!picked.currency || picked.currency === ready.currency) &&
+      !/\d/.test(message) && !currencies(message).length && !period(message, input.at, true) &&
       input.recent.at(-1)?.user && statedAmount(input.recent.at(-1)!.user, line(picked.amount))) return notes
   // The answer supplies direction only. Never copy a different amount,
   // person or date over the original event, or classify a lookup as an answer.
