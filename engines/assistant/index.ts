@@ -157,7 +157,7 @@ export async function chat(memory: Memory, message: string, session?: string, pr
   if (statement) answer = 'Understood.'
   else if (lookup) {
     const clarification = prepareQuery(lookup, facts, recent, at)
-    const result = clarification ? undefined : answerFromMemory(lookup, versions, at, message, currency, pages)
+    const result = clarification ? undefined : answerFromMemory(lookup, versions, at, message, currency, pages, memory.openPayments())
     lookupIds = result?.ids
     answer = clarification ?? result?.answer ?? financeNotice
     const known = new Set(context.facts.map(f => f.id))

@@ -34,6 +34,8 @@ interface Source {
   oneParty?: boolean
   singleFact: boolean
   sale?: boolean
+  unitPrice: string
+  total: string
   quantity: string
   price: string
   returned: boolean
@@ -63,6 +65,44 @@ export function statedAmount(text: string, label: string) {
   }
   if (amounts.length === 1 && count && !label && currencies(text).length === 1) return count.raw
   if (label && amounts.some(v => v.amount === minor(label))) return label
+}
+
+// The provider assigns number roles. Require independent evidence for
+// each one, even when the count and price happen to be equal.
+function saleAmount(order: string, amount: string, input: Source) {
+  const values = numbers(order)
+  const money = values.filter(v => !v.unit && v.amount)
+  const count = quantityIn(order, input.quantity)
+  if (input.quantity && !count) return
+  const index = count ? money.findIndex(n => n.amount === count + '00') : -1
+  if (index >= 0) money.splice(index, 1)
+  if (!money.some(n => n.amount === amount)) return
+  if (input.total && !input.unitPrice) return amount
+  // Older providers used quantity + amount for units, or amount alone
+  // for a package. A third figure is evidence only if the maths checks.
+  if (!count) {
+    if (input.unitPrice) return
+    const stated = statedAmount(order, '')
+    return stated && money.length === 3 && money.slice(1).some(n => n.amount === amount) ? minor(stated) : amount
+  }
+  const price = input.unitPrice ? minor(input.unitPrice) : money[0]?.amount
+  if (!price || !money.some(v => v.amount === price)) return
+  const product = BigInt(count) * BigInt(price)
+  const discounts = values.filter(v => v.unit === '%')
+  const discount = discounts[0]?.amount
+  if (discounts.length > 1 || discounts.length && !discount) return
+  const net = product * (10000n - BigInt(discount ?? 0))
+  if (input.total) {
+    if (price === amount && money.filter(n => n.amount === amount).length < 2) return
+    return BigInt(amount) * 10000n === net ? amount : undefined
+  }
+  if (input.unitPrice) return discount ? undefined : String(product)
+  if (money.length === 2) {
+    const total = money[1]!.amount!
+    return BigInt(total) * 10000n === net ? total : undefined
+  }
+  if (money.length !== 1 || discount || small.slice(1).some(w => quoted(order.slice(money[0]!.index), w))) return
+  return String(product)
 }
 
 // An incomplete transfer is evidence only for the same item. A receipt
@@ -130,6 +170,7 @@ export function ground(item: Observation, input: Source) {
   if (!quoted(message, item.quote)) return
   let transfer = item.action === 'add' ? undefined : context.facts.find(f => f.flow &&
     (item.replaces ? f.id === item.replaces : input.correction && f.text === item.oldLine))
+  if (item.kind === 'payment' && input.correction && item.replaces && !transfer) return
   if (item.kind === 'payment' && item.amount && (!transfer || transfer.kind === 'event')) transfer = openReceipt(item, input)
   if (transfer && item.kind === 'detail' && (item.amount || item.action === 'remove')) {
     item.kind = 'payment'
@@ -143,8 +184,9 @@ export function ground(item: Observation, input: Source) {
       return { ...item, about: transfer.about, key: transfer.key, replaces: transfer.id,
         person: transfer.person, text: item.quote, amount: null, currency: null, flow: null, validFrom: '', validUntil: '' }
     }
-    if (input.correction && !transfer && item.action !== 'none') return
-    if (transfer && (item.flow !== transfer.flow || otherParty)) transfer = undefined
+    if (transfer && (item.flow !== transfer.flow || !input.correction && otherParty)) transfer = undefined
+    if (input.correction && otherParty && !quoted(message, item.person ?? '')) return
+    if (input.correction && !transfer) return
   }
   // Resolve the short name on a labelled repeat before reading it as
   // a calendar word. Require one known payer for this flow and amount.
@@ -157,7 +199,7 @@ export function ground(item: Observation, input: Source) {
   // A change can have a second clause. Keep the source together when the
   // extraction cites only part of it and omits the very amount it reports.
   if (input.singleFact && amount && original.some(n => n.amount === amount) && !numbers(item.quote).some(n => n.amount === amount) &&
-      (item.kind === 'person' || item.kind === 'ending' || transfer && item.action === 'change') &&
+      (input.sale || item.kind === 'person' || item.kind === 'ending' || transfer && item.action === 'change') &&
       message.length <= 360 && !/[\r\n]/.test(message)) {
     item.text = item.quote = message
   }
@@ -186,6 +228,7 @@ export function ground(item: Observation, input: Source) {
     if (amounts.length === 1) value = amounts[0]!.amount
   }
   item.amount = value && evidence.some(n => n.amount === value && (!n.unit || item.kind === 'percent' && n.unit === '%')) ? value : null
+  if (input.sale && (!isPayment || !item.amount)) return
   // A quantity and unit price describe sales, not a payment amount.
   // Keep the member's words even for older labels that called this income.
   const rate = input.price && context.facts.find(f => f.id === input.price && f.kind === 'rate' && f.amount)
@@ -206,9 +249,15 @@ export function ground(item: Observation, input: Source) {
     item.text = item.quote
     monetary = false
   }
+  const payerChange = input.correction && transfer?.kind === 'payment' && transfer.person && item.person &&
+    !quoted(transfer.person, item.person) && quoted(message, item.person)
+  if (payerChange && transfer && !evidence.length) item.amount = transfer.amount
   const unitChange = transfer && input.correction && item.currency && (item.currency !== transfer.currency || item.when) &&
     item.amount === transfer.amount && (!item.when || !quoted(message, item.when) || period(item.when, at, true)?.from === localDay(transfer.validFrom))
-  if (isPayment && item.currency && transfer?.currency && item.currency !== transfer.currency && !unitChange) transfer = undefined
+  if (isPayment && item.currency && transfer?.currency && item.currency !== transfer.currency && !unitChange) {
+    if (input.correction) return
+    transfer = undefined
+  }
   const dateOnly = isPayment && input.correction && item.when && transfer &&
     !item.amount && !supplied.length && (!value || value === transfer.amount) ? transfer : undefined
   if (dateOnly) item.amount = dateOnly.amount
@@ -306,7 +355,7 @@ export function ground(item: Observation, input: Source) {
   const shortName = transfer?.kind === 'event' && transfer.person
   if (shortName && aliases.size === 2 &&
       [...aliases].some(name => words(name).startsWith(words(shortName) + ' '))) aliases.delete(shortName)
-  item.person = aliases.size === 1 ? [...aliases][0]! : person && quoted(sourceName, person) ? person : prior?.person ?? null
+  item.person = payerChange ? person : aliases.size === 1 ? [...aliases][0]! : person && quoted(sourceName, person) ? person : prior?.person ?? null
   item.role = item.role && quoted(message, item.role) ? item.role : null
   if (item.kind === 'percent' && item.amount) {
     const subject = new Set(terms(message).filter(w => w.length >= 4))
@@ -370,6 +419,11 @@ export function ground(item: Observation, input: Source) {
       raw => numbers(raw)[0]?.amount === item.amount ? display(item.amount!, item.currency!) : raw)
     item.text = transfer.currency === item.currency ? original : changed
   }
+  if (payerChange && transfer?.person && item.person && item.amount === transfer.amount && item.currency === transfer.currency) {
+    const original = receiptDescription(transfer.text, localDay(transfer.validFrom), at)
+    const start = original.toLowerCase().indexOf(transfer.person.toLowerCase())
+    if (start >= 0) item.text = original.slice(0, start) + item.person + original.slice(start + transfer.person.length)
+  }
   if (dateOnly) item.text = item.validFrom ? item.validFrom + ' — ' + dateOnly.text : dateOnly.text
   if (isPayment && item.amount && !dateOnly) {
     const unit = display(item.amount, item.currency ?? '')
@@ -394,11 +448,10 @@ export function ground(item: Observation, input: Source) {
       const body = receiptDescription(input.singleFact ? message : item.quote, item.validFrom || '', at)
       const order = withoutParty(body, item.when)
       const values = numbers(order).filter(n => n.amount && !n.unit)
-      const count = quantityIn(order, input.quantity)
-      const stated = statedAmount(order, '')
-      // The provider may give the unit price or the total. If the member
-      // gave all three figures, the exact product identifies the total.
-      if (values.length === 3 && stated && values.slice(1).some(n => n.amount === item.amount)) item.amount = minor(stated)!
+      if (!item.when && !start && item.validFrom !== localDay(at) && period(order.slice(values.at(-1)?.index), at, true)?.from) return
+      const total = saleAmount(order, item.amount, input)
+      if (!total) return
+      item.amount = total
       if (!supplied.length && requested && values.length >= 2) {
         const words = itemWords(order)
         const unit = values[1]!.amount
@@ -407,22 +460,6 @@ export function ground(item: Observation, input: Source) {
         const units = new Set(prices.flatMap(({ source }) => currencies(source)))
         if (units.size === 1 && units.has(requested)) item.currency = requested
       }
-      if (!input.quantity || stated && values.length === 3) {
-        item.text = body
-        return item
-      }
-      if (values[0]?.amount === count + '00') values.shift()
-      const [price, total] = values
-      if (!count || !price || values.length > 2 || !values.some(n => n.amount === item.amount)) return
-      // Only a unit immediately attached to this price permits multiplication.
-      // Another figure after it can settle the sale for a different amount.
-      const suffix = order.slice(price.index + price.raw.length)
-      const unit = suffix.match(/^\s*(?:\p{Sc}|[A-Z]{3}\b)?\s*(?:each|apiece|chacune?|ciascun[oa]|(?:per |je |pro |cada |por |\/)(\p{L}+))\b/iu)
-      const each = unit && (!unit[1] || itemWords(order.slice(0, price.index)).includes(itemWords(unit[1])[0] ?? ''))
-      if (!item.when && !start && item.validFrom !== localDay(at) && period(suffix, at, true)?.from) return
-      if (total && (each || body.includes('%') && total.amount === item.amount)) item.amount = total.amount!
-      else if (total || each && (body.includes('%') || small.slice(1).some(w => quoted(suffix, w)))) return
-      else if (each) item.amount = String(BigInt(count) * BigInt(item.amount))
       item.text = body + (values.some(n => n.amount === item.amount) ? '' : ' — ' + display(item.amount, item.currency ?? ''))
     }
     if (input.returned) item.amount = String(-BigInt(item.amount))

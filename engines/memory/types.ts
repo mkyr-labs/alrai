@@ -45,7 +45,7 @@ export interface Observation extends Measures {
 export interface Notes {
   confirmations?: { id: string, decision: 'same' | 'new' | 'unclear' }[]
   missingFact?: string
-  paymentIssue?: 'target' | 'details' | 'amount'
+  paymentIssue?: 'target' | 'details' | 'amount' | 'total'
   secret?: boolean
   query?: Query
   summary: string

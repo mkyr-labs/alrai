@@ -86,6 +86,8 @@ function paymentKey(item: Receipt, day: string) {
 function sameReceipt(f: StoredReceipt, item: Receipt, day: string, together = false) {
   if (f.kind !== 'payment' || f.validUntil || f.flow !== item.flow || f.amount !== item.amount || f.currency !== item.currency) return false
   if (f.person && item.person && normalize(f.person) !== normalize(item.person)) return false
+  const previous = localDay(f.validFrom)
+  if (item.intent === 'new' && previous.slice(0, 7) !== day.slice(0, 7)) return false
   const person = item.person || f.person
   if (person && (!quoted(f.person || f.text, person) || !quoted(item.person || item.text, person))) return false
   function parts(line: Receipt) {
@@ -106,7 +108,7 @@ function sameReceipt(f: StoredReceipt, item: Receipt, day: string, together = fa
     if (!left?.item.length || !right?.item.length || left.unit !== right.unit || left.count !== right.count ||
         differs(left.item, right.item) && differs(right.item, left.item)) return false
   }
-  if (localDay(f.validFrom) !== day) return person ? 'other-day' : false
+  if (previous !== day) return person ? 'other-day' : false
   if (item.quote && differs(parts({ ...item, text: item.quote }).full, a.full)) return 'ask'
   return a.full.join() === b.full.join() && a.digits.join() === b.digits.join() ? true : 'ask'
 }
@@ -406,6 +408,13 @@ export class Memory {
     return { ...fields, kind: 'payment', text: s.afterText }
   }
 
+  // Lookups also cover unanswered questions from other chats. Keep them
+  // separate from the receipts so they can never enter a payment list.
+  openPayments() {
+    const rows = this.db.prepare("SELECT * FROM suggestions WHERE status='unclear'").all() as unknown as Suggestion[]
+    return rows.map(s => this.candidate(s))
+  }
+
   private separatePayment(s: Suggestion, turn?: Turn) {
     const next = id('f')
     const at = turn?.at ?? now(this.home)
@@ -431,7 +440,7 @@ export class Memory {
       if (!choice) continue
       if (choice === 'unclear') {
         if (s.status === 'repeat') this.db.prepare('DELETE FROM suggestions WHERE id=?').run(s.id)
-        else if (!s.mentioned) {
+        else if (!s.mentioned && notes.query?.operation !== 'income' && notes.query?.operation !== 'expense') {
           this.db.prepare('UPDATE suggestions SET mentioned=1 WHERE id=?').run(s.id)
           reminder = true
         }
@@ -481,7 +490,7 @@ export class Memory {
       // The member, the transcript and Forget must see the same inputs.
       if (lookup && !notes.paymentIssue) {
         const result = answerFromMemory(query, existing ?? this.evidence(map), turn.at, query.request ?? turn.user, currencyFor(this.facts()),
-          query.operation === 'rate' ? this.pricePages(map, query.until || query.from) : [])
+          query.operation === 'rate' ? this.pricePages(map, query.until || query.from) : [], this.openPayments())
         if (result && result.answer !== unknownPrice) {
           turn.answer = result.answer
           notes.usedFacts = result.ids
@@ -506,6 +515,7 @@ export class Memory {
         !context.facts.some(old => old.kind === 'undated' && old.amount === f.amount &&
           old.currency === f.currency && old.flow === f.flow && old.person === f.person))
       if (notes.paymentIssue === 'details') turn.notice ??= 'Could you repeat the payment amount and date?'
+      if (notes.paymentIssue === 'total') turn.notice ??= 'How much was it in total?'
       if (notes.paymentIssue === 'amount') turn.notice ??= 'How much was it?'
       if (notes.paymentIssue === 'target') turn.notice ??= 'Which payment did you mean?'
       if (uncertain) turn.notice ??= 'What day did that payment happen?'

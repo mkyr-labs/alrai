@@ -2077,22 +2077,24 @@ replay('review sale amounts and tentative notes', 38, async (t, check) => {
   const mugs = 'Sold 3 mugs at 12 EUR each to Ben today'
   const sold = (q: string, amount = '12', quantity = '3') =>
     fact(q, amount, 'Ben', 'sale', q.includes('today') ? 'today' : '', { quantity, currency: 'EUR', about: 'map:finance/income' })
-  for (const [q, value, quote = q, amount = '12', count = '3'] of [
+  // A package and a per-item sale may have the same count and amount.
+  // Mark the member's final amount separately in these scripted labels.
+  for (const [q, value, quote = q, amount = '12', count = '3', total] of [
     [mugs + ', 36 EUR total', '3600', undefined, '36'],
-    ['Ben took 5 sessions for 400 EUR per package', '40000', undefined, '400', '5'],
+    ['Ben took 5 sessions for 400 EUR per package', '40000', undefined, '400', '5', '400'],
     ['Sold 12 mugs at 2 EUR each to Ben today', '2400', undefined, '2', '12'],
-    [mugs.replace('each', 'per mug'), '3600'], [mugs, '3600'], [mugs + ', 36 EUR total', '3600'], [mugs + ', he paid 30 EUR total', '3000'],
-    [mugs + '. He paid 30 EUR in the end.', '3000', mugs], [mugs + ', but he only gave me 30', '3000', mugs],
+    [mugs.replace('each', 'per mug'), '3600'], [mugs, '3600'], [mugs + ', 36 EUR total', '3600'], [mugs + ', he paid 30 EUR total', '3000', undefined, '12', '3', '30'],
+    [mugs + '. He paid 30 EUR in the end.', '3000', mugs, '12', '3', '30'], [mugs + ', but he only gave me 30', '3000', mugs, '12', '3', '30'],
     [mugs + ' with 10% off', ''], [mugs + ' with 10% off', '', mugs], [mugs + ', one was free', ''],
-    ['Sold 3 mugs for 12 EUR to Ben today', '1200'], [mugs.replace('3', '2 of the 3'), '', undefined, '12', '2'],
+    ['Sold 3 mugs for 12 EUR to Ben today', '1200', undefined, '12', '3', '12'], [mugs.replace('3', '2 of the 3'), '', undefined, '12', '2'],
     [mugs.replace('3', 'three'), '3600'], [mugs.replace('12', '12.50'), '3750', undefined, '12.50'],
     [mugs.replace('12', '12,50'), '3750', undefined, '12.50'],
-    ['Ben took the 5-session package at 400 EUR today', '40000', undefined, '400', '5'],
-    ['Ben took the package of 5 sessions for 400 EUR today', '40000', undefined, '400', '5'],
+    ['Ben took the 5-session package at 400 EUR today', '40000', undefined, '400', '5', '400'],
+    ['Ben took the package of 5 sessions for 400 EUR today', '40000', undefined, '400', '5', '400'],
     ['Sold 1.000 stickers at 2 EUR each to Ben today', '200000', undefined, '2', '1000']
   ] as const) {
     const { memory, send } = trial(t)
-    const r = await send(20, q, [sold(quote, amount, count)])
+    const r = await send(20, q, [{ ...sold(quote, amount, count), total }])
     const rows = memory.facts()
     check(q + quote, value ? rows.length === 1 && rows[0]?.kind === 'payment' && rows[0]?.amount === value :
       !rows.length && r.answer.includes('?'), [r.answer, rows])
@@ -2468,4 +2470,131 @@ replay('shop payments, contacts and price terms', 22, async (t, check) => {
   const missed = 'The UGC deadline is Friday'
   const message = await send('2027-08-02', missed, [fact('', '', '', 'detail', '', { quote: missed })])
   check('missing detail is identified', message.answer.includes(missed) && !message.answer.includes('missing part'), message)
+})
+
+replay('monthly receipts and open questions', 12, async (t, check) => {
+  const dates = ['2027-02-01', '2027-03-01', '2027-04-01', '2027-05-01']
+  for (const [label, q, amount, payer, kind] of [
+    ['coaching', 'Anna paid me 200 EUR today for coaching', '200', 'Anna', 'income'],
+    ['retainer', 'Anna paid me 200 EUR today for the M retainer', '200', 'Anna', 'income'],
+    ['rent', 'I paid Anna 200 EUR rent today', '200', 'Anna', 'expense'],
+    ['unnamed rent', 'I paid 900 EUR rent today', '900', '', 'expense'],
+    ['gym', 'I paid 49 EUR for the gym today', '49', '', 'expense'],
+    ['no approvals', 'Anna paid me 200 EUR today for coaching', '200', 'Anna', 'income']
+  ] as const) {
+    const { memory, send, accept } = trial(t)
+    for (const [i, date] of dates.entries()) {
+      const text = q.replace(' M ', ' ' + ['January', 'February', 'March', 'April'][i] + ' ')
+      await send(date, text, [fact(text, amount, payer, kind, 'today', { currency: 'EUR', action: 'new' })])
+      if (label !== 'no approvals' && !memory.openPayments().length) accept()
+    }
+    const result = await send(2, kind === 'income' ? 'What did I receive this year?' : 'What did I spend this year?',
+      [], { operation: 'recall' }, marker(kind.toUpperCase(), '', 'all'), 'exam')
+    check(label, !memory.openPayments().length && memory.facts().length === 4 &&
+      [result.answer, result.preview].every(includes(...dates)), result)
+  }
+  const { send, memory, accept } = trial(t)
+  const amount = (q: string, when: string, action: string) => fact(q, '200', 'Anna', 'income', when, { currency: 'EUR', action })
+  const bulk = ['on 1 March', 'on 1 April', 'on 1 May'].map(when => amount('Anna paid me 200 EUR ' + when, when, 'new'))
+  await send(3, bulk.map(f => f.text).join(', '), bulk)
+  check('bulk', memory.facts().length === 3 && !memory.openPayments().length)
+  accept()
+  const next = 'Anna paid me 200 EUR today'
+  const reply = await send(4, next, [amount(next, 'today', 'new')])
+  check('same month', reply.answer.includes('same €200') && memory.openPayments().length === 1, reply)
+  const ask = (name = '', period = '') => send(5, 'What did I receive' + (name && ' from ' + name) + ' ' + period + '?', [],
+    { operation: 'recall' }, marker('INCOME', name, name ? 'party' : 'all', { period }), 'another')
+  both(check, 'still open', await ask(), text => includes('1 more waiting for your answer', ...dates.slice(1))(text) &&
+    !text.includes('2027-05-04'))
+  both(check, 'different party', await ask('Ben'), text => !text.includes('waiting'))
+  both(check, 'different period', await ask('', 'in April'), text => !text.includes('waiting'))
+  await send(5, 'The same payment', [], { confirmation: 'same' })
+  both(check, 'resolved', await ask(), text => !text.includes('waiting') && includes(...dates.slice(1))(text))
+})
+
+replay('sale units and unrelated figures', 58, async (t, check) => {
+  const cases = [
+    'I sold 3 mugs for 12 euros each', 'I sold 3 mugs for €12 each', 'I sold 3 mugs for 12€ each',
+    'I sold 3 mugs for 12 dollars each', 'I sold 3 mugs for 12 francs each', 'I sold 3 mugs at 12 euros a piece',
+    'I sold 3 mugs at 12 EUR per piece', 'I sold 3 mugs at 12 EUR per mug', 'I sold 3 mugs at 12 euros per mug',
+    'I sold three mugs, each for 12 EUR', 'I sold 3 mugs, each one 12 EUR', 'Sold 3 mugs @ 12 EUR',
+    'Ich habe 3 Tassen für je 12 Euro verkauft', 'Ich habe 3 Tassen für 12 Euro pro Stück verkauft',
+    'Ich habe 3 Tassen zu 12 EUR das Stück verkauft', 'Vendí 3 tazas a 12 euros cada una',
+    'Vendí 3 tazas a 12 EUR cada una', 'J’ai vendu 3 tasses à 12 euros chacune', 'J’ai vendu 3 tasses à 12 euros pièce',
+    'Ho venduto 3 tazze a 12 euro ciascuna', 'Ho venduto 3 tazze a 12 euro l’una', 'Vendi 3 canecas a 12 euros cada'
+  ]
+  const run = async (q: string, extra: object, expected: string) => {
+    const { memory, send } = trial(t)
+    const result = await send(20, q, [fact(q, '12', '', 'sale', '', { quantity: '3', currency: 'EUR', ...extra })])
+    const [row] = memory.facts()
+    check(q, expected ? memory.facts().length === 1 && row?.amount === expected && row.kind === 'payment' &&
+      memory.suggestions().length === 1 : !row && !memory.suggestions().length &&
+      result.answer.includes('How much was it in total?'), [result.answer, row?.amount])
+  }
+  for (const q of cases) await run(q, { currency: q.includes('dollars') ? 'USD' : q.includes('francs') ? 'CHF' : 'EUR' }, '3600')
+  const mugs = 'I sold 3 mugs for 12 EUR each'
+  for (const tail of [' plus 5 EUR shipping', ', 5 EUR off', ' to 2 people', ', 7 left', ', they cost me 4 EUR each',
+    ', usually 15 EUR', ', Ben took 2', ' at the 2027 fair', ' with a 5 EUR tip', ' and paid 6 EUR for postage',
+    ', order 118', ', 30 EUR total']) await run(mugs + tail, {}, '')
+  await run(mugs + ' at 10am', {}, '3600')
+  await run(mugs + ', so 36 EUR', {}, '3600')
+  const price = { unit_price: '12', total: '', amount: '' }
+  const total = { unit_price: '', total: '30', amount: '' }
+  for (const tail of [' to 2 people', ', 7 left', ' plus 5 EUR shipping', ', order 118']) await run(mugs + tail, price, '3600')
+  await run('Vendí 3 tazas a 12 euros cada una, quedan 8', price, '3600')
+  await run('Each sold for 12 EUR. I sold 3 mugs', price, '3600')
+  await run('I sold 3 mugs for 12 EUR', { ...total, total: '12' }, '1200')
+  await run('5 sessions for 400 EUR per package', { ...total, total: '400', quantity: '5' }, '40000')
+  await run(mugs + ', he paid 30 EUR total', total, '3000')
+  await run(mugs + ' and I received 30', { ...total, quote: mugs }, '3000')
+  await run(mugs + ' with 10% off, 32.40 EUR total', { ...price, total: '32.40' }, '3240')
+  await run(mugs + ' with 10% off, 32.40 EUR total', {}, '3240')
+  await run(mugs + ' with 10% off', price, '')
+  await run(mugs + ', 30 EUR total', { ...price, total: '30' }, '')
+  await run(mugs, { ...price, quantity: '4' }, '')
+  await run(mugs, { ...price, unit_price: '13' }, '')
+  await run(mugs, { ...price, total: '36' }, '')
+  await run(mugs, { unit_price: '', total: '' }, '')
+  await run('3 books at 12.35 EUR apiece', { ...price, unit_price: '12.35' }, '3705')
+  await run('1.000 posters at 12 EUR', { ...price, quantity: '1000' }, '1200000')
+  await run('I sold 3 mugs for 12 EUR each and 2 caps for 10 EUR each', {}, '')
+  await run('3 tickets at 12 EUR, got 30 EUR so far', total, '3000')
+})
+
+replay('correct the payer without adding a transfer', 11, async (t, check) => {
+  for (const [q, name, amount, when, accepted, type = 'correction'] of [
+    ['Sorry, the 200 EUR was from Hanna, not Anna', 'Hanna', '200', '', true],
+    ['Sorry, it was from Hanna, not Anna', 'Hanna', '', '', true],
+    ['It was Hanna who paid the 200 EUR, not Anna', 'Hanna', '200', '', true],
+    ['It was Hanna who paid the 200 EUR, not Anna', 'Hanna', '200', '', false],
+    ['The 200 EUR today was from Hanna, not Anna', 'Hanna', '200', 'today', true, 'statement'],
+    ['I meant Anna Keller paid me the 200 EUR', 'Anna Keller', '200', '', true],
+    ['Not Anna, Hanna paid me 200 EUR today', 'Hanna', '200', 'today', true],
+    ['The 200 EUR from Anna was actually from the company Annex', 'Annex', '200', '', true],
+    ['No fue Anna, fue Marta quien pagó los 200 EUR', 'Marta', '200', '', true],
+  ] as const) {
+    const { memory, send, accept, home } = trial(t)
+    const initial = 'Anna paid me 200 EUR today'
+    await send(20, initial, [fact(initial, '200', 'Anna', 'income', 'today', { currency: 'EUR' })])
+    if (accepted) accept()
+    const result = await send(20, q, k => [fact(q, amount, name, 'income', when,
+      { action: 'correction', currency: amount ? 'EUR' : '', replaces: k[0]!.id })], { type })
+    const cards = memory.suggestions()
+    accept()
+    const [row] = memory.facts()
+    const text = readPage(home, 'map:finance/income')?.text ?? ''
+    check(q, memory.facts().length === 1 && row?.person === name && row?.amount === '20000' &&
+      cards.length === 1 && cards[0]?.action === (accepted ? 'change' : 'add') &&
+      text.includes(name) && text.match(/200/g)?.length === 1 && !text.includes('not Anna'), [result, text])
+  }
+  for (const replaces of ['99', '1']) {
+    const { memory, send } = trial(t)
+    const initial = 'Anna paid me 200 EUR today'
+    await send(20, initial, [fact(initial, '200', 'Anna', 'income', 'today')])
+    const q = 'The 200 EUR was from Hanna, not Anna'
+    const result = await send(21, q, [fact(q, '200', 'Hanna', replaces === '1' ? 'expense' : 'income', '',
+      { action: 'correction', currency: 'EUR', replaces })], { type: 'correction' })
+    check('dropped target ' + replaces, memory.facts().length === 1 && memory.facts()[0]?.person === 'Anna' &&
+      result.answer.includes('Which payment did you mean?'), result)
+  }
 })

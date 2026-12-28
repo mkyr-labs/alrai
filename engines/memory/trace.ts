@@ -29,7 +29,7 @@ export function forgetTrace(memory: Memory, fact: string, source: string, value:
       }
       const selected = (id: unknown) => id === fact || typeof id === 'number' && row.candidates[id - 1] === fact
       const unlinked = !row.saved.length && !row.used.length && !row.cards.length
-      if (value && unlinked && (row.memory.labels.some((l: Labels) => minor(amount(l.amount) ?? '') === value) ||
+      if (value && unlinked && (row.memory.labels.some((l: Labels) => [l.amount, l.unit_price, l.total].some(v => minor(amount(v) ?? '') === value)) ||
           row.checked.some((f: Labels) => String(f.minor).replace(/^-/, '') === value))) continue
       if (turns.has(row.turn) || row.saved.some(selected) || row.used.some(selected) ||
           row.cards.some((c: { fact: string }) => selected(c.fact)) ||
@@ -88,7 +88,8 @@ export function traceTurn(memory: Memory, turn: Turn, context: Context, notes: N
     const labels = Array.isArray(raw?.facts) ? raw.facts.slice(0, 12).map((f: Labels) => ({
       kind: choice(f?.kind, kinds), action: choice(f?.action, actions), replaces: pick(f?.replaces), price: pick(f?.price),
       page: context.pages.findIndex(p => p.address === f?.about), quote: span(f?.quote), person: span(f?.person),
-      when: span(f?.when), amount: amount(f?.amount), quantity: amount(f?.quantity), currency: currency(f?.currency),
+      when: span(f?.when), amount: amount(f?.amount), quantity: amount(f?.quantity),
+      unit_price: amount(f?.unit_price), total: amount(f?.total), currency: currency(f?.currency),
       valid_from: day(f?.valid_from), valid_until: day(f?.valid_until)
     })) : []
     const checked = notes.facts.map(f => ({

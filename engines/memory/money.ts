@@ -99,24 +99,28 @@ export const unknownPrice = 'I don’t have a confirmed price for that.'
 
 const translations = {
   es: {
+    waiting: 'más pendientes de tu respuesta.',
     heading: 'Pagos que recuerdo', none: 'No recuerdo ningún pago que coincida.', unknown: 'moneda desconocida',
     income: 'Recibido de', expense: 'Pagado a', refund: 'Reembolso de', returned: 'Reembolso a',
     other: 'Otros pagos en este período', total: 'Para calcular los totales, usa el plugin Money.',
     price: 'No tengo un precio confirmado.'
   },
   nl: {
+    waiting: 'wachten nog op je antwoord.',
     heading: 'Betalingen die ik onthouden heb', none: 'Ik heb geen bijpassende betalingen gevonden.', unknown: 'valuta onbekend',
     income: 'Ontvangen van', expense: 'Betaald aan', refund: 'Teruggekregen van', returned: 'Terugbetaald aan',
     other: 'Andere betalingen', total: 'Gebruik de Money-plugin voor totalen.',
     price: 'Ik heb daar geen bevestigde prijs voor.'
   },
   fr: {
+    waiting: 'en attente de ta réponse.',
     heading: 'Paiements mémorisés', none: 'Aucun paiement correspondant.', unknown: 'devise inconnue',
     income: 'Reçu de', expense: 'Payé à', refund: 'Remboursement de', returned: 'Remboursement à',
     other: 'Autres paiements', total: 'Pour les totaux, utilise le plugin Money.',
     price: 'Je n’ai pas de tarif confirmé.'
   },
   pt: {
+    waiting: 'a aguardar a tua resposta.',
     heading: 'Pagamentos registados', none: 'Nenhum pagamento correspondente.', unknown: 'moeda desconhecida',
     income: 'Recebido de', expense: 'Pago a', refund: 'Reembolso de', returned: 'Reembolso a',
     other: 'Outros pagamentos', total: 'Para os totais, usa o plugin Money.',
@@ -188,7 +192,9 @@ export function withoutParty(message: string, party?: string | null) {
   return index < 0 ? message : message.slice(0, index) + message.slice(index + party.length)
 }
 
-function isRefund(f: Fact) {
+type Receipt = Pick<Fact, 'person' | 'text' | 'amount' | 'flow' | 'validFrom'>
+
+function isRefund(f: Receipt) {
   return f.flow === 'refund' || !!f.amount?.startsWith('-')
 }
 
@@ -429,7 +435,7 @@ export function orderTerms(f: Pick<Fact, 'text' | 'amount'>) {
 }
 
 export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string,
-  pages: Context['pages'] = []) {
+  pages: Context['pages'] = [], open: Receipt[] = []) {
   const facts = selectVersions(versions, at, query.until || query.from)
   if (query.operation === 'rate') {
     const current = prices(query, facts, mapPrices(pages, versions, query.scope === 'all', query.offers), message, currency)
@@ -457,7 +463,7 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   const transfers = facts.filter(f => f.kind === 'payment' && f.amount)
   // A short name can be present in approved wording even if the
   // extracted full name was not in the original quote.
-  const party = (f: Fact) => {
+  const party = (f: Receipt) => {
     if (!subject || query.scope === 'all') return true
     if (f.person) {
       const name = f.person.toLowerCase()
@@ -470,13 +476,15 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
     const name = terms(subject).join(' ')
     return !!name && (' ' + terms(f.text).join(' ') + ' ').includes(' ' + name + ' ')
   }
-  const dated = transfers.filter(f => {
+  const inPeriod = (f: Receipt) => {
     const day = localDay(f.validFrom)
     return (!query.from || query.from <= day) && (!query.until || query.until >= day)
-  })
+  }
+  const dated = transfers.filter(inPeriod)
   const refunds = query.refund ?? refundWord.test(message)
-  const direction = dated.filter(f => refunds ? isRefund(f) :
-    !(query.refund === false && isRefund(f)) && (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund'))
+  const included = (f: Receipt) => refunds ? isRefund(f) :
+    !(query.refund === false && isRefund(f)) && (f.flow === query.operation || query.operation === 'expense' && f.flow === 'refund')
+  const direction = dated.filter(included)
   const ids = direction.filter(f => matches.has(f.id))
   const candidates = topic ? direction : direction.filter(party)
   // Use direct evidence for named items even when a classifier missed
@@ -590,6 +598,9 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   }
   const total = query.total ?? (/\b(?:totals?|sum)\b/i.test(message) ||
     !refunds && !subject && !topic && query.from && /\bhow much\b/i.test(message))
+  const waiting = open.filter(f => inPeriod(f) && included(f) && (topic
+    ? subjectWords.every(w => itemWords(f.text).includes(w)) : party(f))).length
+  if (waiting) lines.push(waiting + ' ' + (wordsFor?.waiting ?? 'more waiting for your answer.'))
   if (total) lines.push(wordsFor?.total ?? financeNotice)
   return { answer: lines.join('\n'), ids: receipts.map(f => f.id) }
 }
