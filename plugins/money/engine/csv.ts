@@ -223,6 +223,14 @@ function namesAgree(saved: string, incoming: string) {
 // Reserve stronger matches across the entire file before trying nearby days.
 // Buckets contain only previously saved payments. Each can be claimed once.
 function matches(batch: Batch, existing: Saved[]) {
+  const found = new Map<number, { match: Entry, exact: boolean }>()
+  pair(batch, existing.filter(entry => !entry.trashed), found)
+  if (found.size < batch.rows.length) pair(batch, existing.filter(entry => entry.trashed), found)
+  return found
+}
+
+function pair(batch: Batch, existing: Saved[], found: Map<number, { match: Entry, exact: boolean }>) {
+  if (!existing.length) return
   const buckets = new Map<string, Saved[]>()
   const used = new Set<string>()
   const key = (item: Fields, day = item.day) =>
@@ -239,7 +247,6 @@ function matches(batch: Batch, existing: Saved[]) {
     index(key(entry) + ':' + entry.party.toLowerCase(), entry)
     index(key(entry), entry)
   }
-  const found = new Map<number, { match: Entry, exact: boolean }>()
   function reserve(lookup: (row: Batch['rows'][number]) => string, requireName = false) {
     for (const row of batch.rows) {
       if (found.has(row.record)) continue
@@ -265,7 +272,6 @@ function matches(batch: Batch, existing: Saved[]) {
   for (const offset of [-1, 1, -2, 2, -3, 3]) {
     reserve(({ item }) => key(item, localDay(item.day + 'T12:00:00', offset)))
   }
-  return found
 }
 
 export function preview(batch: Batch, existing: Saved[]) {

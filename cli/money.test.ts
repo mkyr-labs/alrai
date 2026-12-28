@@ -114,6 +114,24 @@ test('equal payments to different shops need review while a longer bank name sti
   assert.equal(money(home, { command: 'totals' })[0]?.spending, '46.36')
 })
 
+test('undo then import matches the live hand entry and adds only the undone payment', t => {
+  const home = fixture(t)
+  const payment = { command: 'add', day: '2027-02-01', amount: '100', currency: 'EUR', direction: 'out', party: 'Hand' } as const
+  const live = money(home, payment)
+  const copy = money(home, payment)
+  money(home, { command: 'delete', id: copy.id, version: copy.version })
+  const input = { positive: 'in', csv: 'Date,Description,Amount,Currency\n2027-02-01,HAND,-100,EUR\n2027-02-02,B,-6,EUR' } as const
+  const first = money(home, { command: 'preview', ...input })
+  assert.ok('rows' in first)
+  const result = money(home, { command: 'import', ...input, review: first.review })
+  money(home, { command: 'undoImport', ids: result.ids! })
+  const again = money(home, { command: 'preview', ...input })
+  assert.ok('rows' in again)
+  assert.deepEqual(again.rows.map(row => row.match?.id), [live.id, undefined])
+  money(home, { command: 'import', ...input, review: again.review })
+  assert.equal(money(home, { command: 'totals' })[0]?.spending, '106.00')
+})
+
 test('a card statement with positive purchases and negative refunds reduces spending once', t => {
   const home = fixture(t)
   const csv = 'Date,Description,Amount\n04/26/2027,Flights,300.00\n04/27/2027,Flights credit,-40.00\n04/28/2027,Payment,-260.00'

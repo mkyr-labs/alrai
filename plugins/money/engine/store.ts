@@ -60,7 +60,8 @@ export class Store {
   }
 
   sources() {
-    return this.db.prepare(`SELECT ${columns},source FROM entries ORDER BY rowid`).all()
+    return this.db.prepare(`SELECT ${columns},source FROM entries
+      WHERE source IS NULL OR source NOT LIKE 'undone:%' ORDER BY rowid`).all()
       .map(row => ({ ...entry(row), source: row.source as string | null }))
   }
 
@@ -100,7 +101,8 @@ export class Store {
   }
 
   undoImport(ids: string[]) {
-    const remove = this.db.prepare(`UPDATE entries SET trashed=1,version=2
+    // Keep an undone import restorable without making the next preview skip it.
+    const remove = this.db.prepare(`UPDATE entries SET trashed=1,version=2,source='undone:' || source
       WHERE id=? AND version=1 AND trashed=0 AND source IS NOT NULL`)
     for (const key of ids) {
       if (!remove.run(key).changes)
@@ -113,7 +115,8 @@ export class Store {
     if (!before) return this.insert(after)
     const trashed = change.command === 'delete'
     this.db.prepare(`UPDATE entries SET version=version+1,trashed=?,day=?,amountMinor=?,currency=?,direction=?,
-      kind=?,status=?,category=?,party=?,note=? WHERE id=?`)
+      kind=?,status=?,category=?,party=?,note=?,
+      source=CASE WHEN source LIKE 'undone:%' THEN substr(source,8) ELSE source END WHERE id=?`)
       .run(Number(trashed), after.day, BigInt(after.amountMinor), after.currency, after.direction, after.kind,
         after.status, after.category, after.party, after.note, before.id)
     return { ...after, id: before.id, version: before.version + 1, trashed }
