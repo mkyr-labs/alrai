@@ -6,7 +6,7 @@ const load = createRequire(import.meta.url)
 export function readPlugin<T>(home: string, caller: { reads: string[] }, name: string, args: object = {}): T | undefined {
   const match = /^([a-z][a-z0-9-]*)\.([a-z][a-zA-Z0-9-]*)$/.exec(name)
   if (!match || !caller.reads.includes(name)) throw new Error('This plugin cannot read ' + name + '.')
-  const [, id, command] = match as [string, string, string]
+  const id = match[1]!, command = match[2]!
   const pkg = '@alrai/' + id
   let manifest
   try { manifest = load(pkg + '/manifest') }
