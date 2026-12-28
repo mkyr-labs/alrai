@@ -1,6 +1,7 @@
-import { localDay, terms } from '@alrai/kit'
+import { label, localDay, terms } from '@alrai/kit'
 import { itemWords } from './items.ts'
-import { locales, lookupText, period, selectVersions } from './dates.ts'
+import { locales, lookupText, period, receiptDescription, selectVersions } from './dates.ts'
+import { statements } from './statements.ts'
 import type { Context, Fact, Query } from './types.ts'
 
 const units: Record<string, string> = { '£': 'GBP', '€': 'EUR', '$': 'USD' }
@@ -75,13 +76,29 @@ export function measureText(f: Pick<Fact, 'text' | 'amount' | 'currency'>, fallb
 export function sameAmount(fact: Pick<Fact, 'amount' | 'currency'>, text: string) {
   const units = currencies(text)
   if (!fact.amount || units.length && fact.currency && !units.includes(fact.currency)) return false
-  const amounts = numbers(text).filter(n => !n.unit).map(n => n.amount)
+  const amounts = numbers(text.replace(/\b\d{4}-\d\d-\d\d\b/g, '')).filter(n => !n.unit).map(n => n.amount)
   const amount = fact.amount.replace(/^-/, '')
   return amounts.includes(amount)
 }
 
 export const financeNotice = 'For totals, use the Money plugin.'
 export const unknownPrice = 'I don’t have a confirmed price for that.'
+
+const translations = {
+  fr: {
+    heading: 'Paiements mémorisés', none: 'Aucun paiement correspondant.', unknown: 'devise inconnue',
+    income: 'Reçu de', expense: 'Payé à', refund: 'Remboursement de', returned: 'Remboursement à',
+    other: 'Autres paiements', total: 'Pour les totaux, utilise le plugin Money.',
+    price: 'Je n’ai pas de tarif confirmé.'
+  },
+  pt: {
+    heading: 'Pagamentos registados', none: 'Nenhum pagamento correspondente.', unknown: 'moeda desconhecida',
+    income: 'Recebido de', expense: 'Pago a', refund: 'Reembolso de', returned: 'Reembolso a',
+    other: 'Outros pagamentos', total: 'Para os totais, usa o plugin Money.',
+    price: 'Não tenho um preço confirmado.'
+  }
+}
+const translation = (q: Query) => q.language === 'fr' || q.language === 'pt' ? translations[q.language] : undefined
 
 function* figures(text: string) {
   for (const [raw] of text.matchAll(/(?:(?:[£€$]|\b[A-Z]{3})\s*)?\d+(?:[.,]\d+)*(?:\s*(?:[£€$]|[A-Z]{3}\b))?/gi)) {
@@ -95,6 +112,7 @@ function* figures(text: string) {
 // locales as the calendar. A bare calendar noun isn't a billing unit.
 const durations = ['hour', 'day', 'week', 'month', 'year']
 const aliases = new Map<string, string>()
+aliases.set('an hour', 'hour')
 for (const unit of durations) aliases.set('a ' + unit, unit)
 for (const locale of locales) {
   const name = (unit: string, unitDisplay: 'long' | 'narrow' = 'long') =>
@@ -164,7 +182,7 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
   const related = (f: Fact) => itemWords(f.text).some(w => keywords.has(w))
   for (const { currency, amount } of figures(draft)) {
     if (numbers(message).some(v => v.amount === amount)) continue
-    const map = lines.filter(text => sameAmount({ amount, currency }, text) &&
+    const map = lines.map(l => l.text).filter(text => sameAmount({ amount, currency }, text) &&
       itemWords(text).some(w => keywords.has(w)))
     const cited = active.filter(f => f.amount?.replace(/^-/, '') === amount && f.currency === currency && related(f))
     const prices = [...map, ...cited.filter(f => f.kind === 'rate').map(f => f.text)]
@@ -197,22 +215,57 @@ export function verifyAmount(message: string, draft: string, versions: Fact[], a
   }
 }
 
-// Approved facts already have typed, versioned evidence. Only use
-// independent price lines from the Map, never a receipt as a rate.
-function mapPrices(pages: Context['pages'], versions: Fact[], overview = false) {
-  const recorded = new Set(versions.map(f => f.text.trim()))
+// A page can mix products, rates, appointments and receipts in one
+// paragraph. Only complete, independently verified statements qualify.
+function mapPrices(pages: Context['pages'], versions: Fact[], overview = false, offers: string[] = []) {
+  const recorded = new Set(versions.flatMap(f => statements(f.text)
+    .filter(p => f.kind !== 'rate' || sameAmount(f, p.source)).map(p => p.source)))
   const ratePages = new Set(versions.filter(f => f.kind === 'rate').map(f => f.about))
-  return pages.filter(page => !overview || ratePages.has(page.address) ||
-    /(?:^|[:/])(?:prices|products|offers)$/.test(page.address))
-    .flatMap(page => page.text.split(/\r?\n/)).map(line => line.trim()).filter(line =>
-    !recorded.has(line) && !figures(line).next().done)
+  const picked = new Set(offers.map(line => line.trim().replace(/[.!;]$/, '')))
+  return pages.flatMap(page => {
+    const sheet = ratePages.has(page.address) || /(?:^|[:/])(?:prices|products|offers)$/.test(page.address)
+    return statements(page.text).flatMap(({ source }) => {
+      if (recorded.has(source)) return []
+      const selected = picked.has(source.replace(/[.!;]$/, ''))
+      if (!selected && overview && !sheet) return []
+      const entry = { text: source, about: page.address, selected }
+      if (!figures(source).next().done || /\d/.test(source) && duration(source)) return [entry]
+      if (selected && overview && !/\d/.test(source)) return [{ ...entry, text: label(page.address) + ' — ' + source }]
+      return []
+    })
+  })
 }
 
-function prices(query: Query, facts: Fact[], lines: string[], message: string, currency: string) {
+// Never interpolate the model's prose into an amount. Format the
+// stored value and the confirmed billing unit in the requested language.
+function rateLabel(f: Fact, query: Query, currency: string) {
+  const line = statements(measureText(f, currency)).find(p => sameAmount(f, p.source))?.source ?? f.text
+  const unit = duration(line)
+  if (!unit) return { text: line, answer: line }
+  const language = locales.includes(query.language ?? '') ? query.language : 'en'
+  const name = new Intl.NumberFormat(language, { style: 'unit', unit, unitDisplay: 'long' })
+    .formatToParts(1).find(p => p.type === 'unit')?.value ?? unit
+  const subject = f.person || (query.scope !== 'all' && query.subject) || label(f.about).split(' → ').at(-1)
+  const amount = display(f.amount!, f.currency || currency)
+  return { text: line, answer: subject + ' — ' + amount + '/' + name }
+}
+
+function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>, message: string, currency: string) {
   const rates = facts.filter(f => f.kind === 'rate' && f.amount)
+  // Only fold a handwritten price into a fact when the same page,
+  // property, unit and amount identify it. Equal prices alone are common.
+  const typed = rates.map(f => {
+    const property = terms(f.key.replaceAll('_', ' '))
+    const matches = lines.filter(l => l.about === f.about && sameAmount(f, l.text) &&
+      duration(l.text) === duration(f.text) && property.length && property.every(w => terms(l.text).includes(w)))
+    const link = matches.length === 1 ? matches[0] : undefined
+    const unit = link && currencies(link.text)[0]
+    return { ...rateLabel(f, query, unit || currency), id: f.id, person: f.person, link }
+  })
   const entries = [
-    ...rates.map(f => ({ text: measureText(f, currency), id: f.id, person: f.person })),
-    ...lines.map(text => ({ text, id: '', person: '' }))
+    ...typed,
+    ...lines.filter(l => !typed.some(t => t.link === l))
+      .map(link => ({ text: link.text, answer: link.text, id: '', person: '', link }))
   ]
   const party = query.scope === 'party' && query.subject
   const unit = query.unit ?? duration(message)
@@ -220,12 +273,14 @@ function prices(query: Query, facts: Fact[], lines: string[], message: string, c
   // The model can translate or paraphrase the name of the service.
   const matched = entries.filter(e => e.id && query.matches?.includes(e.id))
   const result = (selected: typeof entries) => {
-    if (!selected.length) return { answer: unknownPrice, ids: [] }
-    const text = [...new Set(selected.map(e => e.text))].join('\n')
+    if (!selected.length) return { answer: translation(query)?.price ?? unknownPrice, ids: [] }
+    const text = [...new Set(selected.map(e => e.answer))].join('\n')
     return { answer: text, ids: selected.flatMap(e => e.id ? [e.id] : []) }
   }
   const compatible = (entry: typeof entries[number]) => !unit || (duration(entry.text) ?? unit) === unit
   if (query.scope !== 'all' && matched.length === 1) return result(matched.filter(compatible))
+  const chosen = entries.filter(e => e.link?.selected)
+  if (query.scope === 'topic' && chosen.length === 1) return result(chosen.filter(compatible))
   if (/\b(?:should|could) I (?:charge|price)\b/i.test(message)) {
     return { answer: 'What’s included, how long will it take and what would you like to earn per hour?', ids: [] }
   }
@@ -244,7 +299,8 @@ function prices(query: Query, facts: Fact[], lines: string[], message: string, c
 export function answerFromMemory(query: Query, versions: Fact[], at: string, message: string, currency: string,
   pages: Context['pages'] = []) {
   const facts = selectVersions(versions, at, query.until || query.from)
-  if (query.operation === 'rate') return prices(query, facts, mapPrices(pages, versions, query.scope === 'all'), message, currency)
+  if (query.operation === 'rate') return prices(query, facts,
+    mapPrices(pages, versions, query.scope === 'all', query.offers), message, currency)
   if (query.operation === 'percent') {
     const percentages = facts.filter(f => f.kind === 'percent' && f.amount)
     const percent = percentages[0]
@@ -299,25 +355,38 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   // the same client's unrelated receipts.
   const item = withoutParty(message, query.scope === 'party' ? query.subject : '')
   const named = narrow && lookupText(item, versions.filter(f => f.flow).map(f => f.text)) !== item
-  const items = topic ? (ids.length ? ids : direct) : narrow && (direct.length || named) ? direct : candidates
+  // A party lookup can identify one receipt by its amount. Require the
+  // member's figure and a single matching pick, never an ID alone.
+  const picked = ids.length === 1 && ids[0]
+  const specific = query.scope === 'party' && picked && candidates.includes(picked) &&
+    numbers(item.replace(query.period || '', '')).some(n => n.amount === picked.amount?.replace(/^-/, ''))
+  const items = specific ? ids : topic ? (ids.length ? ids : direct) : narrow && (direct.length || named) ? direct : candidates
   const overview = !refunds && query.operation === 'income' && query.from && query.until && query.from !== query.until &&
     !topic && query.scope !== 'party' && !subject
   const other = overview ? dated.filter(f => f.flow !== 'income') : []
-  const lines = items.length || other.length ? [overview && items.length ? 'Incoming payments and refunds issued' : 'Payments I remember'] :
-    ['I don’t remember any matching payments.']
+  const wordsFor = translation(query)
+  const lines = items.length || other.length ?
+    [wordsFor?.heading ?? (overview && items.length ? 'Incoming payments and refunds issued' : 'Payments I remember')] :
+    [wordsFor?.none ?? 'I don’t remember any matching payments.']
   for (const f of [...items, ...other]) {
-    if (items.length && f === other[0]) lines.push('Other payments in this period')
+    if (items.length && f === other[0]) lines.push(wordsFor?.other ?? 'Other payments in this period')
     const day = f.key.match(/^\S+ (\d{4}-\d{2}) /)?.[1] ?? localDay(f.validFrom)
     const units = currencies(f.text)
     const code = f.currency || (units.length === 1 ? units[0] : '')
-    const amount = display(f.amount!.replace(/^-/, ''), code) + (code ? '' : ' (currency unknown)')
+    const amount = display(f.amount!.replace(/^-/, ''), code) + (code ? '' : ' (' + (wordsFor?.unknown ?? 'currency unknown') + ')')
     const action = f.flow === 'refund' ? 'Refund from' : f.amount!.startsWith('-') ? 'Refund to' :
       f.flow === 'income' ? 'From' : 'To'
     const person = f.person || (query.scope === 'party' && query.subject)
+    if (wordsFor && (person || topic && query.subject)) {
+      const direction = f.amount!.startsWith('-') ? 'returned' : f.flow ?? query.operation
+      const what = person ? wordsFor[direction] + ' ' + person : query.subject
+      lines.push('• ' + day + ' — ' + what + ' — ' + amount)
+      continue
+    }
     const label = person ? action + ' ' + person : f.flow === 'refund' ? 'Refund received' :
       f.amount!.startsWith('-') ? 'Refund issued' : ''
     // Keep the purchase description when the payee is unknown.
-    const text = f.text.replace(/^\d{4}-\d\d-\d\d — /, '')
+    const text = receiptDescription(f.text, day, f.created)
     const line = !label || refunds ? text.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g, raw =>
       (!/[A-Z]/.test(raw) || currencies(raw)[0] === code) &&
       numbers(raw)[0]?.amount === f.amount!.replace(/^-/, '') ? amount : raw) : ''
@@ -326,6 +395,6 @@ export function answerFromMemory(query: Query, versions: Fact[], at: string, mes
   }
   const total = query.total ?? (/\b(?:totals?|sum)\b/i.test(message) ||
     !refunds && !subject && !topic && query.from && /\bhow much\b/i.test(message))
-  if (total) lines.push(financeNotice)
+  if (total) lines.push(wordsFor?.total ?? financeNotice)
   return { answer: lines.join('\n'), ids: [...items, ...other].map(f => f.id) }
 }

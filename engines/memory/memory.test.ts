@@ -210,7 +210,7 @@ test('two receipts retain their own dates, names and quotes through a date clari
   await moneyChat(memory, message, [
     { ...payment(first, '1200'), text: message }, { ...payment(second, '1800', 'january'), person: 'Harbor Prop' }
   ])
-  assert.equal(memory.suggestions()[0]?.afterText, first)
+  assert.equal(memory.suggestions()[0]?.afterText, '2027-02-02: ' + first.replace(' today', ''))
   const [harbor, sponsor] = memory.facts()
   const when = 'harbor was late january, around jan 28.'
   const other = 'northwind was today (feb 2)'
@@ -255,7 +255,7 @@ test('payment IDs alone correct or retract transfers, including a date and amoun
   memory.decide(memory.suggestions()[0]!.id, 'accept')
   await correct('It was £450, not £500.', '450')
   assert.match((await moneyChat(memory, 'How much did Nova pay?', [], { subject: 'Nova' })).answer, /£450 .*Nova/)
-  assert.equal(memory.suggestions()[0]?.beforeText, quote)
+  assert.equal(memory.suggestions()[0]?.beforeText, '2027-05-19: Nova paid me £500.')
   await correct('Nova did not pay me.', '', '', 'remove')
   assert.doesNotMatch((await moneyChat(memory, 'How much have I earned?', [])).answer, /£/)
   assert.equal(memory.suggestions()[0]?.action, 'remove')

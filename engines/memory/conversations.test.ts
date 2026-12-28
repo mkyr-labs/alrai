@@ -719,3 +719,149 @@ replay('shop diary: orders, clarifications and the May list', 23, async (t, chec
   check('answer with just the amount', row?.kind === 'payment' && row.amount === '34000' && row.person === 'Taro Studio' &&
     localDay(row.validFrom) === '2027-05-04')
 })
+
+// Reconstructed provider labels from the multilingual coaching diary.
+// The assertions cover both what the member sees first and what chat saves.
+replay('coaching diary', 27, async (t, check) => {
+  const { send, memory, home, page, accept } = trial(t)
+  const lena = "hier Lena m'a payé 180 pour 3 séances"
+  await send(20, lena, [fact(lena, '180', 'Lena', 'income', '', {
+    valid_from: '2027-05-19', text: '2027-05-19: Lena a payé 180 pour 3 séances.'
+  })])
+  const card = memory.suggestions()[0]!
+  check('relative day', localDay(memory.facts()[0]!.validFrom) === '2027-05-19', card)
+  check('clean dated card', /^2027-05-19.*Lena.*180.*3/.test(card.afterText) && !/hier/.test(card.afterText), card)
+  memory.decide(card.id, 'accept', '2027-05-19: Lena Brandt paid 180 for 3 sessions.')
+  // Older approvals saved the edited sentence but left both fields on
+  // the original day. Reproduce the inconsistency in this test home.
+  memory.db.prepare("UPDATE facts SET validFrom=created, key=replace(key, '2027-05-19', '2027-05-20') WHERE id=?").run(card.fact)
+  const second = 'Lena paid me 90 today'
+  await send(22, second, [fact(second, '90', 'Lena', 'income', 'today')])
+  accept()
+  both(check, 'previously approved edit', await send(31, "Lena's 180 payment: which day was it?", [],
+    { operation: 'income' }, known => marker('INCOME', 'Lena', 'party', { matches: [known.find(f => f.text.includes('180'))?.id] })),
+    s => includes('2027-05-19', '180')(s) && !/05-20|05-22/.test(s))
+  const bilingual = trial(t)
+  for (const [language, sentence, amount, day] of [
+    ['fr', 'Hier Julie a payé 90 pour le tirage', '90', '2027-05-19'],
+    ['de', 'Ich habe hier 30 € bezahlt.', '30', '2027-05-20']
+  ] as const) {
+    await bilingual.send(20, sentence, [fact(sentence, amount, '', 'income', '', { valid_from: '2027-05-20' })], { language })
+    const row = bilingual.memory.facts().find(f => f.amount === amount + '00')
+    check(sentence, !!row && localDay(row.validFrom) === day && (language === 'de' || !/hier/i.test(row.text)))
+  }
+  const expense = 'Bought a new camera for 1850 today.'
+  await send(23, expense, [fact(expense, '1850', '', 'expense', 'today')])
+  const camera = memory.suggestions()[0]!
+  check('absolute date on purchase', camera.afterText.includes('2027-05-23') && !/today/.test(camera.afterText), camera)
+  accept()
+  const late = 'it was 380 for the photo shoot btw'
+  const open = 'paid Tiago for the photo shoot on Saturday'
+  await bilingual.send(23, open, [fact(open, '', 'Tiago', 'expense', 'Saturday')])
+  await bilingual.send(26, late, known => [fact(late, '380', 'Tiago', 'expense', '', {
+    action: 'change', replaces: known.find(f => f.text === open)?.id
+  })])
+  const completed = bilingual.memory.suggestions().find(s => s.afterText.includes('380'))
+  check('dated completion', !!completed && includes('2027-05-22', 'Tiago', 'photo shoot')(completed.afterText) &&
+    !/btw/.test(completed.afterText), completed)
+  await send(26, late, [fact(late, '380', 'Tiago', 'expense', '', { text: 'Tiago photo shoot 380.' })])
+  const edit = memory.suggestions()[0]!
+  memory.decide(edit.id, 'accept', '2027-05-22: paid Tiago 380 for the photo shoot.')
+  const edited = memory.facts().find(f => f.amount === '38000')!
+  check('member edit changes day and identity', localDay(edited.validFrom) === '2027-05-22' &&
+    edited.key.includes('2027-05-22') && !edit.afterText.includes('btw'), edited)
+  const invalid = trial(t)
+  await invalid.send(26, late, [fact(late, '380', '', 'expense')])
+  const proposal = invalid.memory.suggestions()[0]!
+  const badDate = '2027-02-30: paid 380 for the photo shoot.'
+  let blocked = false
+  try { invalid.memory.decide(proposal.id, 'accept', badDate) } catch { blocked = true }
+  check('invalid edited day', blocked && !readPage(invalid.home, proposal.about)?.text.includes(badDate))
+  const receipt = (subject: string, language: string) => (known: Known[]) => marker('EXPENSE', subject, 'topic',
+    { language, matches: [known.find(f => f.text.includes('camera'))?.id] })
+  both(check, 'French payment', await send(31, 'Combien ai-je payé pour la caméra ?', [], { operation: 'expense' },
+    receipt('caméra', 'fr')), s => /payé|paiement|dépense/i.test(s) && /2027-05-23/.test(s) && !/today|Bought/.test(s))
+  both(check, 'dated receipt', await send(31, 'What did I buy on May 23?', [], { operation: 'expense' },
+    marker('EXPENSE', '', 'all', { period: 'May 23' })), s => includes('camera', '2027-05-23', 'currency unknown')(s) && !/today/.test(s))
+
+  page('finance/schedule', 'Reels post at 18:00. Training at 07:00. Coaching calls Tuesday and Thursday. No work after 20:00.')
+  page('health', 'Training at 07:00 every day. Physio with Rui Mendes, 55 EUR per session.')
+  page('team', 'Team calls Tuesday and Thursday.')
+  page('work/coaching', 'Coaching. Hourly rate: €60 for one 1:1 call. Monthly coaching 240/month. Calls on Tuesday and Thursday.')
+  const schedule = 'map:finance/schedule', health = 'map:health', coaching = 'map:work/coaching'
+  const rule = (text: string, key: string, about: string, extra = {}) => fact(text, '', '', 'detail', '',
+    { key, about, action: 'keep', ...extra })
+  const initial = ['no work after 8pm', 'I post reels at 18:00 every day', 'I train at 7am'] as const
+  await send(17, 'reminder to self: ' + initial.join(', '), [
+    rule(initial[0], 'work_end', schedule), rule(initial[1], 'posts', schedule), rule(initial[2], 'training_schedule', health)
+  ])
+  const active = (text: string) => memory.facts().some(f => f.text === text)
+  const body = (about: string) => readPage(home, about)?.text ?? ''
+  for (const [day, old, message, text, about, key] of [
+    [26, initial[2], 'training is in the evening now', 'Training is in the evening now.', health, 'training_schedule'],
+    [27, initial[0], 'à partir de maintenant, pas de travail après 21h', 'No work after 21:00.', 'map:work', 'work_hours']
+  ] as const) {
+    await send(day, message, known => [rule(text, key, about, { action: 'change', quote: message,
+      replaces: known.find(f => f.text === old)?.id })], { type: 'correction' })
+    const pending = active(old) && memory.suggestions().some(s => s.action === 'change' && s.afterText === text)
+    accept()
+    check(message, pending && !active(old) && active(text), [body(schedule), body(health)])
+  }
+  check('other pages and unrelated rules', !/07:00|20:00/.test(body(health) + body(schedule)) &&
+    body(schedule).includes('18:00') && active(initial[1]) && body(health).includes('55 EUR'), body(schedule))
+  const calls = 'coaching calls are Wednesday and Friday now'
+  await send(25, calls, [rule(calls, 'coaching_calls', coaching, { action: 'change', oldLine: 'Calls on Tuesday and Thursday.' })])
+  accept()
+  check('weekday replacement', !/Tuesday/.test(body(coaching) + body(schedule)) && body('map:team').includes('Tuesday') &&
+    [coaching, schedule].every(address => body(address).includes('Wednesday')), [body(coaching), body(schedule)])
+
+  page('work/program', 'Program. Online training program sold through the course platform. Summer program 149 EUR. Full program 199 EUR.')
+  page('work/brand-deals', 'Brand deals. Fixed fee per deal. Sam handles brand deals.')
+  page('finance/spending', 'Editing software 15 USD a month. Studio rent 650 EUR a month.')
+  const hourly = 'all 60 an hour as usual'
+  await send(18, 'had calls today with April Moreau, Lena Brandt and Marco Ruiz. ' + hourly,
+    [fact(hourly, '60', '', 'rate', '', { about: coaching, key: 'hourly_rate', action: 'keep' })])
+  const monthly = 'April Moreau moves to monthly coaching at 220'
+  const editedRate = monthly + ' per month. The standard monthly coaching stays 240/month.'
+  await send(24, monthly, [fact(monthly, '220', 'April Moreau', 'rate', '', {
+    about: coaching, key: 'monthly_coaching_rate', action: 'change', oldLine: 'Monthly coaching 240/month.'
+  })])
+  memory.decide(memory.suggestions()[0]!.id, 'accept', editedRate)
+  check('two sentences inside the Map paragraph', memory.evidence(memory.mapPages()).some(f => f.text === editedRate))
+  const price = (subject: string, target: string, language: string) => (known: Known[]) => marker('PRICE', subject, 'topic',
+    { language, matches: [known.find(f => f.text === target)?.id] })
+  for (const [language, q, subject, expected] of [
+    ['en', 'What is my hourly coaching rate?', 'coaching', /60.*hour/],
+    ['pt', 'quanto custa a sessão de coaching?', 'coaching', /60.*hora/],
+    ['fr', 'Quel est mon tarif de coaching ?', 'coaching', /60.*heure/]
+  ] as const) {
+    both(check, q, await send(31, q, [], { operation: 'rate' }, price(subject, hourly, language)),
+      s => expected.test(s) && !/usual|240|Tuesday/.test(s))
+  }
+  both(check, 'monthly price only', await send(31, 'What is April Moreau’s rate?', [], { operation: 'rate' },
+    price('April Moreau', editedRate, 'en')), s => /220/.test(s) && !/240|Tuesday|60/.test(s))
+  both(check, 'one product', await send(31, 'price of the summer program please', [], { operation: 'rate' },
+    marker('PRICE', 'summer program')), s => s.includes('149') && !/199|platform/.test(s))
+  const overview = await send(31, 'What are all my prices?', [], { operation: 'rate' },
+    marker('PRICE', '', 'all', { offers: ['Summer program 149 EUR.', 'Full program 199 EUR.', 'Fixed fee per deal.', 'Invented 999 EUR.'] }))
+  both(check, 'all charges', overview,
+    s => includes('60', '220', '240', '149', '199', 'Fixed fee per deal')(s) &&
+      !/650|55 EUR|15 USD|999|usual|Tuesday|Wednesday/.test(s))
+  both(check, 'Map and chat agree on the hourly rate', overview, s => s.match(/60/g)?.length === 1 && s.includes('€60'))
+
+  const brand = 'Monday Activewear paid today, 4200 for the spring campaign'
+  await send(20, 'coaching call day again. ' + brand, [
+    fact('coaching call day again', '', '', 'event', '', { about: coaching, text: 'Coaching calls today.', action: 'keep' }),
+    fact(brand, '4200', 'Monday Activewear', 'income', 'today')
+  ])
+  check('no invented event', !active('Coaching calls today.') && memory.facts().some(f => f.amount === '420000'))
+  accept()
+  for (const [day, message, person] of [
+    [28, 'Sam Ferreira says Monday Activewear wants a second campaign in June', 'Monday Activewear'],
+    [28, 'Marco booked 2 more sessions for next week, same 60 an hour', 'Marco'],
+    [30, 'Sam Ferreira is handling the June Monday Activewear campaign', 'Sam Ferreira']
+  ] as const) {
+    await send(day, message, [fact(message, '', person, 'event', '', { action: 'keep' })])
+    check(message, active(message) && !memory.suggestions().length)
+  }
+})

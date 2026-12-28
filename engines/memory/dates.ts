@@ -4,6 +4,7 @@ import type { Fact } from './types.ts'
 export const locales = ['en', 'de', 'fr', 'es', 'it', 'pt', 'nl']
 const calendarWords = (text: string) => text.toLowerCase().match(/[\p{L}\d]+/gu)?.join(' ') ?? ''
 const relative = new Map<string, { unit: Intl.RelativeTimeFormatUnit, delta: number }>()
+const dayLabels = new Set<string>()
 const shortMonths = new Map<string, number>()
 const months = new Map<string, number>(), weekdays = new Map<string, number>()
 for (const locale of locales) {
@@ -18,9 +19,27 @@ for (const locale of locales) {
   const formatRelative = new Intl.RelativeTimeFormat(locale, { numeric: 'auto' })
   for (const unit of ['day', 'week', 'quarter', 'month', 'year'] as const) {
     for (const delta of unit === 'day' ? [0, -1, 1, -2] : [0, -1, 1]) {
-      relative.set(calendarWords(formatRelative.format(delta, unit)), { unit, delta })
+      const label = formatRelative.format(delta, unit)
+      relative.set(calendarWords(label), { unit, delta })
+      if (unit === 'day' && delta <= 0) dayLabels.add(label)
     }
   }
+}
+
+// Keep the receipt anchored to its own local day, including in an answer
+// weeks later. Longer labels such as "avant-hier" must match first.
+const relativeDays = new RegExp('(?<![\\p{L}-])(?:' +
+  [...dayLabels].sort((a, b) => b.length - a.length).map(s => s.replace(/['’]/g, "['’]")).join('|') +
+  ')(?![\\p{L}-])', 'giu')
+
+export function receiptDescription(text: string, day: string, at: string) {
+  return text.replace(/^(?:\d{4}-\d\d-\d\d\s*[:—-]\s*)+/, '')
+    .replace(relativeDays, word => word.toLowerCase() === 'hier' && day !== localDay(at, -1) ? word : '')
+    .replace(/\s+([.,;!?])/g, '$1').replace(/\s{2,}/g, ' ').replace(/^[\s,;:—-]+|[\s,;:—-]+$/g, '')
+}
+
+export function addedDay(text: string, quote: string) {
+  return !!relativeDate(text, true) && !relativeDate(quote, true)
 }
 
 function relativeDate(text: string, dayOnly = false) {
@@ -225,7 +244,11 @@ function single(text: string, at: string, payment: boolean): Period | undefined 
 // Trust the member's date words, never the provider's inferred ISO field.
 // A date supplied only in normalized form must be recoverable from the
 // payment quote. Don't borrow another sentence's weekday.
-export function paymentDay(when: string, quote: string, at: string, fallback: string) {
+export function paymentDay(when: string, quote: string, at: string, fallback: string, inferred = '', language = '') {
+  // With no quoted date field, require both the ambiguous word and
+  // independent confirmation of the French reading from extraction.
+  if (!when && (language === 'fr' || !language && inferred === localDay(at, -1)) &&
+      calendarWords(quote).split(' ').includes('hier') && !period(quote, at, true)) when = 'hier'
   const phrase = when || quote
   const range = period(phrase, at, true)
   // A receipt can also name the period or work it pays for. An

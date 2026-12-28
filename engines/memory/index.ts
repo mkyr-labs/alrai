@@ -4,8 +4,8 @@ import { Lookup, database, id, label, localDay, mapPath, now, pages, pathIn, rea
 import { append, sessions, turns, type Turn } from './sessions.ts'
 import { openSchema } from './schema.ts'
 import { recall } from './recall.ts'
-import { changedDay, changedTime, hasSchedule, matchStatement, substitute } from './statements.ts'
-import { datedLine, midnight } from './dates.ts'
+import { changedDay, changedTime, hasSchedule, matchStatement, ruleOnPage, sameRule, scheduled, selectedTime, statements, substitute } from './statements.ts'
+import { datedLine, midnight, receiptDescription, validDay } from './dates.ts'
 import { answerFromMemory, currencies, currencyFor, measureText, sameAmount, unknownPrice } from './money.ts'
 import { quoted } from './details.ts'
 import type { Action, Context, Episode, Fact, Notes, Observation, Suggestion } from './types.ts'
@@ -16,7 +16,7 @@ export { turns, sessions } from './sessions.ts'
 export { ground, quoted, statedAmount } from './details.ts'
 export { hasSchedule } from './statements.ts'
 export { answerFromMemory, currencies, currencyFor, currencyReply, financeNotice, measureText, possibleTotal, unknownPrice, verifyAmount, withoutParty } from './money.ts'
-export { period, lookupText, dayReply } from './dates.ts'
+export { period, lookupText, dayReply, addedDay } from './dates.ts'
 
 const file = 'memory/memory.sqlite'
 
@@ -45,6 +45,10 @@ export function memoryDigest(home: string, at: string, source: string | string[]
 const normalize = (text: string) => text.trim().toLowerCase().replace(/\s+/g, ' ')
 const lines = (text: string) => text.split(/\r?\n/)
 const waiting = 'Waiting for your OK: '
+
+function datedKey(key: string, day: string) {
+  return key.replace(/^(\S+ )\d{4}-\d\d-\d\d /, (_, flow) => flow + day + ' ')
+}
 
 function approvalNotice(items: Suggestion[]) {
   const pages = [...new Set(items.map(s => label(s.about)))]
@@ -96,7 +100,19 @@ export class Memory {
     const at = now(this.home)
     const rows = this.db.prepare('SELECT * FROM facts ' + (history ? '' :
       'WHERE validFrom <= ? AND (validUntil IS NULL OR validUntil > ?) ') + 'ORDER BY created DESC, rowid DESC')
-    return rows.all(...(history ? [] : [at, at])) as unknown as Fact[]
+    const facts = rows.all(...(history ? [] : [at, at])) as unknown as Fact[]
+    // Older versions saved the approved wording without changing the
+    // payment date. Honor an explicit date heading on that exact approval
+    // without rewriting old rows or interpreting arbitrary chat text.
+    for (const f of facts) {
+      if (f.kind !== 'payment') continue
+      const day = f.text.match(/^(\d{4}-\d\d-\d\d):\s/)?.[1]
+      if (!day || f.key.startsWith(f.flow + ' ' + day + ' ') || !validDay(day)) continue
+      if (!this.db.prepare("SELECT 1 FROM suggestions WHERE fact=? AND afterText=? AND status='accepted'").get(f.id, f.text)) continue
+      f.validFrom = midnight(day)
+      f.key = datedKey(f.key, day)
+    }
+    return facts
   }
 
   visibleFacts() { return this.facts(true) }
@@ -108,9 +124,16 @@ export class Memory {
     const facts = this.facts(true)
     const stale = new Set(changes.filter(s => {
       const page = pages.find(p => p.address === s.about)
-      const line = String(s.status === 'accepted' ? s.afterText : s.beforeText)
+      const line = String(s.status === 'accepted' ? s.afterText : s.action === 'add' ? '' : s.beforeText)
       if (!page || !line || matchStatement(page.text, [line]) || lines(page.text).includes(line)) return false
       const fact = facts.find(f => f.id === s.fact)
+      // An approved edit may contain multiple sentences inside a
+      // paragraph. Require the exact sequence at statement boundaries.
+      if (s.status === 'accepted' && page.text.includes(line)) {
+        const parts = statements(page.text)
+        if (parts.some(p => page.text.startsWith(line, p.start) &&
+          parts.some(end => end.start + end.source.length === p.start + line.length))) return false
+      }
       if (s.status === 'accepted' && fact?.kind === 'payment') {
         const match = lines(page.text).filter(l => sameAmount(fact, l) &&
           !changes.some(other => other !== s && other.about === s.about && other.afterText === l))
@@ -273,7 +296,7 @@ export class Memory {
     // Schedule changes require a matching Map statement and approval.
     // A guessed ID/key must never retire another rule on its own.
     const schedule = !payment && ['detail', 'preference', 'pattern'].includes(item.kind) &&
-      item.action !== 'remove' && (hasSchedule(item.text) || item.action === 'change' && hasSchedule(item.oldLine))
+      item.action !== 'remove' && (hasSchedule(item.text) || item.action === 'change' && scheduled(item.oldLine))
     const selected = schedule && item.action === 'change' ? context.facts.find(f =>
       f.id === item.replaces && f.about === about && !f.flow)?.text || item.oldLine : ''
     const current = all.filter(f => f.about === about && (!f.validUntil || !payment && f.validUntil > start))
@@ -287,6 +310,10 @@ export class Memory {
       // A receipt and a price can share a subject, currency and amount.
       // Repeated reports of the same event reinforce its own entry.
       key = [item.flow, localDay(start), item.currency, item.amount, normalize(item.person || item.key)].join(' ')
+      if (item.kind === 'payment' && item.action !== 'remove') {
+        const day = localDay(start)
+        item.text = day + ': ' + receiptDescription(item.text, day, at)
+      }
     }
     const same = current.find(f => f.key === key && f.kind === item.kind &&
       !(f.person && item.person && normalize(f.person) !== normalize(item.person)))
@@ -337,7 +364,19 @@ export class Memory {
     if (matchStatement(body, [item.text])) return next
     if (schedule) {
       const before = item.action === 'change' ? changedTime(body, item.quote, item.text, selected) : undefined
-      this.propose(next, before ? 'change' : 'add', before ?? '', item.reason, false)
+      // The selected fact may have been kept only in memory. Show its
+      // original value on the card and retire it only upon approval.
+      const priorRule = before || (selected && selectedTime(selected, item.quote, item.text) &&
+        current.some(f => f.id === item.replaces && f.text === selected) ? selected : '')
+      this.propose(next, before ? 'change' : 'add', priorRule, item.reason, false)
+      // A routine can be written on both a subject page and a schedule.
+      // Each Map edit requires its own exact line and its own approval.
+      if (priorRule) for (const other of map) {
+        if (other.address === about) continue
+        const source = selected && sameRule(priorRule, selected) ? selected : priorRule
+        const duplicate = ruleOnPage(other.text, source, label(about))
+        if (duplicate) this.propose(next, 'change', duplicate, item.reason, false, undefined, other.address)
+      }
       return next
     }
     const mapOnly = !prior && !current.some(f => f.key === normalize(item.key))
@@ -372,10 +411,10 @@ export class Memory {
     this.db.prepare("UPDATE suggestions SET status='superseded' WHERE fact=? AND status='pending'").run(old)
   }
 
-  private propose(fact: string, action: Action, before: string, reason: string, correction: boolean, dated?: string) {
+  private propose(fact: string, action: Action, before: string, reason: string, correction: boolean, dated?: string, page?: string) {
     this.db.prepare(`INSERT INTO suggestions(id,fact,about,action,beforeText,afterText,reason,source,turn,correction)
-      SELECT ?,id,about,?,?,CASE WHEN ?='remove' THEN '' ELSE coalesce(?,text) END,?,source,turn,? FROM facts WHERE id=?`)
-      .run(id('p'), action, before, action, dated ?? null, reason, Number(correction), fact)
+      SELECT ?,id,coalesce(?,about),?,?,CASE WHEN ?='remove' THEN '' ELSE coalesce(?,text) END,?,source,turn,? FROM facts WHERE id=?`)
+      .run(id('p'), page ?? null, action, before, action, dated ?? null, reason, Number(correction), fact)
   }
 
   decide(key: string, decision: 'accept' | 'reject', edited?: string) {
@@ -398,14 +437,27 @@ export class Memory {
         if (!s.beforeText) throw new Error('No matching line. Review the page and edit it by hand.')
         text = substitute(old, s.beforeText, after)
       }
-      writePage(this.home, s.about, text)
-      if (s.action === 'change' && !s.correction && hasSchedule(s.beforeText)) {
+      if (!s.correction && scheduled(s.beforeText)) {
         const prior = this.facts().filter(f => f.about === s.about && f.id !== s.fact && !f.flow &&
-          matchStatement(s.beforeText, [f.text]))
+          sameRule(s.beforeText, f.text))
         if (prior.length === 1) this.replace(prior[0]!.id, s.fact, now(this.home))
       }
       if (edited !== undefined && after) {
         const fact = this.facts(true).find(f => f.id === s.fact)!
+        const dates = after.match(/\b\d{4}-\d\d-\d\d\b/g) ?? []
+        if (fact.kind === 'payment' && dates.length) {
+          const day = dates[0]!
+          if (!validDay(day) || dates.length > 1 && !after.startsWith(day)) {
+            throw new Error('Start the payment line with one valid date (YYYY-MM-DD).')
+          }
+          if (localDay(fact.validFrom) !== day) {
+            const identity = datedKey(fact.key, day)
+            if (this.facts().some(f => f.id !== fact.id && f.about === fact.about && f.key === identity)) {
+              throw new Error('That payment already exists on this day. Check the date before accepting.')
+            }
+            this.db.prepare('UPDATE facts SET validFrom=?, key=? WHERE id=?').run(midnight(day), identity, s.fact)
+          }
+        }
         const keep = (fact.kind === 'payment' || fact.kind === 'rate') && sameAmount(fact, after)
         const reset = keep ? '' : ', amount=NULL, currency=NULL, flow=NULL, person=NULL, role=NULL'
         this.db.prepare('UPDATE facts SET text=?' + reset + ' WHERE id=?').run(after, s.fact)
@@ -415,6 +467,7 @@ export class Memory {
         }
       }
       this.db.prepare("UPDATE suggestions SET status='accepted', afterText=? WHERE id=?").run(after, key)
+      writePage(this.home, s.about, text)
       return s
     })
     this.refresh()

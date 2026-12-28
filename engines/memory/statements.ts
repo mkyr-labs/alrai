@@ -5,7 +5,7 @@ import { weeklyScope } from './dates.ts'
 const bullet = /^(?:[-*+•]\s+)/
 const key = (s: string) => s.trim().replace(bullet, '').replace(/[.!?;]$/, '').replace(/\s+/g, ' ').toLowerCase()
 
-function statements(text: string) {
+export function statements(text: string) {
   const result = []
   for (const match of text.matchAll(/[^\r\n]+/g)) {
     const line = match[0]
@@ -64,10 +64,38 @@ export function hasSchedule(text: string) {
   return times(text).length > 0 || hours.test(text)
 }
 
+export function scheduled(text: string) {
+  return hasSchedule(text) || weeklyScope(text).size > 0
+}
+
+// Find another rendering of a selected rule, e.g. 7am and 07:00.
+// Compare the old values, never just the proposed replacement time.
+export function sameRule(left: string, right: string, parent?: string) {
+  if (key(left) === key(right)) return true
+  const a = weeklyScope(left), b = weeklyScope(right)
+  if (a.size !== b.size || [...a].some(day => !b.has(day))) return false
+  const time = singleTime(left)
+  if (time !== singleTime(right) || time === undefined && (!a.size || hasSchedule(left) || hasSchedule(right))) return false
+  if (/\d/.test(left.replace(clock, '') + right.replace(clock, ''))) return false
+  const subject = (line: string) => itemWords(line.replace(clock, '')).filter(w => !weeklyScope(w).size)
+  const subset = (words: string[], other: string[]) => words.length > 0 && words.every(w =>
+    other.some(v => v === w || Math.min(w.length, v.length) >= 4 && (w.startsWith(v) || v.startsWith(w))))
+  const x = subject(left), y = subject(right)
+  // On a second page the only extra qualifier allowed is the source
+  // page itself. "Calls" on Coaching is not a match for "Team calls".
+  if (parent) return subset(x, [...y, ...itemWords(parent)]) && subset(y, x)
+  return subset(x, y) || subset(y, x)
+}
+
+export function ruleOnPage(body: string, selected: string, parent?: string) {
+  const matches = statements(body).filter(p => sameRule(p.source, selected, parent))
+  if (matches.length === 1) return matches[0]!.source
+}
+
 // The provider selects the rule. A new day qualifies a general rule,
 // but moving an existing weekly appointment can change its day too.
 export function selectedTime(before: string, quote: string, next: string) {
-  if (!hasSchedule(before) || !weeklyScope(before).size && weeklyScope(next + ' ' + quote).size) return false
+  if (!scheduled(before) || !weeklyScope(before).size && weeklyScope(next + ' ' + quote).size) return false
   const evidence = times(quote)
   const otherNumbers = (line: string) => line.replace(clock, '').match(/\d+\p{L}*/gu)?.join(' ')
   return otherNumbers(next) === otherNumbers(quote) && times(next).every(t => evidence.some(e => e.minute === t.minute))
@@ -91,7 +119,7 @@ export function changedTime(text: string, quote: string, next: string, selected:
   }
   const target = subject(next)
   const matches = statements(text).filter(({ source }) => hasSchedule(source) && subject(source) === target)
-  const chosen = matchStatement(text, [selected])
+  const chosen = selected && (matchStatement(text, [selected]) ?? ruleOnPage(text, selected))
   const before = matches.length === 1 ? matches[0]!.source : chosen
   if (!before || !selectedTime(before, quote, next)) return
   if (!selected && times(quote).length > times(next).length && correctedTime(quote, next) !== singleTime(before)) return

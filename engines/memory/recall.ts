@@ -2,7 +2,7 @@ import { label, localDay, now, terms, type Page, type Related } from '@alrai/kit
 import type { Memory } from './index.ts'
 import type { Context, Fact } from './types.ts'
 import type { Turn } from './sessions.ts'
-import { locate, substitute } from './statements.ts'
+import { hasSchedule, locate, substitute } from './statements.ts'
 import { period, selectVersions } from './dates.ts'
 import { currencyFor, measureText } from './money.ts'
 import { filler } from './items.ts'
@@ -53,8 +53,10 @@ export function recall(memory: Memory, question: string, budget: number, related
     if (f.profile) include(result.profile, label(f.about) + ': ' + f.text)
   }
 
+  const time = hasSchedule(question)
   const ranked = facts.map(f => {
     const direct = overlap([f.person, f.role, f.text, f.key, label(f.about)].join(' ')) +
+      (time && !f.flow && hasSchedule(f.text) ? 2 : 0) +
       (day === localDay(f.validFrom) ? 2 : 0)
     const relevance = score('memory:' + f.id) + score(f.about) + 5 * direct
     const used = f.lastUsed && f.lastUsed > f.lastSeen ? f.lastUsed : f.lastSeen
@@ -108,6 +110,13 @@ export function recall(memory: Memory, question: string, budget: number, related
   const areas = new Set(matches.map(r => r.f.about))
   const priority = (p: Page) => 4 * overlap(label(p.address)) + overlap(p.text) + Number(areas.has(p.address))
   addPairs(matches, map.filter(priority).sort((a, b) => priority(b) - priority(a)))
+  // An overview may have no shared words with a hand-written page.
+  // Give short, independent pages a chance before filling the budget
+  // with indirect chat history and subjects already covered by facts.
+  const covered = new Set(versions.filter(f => f.flow).map(f => f.about))
+  for (const p of map) {
+    if (!priority(p) && !covered.has(p.address) && p.text.trim() && p.text.length <= 300) addPage(p)
+  }
   const summaries = new Set<string>()
   const episodes = memory.episodes(true)
   const weight = (e: typeof episodes[number]) => (e.scope === 'day' && e.name === day ? 20 : 0)
@@ -120,6 +129,7 @@ export function recall(memory: Memory, question: string, budget: number, related
   }
   // Leave search hits first, then use otherwise empty space for general planning questions.
   addPairs(ranked.filter(r => !r.direct).sort((a, b) => b.rank - a.rank || b.used.localeCompare(a.used)),
-    map.filter(p => !priority(p) && p.text.trim()).sort((a, b) => score(b.address) - score(a.address) || b.modified - a.modified))
+    map.filter(p => !priority(p) && p.text.trim() && !result.pages.some(page => page.address === p.address))
+      .sort((a, b) => score(b.address) - score(a.address) || b.modified - a.modified))
   return result
 }

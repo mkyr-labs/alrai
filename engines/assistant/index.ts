@@ -66,6 +66,10 @@ function lookupCommand(draft: string, request: string, context: Context): Query 
     if (typeof data.period === 'string' && quoted(request, data.period)) query.period = data.period
     if (typeof data.refund === 'boolean') query.refund = data.refund
     if (typeof data.total === 'boolean') query.total = data.total
+    if (typeof data.language === 'string') query.language = data.language.toLowerCase().split('-')[0]
+    if (operation === 'rate' && Array.isArray(data.offers)) {
+      query.offers = data.offers.filter((line: unknown) => typeof line === 'string' && line.length <= 240)
+    }
     if (['', 'hour', 'day', 'week', 'month', 'year'].includes(data.unit)) query.unit = data.unit
     if (Array.isArray(data.matches)) query.matches = context.facts.filter((_, i) =>
       data.matches.map(String).includes(String(i + 1))).map(f => f.id)

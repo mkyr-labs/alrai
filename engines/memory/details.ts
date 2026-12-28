@@ -1,7 +1,7 @@
 import { localDay, terms } from '@alrai/kit'
-import { paymentDay, period, supportedDay } from './dates.ts'
+import { paymentDay, period, receiptDescription, supportedDay } from './dates.ts'
 import { itemWords } from './items.ts'
-import { correctedTime, selectedTime } from './statements.ts'
+import { correctedTime, selectedTime, singleTime } from './statements.ts'
 import { currencies, display, minor, numbers, withoutParty } from './money.ts'
 import type { Context, Observation } from './types.ts'
 
@@ -13,6 +13,7 @@ export function quoted(message: string, quote: string) {
 
 interface Source {
   message: string
+  language?: string
   at: string
   currency: string
   knownCurrencies: ReadonlySet<string>
@@ -211,7 +212,7 @@ export function ground(item: Observation, input: Source) {
       sentences.find(s => numbers(s).some(n => n.amount === item.amount)) ?? ''
     const outside = !when && item.when && quoted(message, item.when) && period(item.when, at, true)?.from !== localDay(at)
     const datedText = withoutParty(receipt, item.person || transfer?.person)
-    const day = completing ? oldDay : outside ? '' : paymentDay(when, datedText, at, item.amount ? fallback : '')
+    const day = completing ? oldDay : outside ? '' : paymentDay(when, datedText, at, item.amount ? fallback : '', start, input.language)
     if (transfer && correcting && !when && day === oldDay && item.amount === transfer.amount &&
         item.currency === transfer.currency && transfer.kind === 'payment' && item.person === transfer.person) item.action = 'none'
     if (!item.amount) {
@@ -299,14 +300,20 @@ export function ground(item: Observation, input: Source) {
       item.replaces = match.id
     }
   }
+  // The checked date is supplied by the store. A provider may already
+  // have put it on the line. Validate the remaining numbers separately.
+  if (isPayment && item.validFrom && item.text.startsWith(item.validFrom)) {
+    item.text = receiptDescription(item.text, item.validFrom, at)
+  }
   const values = numbers(item.text)
   const source = new Set(words(item.quote).split(' '))
   const related = words(item.text).split(' ').some(w => source.has(w) && (w.length > 3 || /\d/.test(w)))
   const differs = (a: typeof values, b: typeof values) => a.some(n => !b.some(v => n.unit === v.unit && n.amount === v.amount))
   const moved = !monetary && correctedTime(item.quote, item.text) !== undefined
   if (moved && input.correction && !item.replaces && item.action === 'add') item.action = 'change'
-  const clockChange = moved || !monetary && item.oldLine && selectedTime(item.oldLine, item.quote, item.text)
-  if (item.text.length > item.quote.length * 2 + 60 || !related ||
+  const clockChange = moved || !monetary && (item.oldLine || singleTime(item.quote) !== undefined &&
+    singleTime(item.text) === singleTime(item.quote)) && selectedTime(item.oldLine || item.quote, item.quote, item.text)
+  if (item.text.length > item.quote.length * 2 + 60 || !related && !(clockChange && item.replaces && singleTime(item.text) !== undefined) ||
       !clockChange && (!monetary && differs(evidence, values) || differs(values, evidence)) ||
       currencies(item.text).some(u => u !== item.currency && !supplied.includes(u)) ||
       (item.amount && !values.some(n => n.amount === item.amount))) item.text = isPayment && short && input.singleFact ? message : item.quote
@@ -335,6 +342,11 @@ export function ground(item: Observation, input: Source) {
   if (dateOnly) item.text = item.validFrom ? item.validFrom + ' — ' + dateOnly.text : dateOnly.text
   if (isPayment && item.amount && !dateOnly) {
     const unit = display(item.amount, item.currency ?? '')
+    // Completing a receipt with a bare amount or an echoed follow-up
+    // keeps the original item and payee instead of conversational filler.
+    if (transfer?.kind === 'event' && (quoted(item.text, item.quote) || !itemWords(item.text, item.person ?? '').length)) {
+      item.text = transfer.text
+    }
     if (!numbers(item.text).some(n => n.amount === item.amount)) item.text += ' — ' + unit
     if (input.returned) item.amount = String(-BigInt(item.amount))
   }
