@@ -49,7 +49,10 @@ export function duplicates(count: number) {
 export function describePreview(result: Preview) {
   const format = result.decimal === 'whole numbers' ? result.decimal : 'decimal ' + result.decimal
   const count = result.rows.length
-  return [`${count} ${count === 1 ? 'row' : 'rows'}, dates ${result.dateOrder.toUpperCase()}, ${format}. ${result.newEntries} to import, ${result.skipped} to skip.`,
+  const header = `${count} ${count === 1 ? 'row' : 'rows'}, ${result.inCount} money in, ${result.outCount} money out. ` +
+    `Dates ${result.dateOrder.toUpperCase()}, ${format}. ${result.newEntries} to import, ${result.skipped} to skip.`
+  const unused = result.unusedColumns.map(name => JSON.stringify(name)).join(', ')
+  return [header, ...(unused ? [`Unused columns: ${unused}. Check the direction of each payment before confirming.`] : []),
     ...result.rows.map(row => {
       const action = row.skip ? 'Skip likely duplicate  ' : row.duplicate ? 'Keep likely duplicate  ' : ''
       return `Row ${row.record}  ${action}${describe(row)}`

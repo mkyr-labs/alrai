@@ -84,6 +84,8 @@ export function parseCsv(input: Csv) {
   const [first, ...data] = records(csv, separator)
   if (!first || !data.length) throw new Error('Provide a CSV header and at least one entry.')
   const col = columns(first)
+  const used = new Set(Object.values(col))
+  const unusedColumns = first.filter((_, i) => !used.has(i))
   const rows = data.map((row, i) => {
     const record = i + 2
     if (row.length !== first.length) throw new Error(`Check the number of columns in CSV row ${record}. Quote amounts that contain the separator.`)
@@ -108,7 +110,8 @@ export function parseCsv(input: Csv) {
   if (!integers && formats.length > 1) throw new Error('Which mark separates the decimal places? Choose --decimal dot or --decimal comma.')
   const dateOrder = dates[0]!, format = formats[0]!
   return {
-    dateOrder, decimal: integers ? 'whole numbers' : format, keep: input.keep?.split(',').map(Number) ?? [],
+    dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns,
+    keep: input.keep?.split(',').map(Number) ?? [],
     rows: rows.map(({ row, record, raw, direction }) => {
       const cell = (index: number) => row[col.moneyId] ? unescapeCell(row[index] ?? '') : row[index] ?? ''
       try {
@@ -167,7 +170,9 @@ export function preview(batch: Batch, existing: (Omit<Fields, 'amount'> & { id: 
   if (keep.size) throw new Error('Only keep rows marked as likely duplicates. Check the preview and the row numbers.')
   const duplicates = rows.filter(row => row.duplicate).length
   const skipped = rows.filter(row => row.skip).length
-  return { dateOrder: batch.dateOrder, decimal: batch.decimal, rows, duplicates, skipped, newEntries: rows.length - skipped }
+  const inCount = rows.filter(row => row.direction === 'in').length
+  return { dateOrder: batch.dateOrder, decimal: batch.decimal, unusedColumns: batch.unusedColumns,
+    inCount, outCount: rows.length - inCount, rows, duplicates, skipped, newEntries: rows.length - skipped }
 }
 
 function quote(cell: string) {
