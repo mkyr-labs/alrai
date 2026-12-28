@@ -19,18 +19,26 @@ export type Change =
     | { command: 'delete' | 'restore' }
   ))
 
+// Strip formatting before shortening a preview so a cut inside a link
+// doesn't expose half of its address. Keep lines for edit comparisons.
+export function plainLines(text: string) {
+  return text.split(/\r?\n/).map(line => {
+    const value = line.trim()
+    if (/^[-=]{3,}$/.test(value) || (value.includes('|') && /^[ \t:|-]+$/.test(value))) return ''
+    return value.replace(/^(?:#{1,6}|[-*+>]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/, '')
+      .replace(/!?\[([^[\]]*)\]\([^)]*(?:\)|$)/g, '$1')
+      .replace(/(?<!\w)_([^_]+)_(?!\w)/g, '$1')
+      .replace(/[\x60*~]|_{2}/g, '').replace(/^\||\|$/g, '').replace(/\|/g, ' · ').replace(/\s+/g, ' ').trim()
+  }).join('\n')
+}
+
 export function summary({ text, ...note }: Note): Summary {
   // Quick capture uses the first nonblank line as the title but keeps it in the file.
   const body = text.trimStart()
   const end = body.indexOf('\n')
   const first = end === -1 ? body : body.slice(0, end)
   const start = first.trimEnd().replaceAll('\t', ' ') === note.title ? first.length : 0
-  const preview = body.slice(start, start + 600)
-    .replace(/^[ \t]*(?:[ \t:|-]*\|[ \t:|-]*|[-=]{3,})[ \t]*$/gm, ' ')
-    .replace(/^\s*(?:#{1,6}|[-*+>]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, '')
-    .replace(/!?\[([^\]]*)\]\([^)]*(?:\)|$)/g, '$1')
-    .replace(/(?<!\w)_([^_\n]+)_(?!\w)/g, '$1')
-    .replace(/[\x60*~]|_{2}/g, '').replace(/\|/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+  const preview = plainLines(body.slice(start, start + 600)).replace(/\s+/g, ' ').trim().slice(0, 120)
   return { ...note, preview, detail: preview }
 }
 

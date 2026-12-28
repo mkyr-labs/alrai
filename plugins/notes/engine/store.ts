@@ -2,7 +2,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, renameSync } from 'node:
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, pathIn, save, transaction } from '@alrai/kit'
-import { folder, label, NoteChanged, open, readMarkdown, summary, unreadable, type Change, type Summary, type prepare } from './markdown.ts'
+import { folder, label, NoteChanged, open, plainLines, readMarkdown, summary, unreadable, type Change, type Summary, type prepare } from './markdown.ts'
 
 export type Filters = { tag?: string, pinned?: boolean, archived?: boolean, trash?: boolean }
 type DB = ReturnType<typeof database>
@@ -47,7 +47,9 @@ export function pending(home: string): Request[] {
 
 // Center the short card on the first change. Keep the complete comparison in
 // the summary so every client can show the full edit before approval.
-function previewEdit({ title, before, after }: Comparison) {
+function previewEdit(full: Comparison) {
+  const before = plainLines(full.before)
+  const after = plainLines(full.after)
   let first = 0
   while (first < before.length && before[first] === after[first]) first++
   let suffix = 0
@@ -60,12 +62,12 @@ function previewEdit({ title, before, after }: Comparison) {
     if (/[\uDC00-\uDFFF]/.test(text.charAt(from))) from--
     let to = Math.min(end < 0 ? text.length : end, from + 120)
     if (/[\uDC00-\uDFFF]/.test(text.charAt(to))) to++
-    const detail = text.slice(from, to).replace(/\s+/g, ' ').trim().replace(/^\|(.+)\|$/, '$1').replace(/\s*\|\s*/g, ' · ')
+    const detail = text.slice(from, to).replace(/\s+/g, ' ').trim()
     if (!detail) return '(empty)'
     return (from > line ? '…' : '') + detail + (to < text.length && text[to] !== '\n' ? '…' : '')
   }
   const oldText = excerpt(before), newText = excerpt(after)
-  return { title, before: oldText, after: newText, shortened: oldText !== before || newText !== after }
+  return { title: full.title, before: oldText, after: newText, shortened: oldText !== full.before || newText !== full.after }
 }
 
 export function propose(db: DB, change: Change, detail: string | Comparison, session?: string, turn?: string): Request {

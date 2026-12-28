@@ -11,6 +11,7 @@ export default function NotesReview({ item, run, busy, change }: ScreenProps & {
       <p>{preview.title}</p>
       <p className="plugin-summary"><b>Before</b><br />{preview.before}</p>
       <p className="plugin-summary"><b>After</b><br />{preview.after}</p>
+      {preview.shortened && preview.before === preview.after && <p>Open the full edit to see what changed.</p>}
     </> : <p className="plugin-summary">{summary || "This change has no preview. Cancel it and try again."}</p>}
     <div>
       {summary && <button className="btn primary" disabled={busy}
