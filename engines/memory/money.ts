@@ -273,7 +273,7 @@ function mapPrices(pages: Context['pages'], versions: Fact[], overview = false, 
   const ratePages = new Set(versions.filter(f => f.kind === 'rate').map(f => f.about))
   const picked = new Set(offers.map(line => line.trim().replace(/[.!;]$/, '')))
   return pages.flatMap(page => {
-    const sheet = ratePages.has(page.address) || /(?:^|[:/])(?:prices|products|offers)$/.test(page.address)
+    const sheet = ratePages.has(page.address) || /(?:^|[:/])(?:prices|products|offers)(?:\/|$)/.test(page.address)
     return statements(page.text).flatMap(({ source }) => {
       if (recorded.has(source)) return []
       const selected = picked.has(source.replace(/[.!;]$/, ''))
@@ -288,34 +288,40 @@ function mapPrices(pages: Context['pages'], versions: Fact[], overview = false, 
 
 // Never interpolate the model's prose into an amount. Format the
 // stored value and the confirmed billing unit in the requested language.
-function rateLabel(f: Fact, query: Query, currency: string) {
-  const line = statements(measureText(f, currency)).find(p => sameAmount(f, p.source))?.source ?? f.text
+function basis(line: string, query: Query) {
   const unit = duration(line)
   if (!unit) {
-    const subject = f.person || (query.scope !== 'all' && query.subject) || label(f.about).split(' → ').at(-1)
-    const basis = line.match(/\bper\s+\p{L}+/iu)?.[0]
-    return { text: line, answer: subject + ' — ' + display(f.amount!, f.currency || currency) +
-      (basis && (!query.language || query.language === 'en') ? ' ' + basis : '') }
+    const phrase = line.match(/\bper\s+\p{L}+/iu)?.[0]
+    return phrase && (!query.language || query.language === 'en') ? ' ' + phrase : ''
   }
   const language = locales.includes(query.language ?? '') ? query.language : 'en'
   const name = new Intl.NumberFormat(language, { style: 'unit', unit, unitDisplay: 'long' })
     .formatToParts(1).find(p => p.type === 'unit')?.value ?? unit
+  return '/' + name
+}
+
+function rateLabel(f: Fact, query: Query, currency: string) {
+  const line = statements(measureText(f, currency)).find(p => sameAmount(f, p.source))?.source ?? f.text
   const subject = f.person || (query.scope !== 'all' && query.subject) || label(f.about).split(' → ').at(-1)
   const amount = display(f.amount!, f.currency || currency)
-  return { text: line, answer: subject + ' — ' + amount + '/' + name }
+  return { text: line, answer: subject + ' — ' + amount + basis(line, query) }
 }
 
 // A price sheet may have an introductory heading and several services
 // in one paragraph. Preserve the service and its unit, omit trailing notes.
-function offerLabel(line: string) {
+function offerLabel(line: string, query: Query) {
   const part = line.replace(/[.!;]$/, '')
   const [first, other] = [...figures(part)]
-  if (!first || other) return part
-  const value = part.split(/,\s+/).find(s => figures(s).next().value) ?? part
-  const head = part.split(/\s*[:,]\s*/).filter(x => x && !/\d/.test(x)).at(-1)
-  if (head && !value.includes(head)) return head + ' — ' + value
-  const prefix = value.split(/\s*:\s*/).filter(s => !/\d/.test(s)).at(-1)
-  return prefix ? prefix + ' — ' + value.split(':').at(-1)!.trim() : value
+  const unit = duration(part)
+  const plain = unit ? numbers(part).filter(n => !n.unit) : []
+  const amount = first?.amount ?? (plain.length === 1 ? plain[0]?.amount : undefined)
+  if (!amount || other) return part
+  const value = part.split(/,\s+/).find(s => numbers(s).some(n => n.amount === amount)) ?? part
+  const heading = part.split(/\s*[:,]\s*/).filter(x => x && !/\d/.test(x))
+  const subject = heading.length ? heading.slice(heading.length > 2 ? 1 : 0).join(' · ') :
+    value.split(/[£€$\d]/)[0]!.trim()
+  const price = display(amount, first?.currency)
+  return (subject ? subject + ' — ' : '') + price + basis(part, query)
 }
 
 function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>, message: string, currency: string) {
@@ -333,7 +339,7 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
   const entries = [
     ...typed,
     ...lines.filter(l => !typed.some(t => t.link === l))
-      .map(link => ({ text: link.text, answer: offerLabel(link.text), id: '', person: '', link }))
+      .map(link => ({ text: link.text, answer: offerLabel(link.text, query), id: '', person: '', link }))
   ]
   const party = query.scope === 'party' && query.subject
   const unit = query.unit ?? duration(message)
@@ -361,7 +367,9 @@ function prices(query: Query, facts: Fact[], lines: ReturnType<typeof mapPrices>
     const description = itemWords(e.text)
     return words.length && words.every(w => description.some(d => d === w || d.length >= 4 && w.startsWith(d)))
   })
-  return result(all || party && candidates.length === 1 && !topic && !unit && !qualifier(message) ?
+  const soleParty = party && candidates.length === 1 && !qualifier(message) &&
+    (!unit || duration(candidates[0]!.text) === unit)
+  return result(all || soleParty ?
     candidates : exact.length ? exact : matched.filter(e => candidates.includes(e)))
 }
 

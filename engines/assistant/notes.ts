@@ -196,10 +196,29 @@ export function parseNotes(data: Partial<Query> & {
     }
     return notes
   }
-  const selected = chosen && input.context.facts.find(f => f.id === chosen && f.kind === 'undated')
-  const undated = selected ? [selected] : input.pending.filter(f => f.kind === 'undated')
   const leading = message.split(/[.;](?:\s|$)/)[0]!
-  const calendar = undated.length ? period(leading, input.at, true) : undefined
+  const calendar = input.pending.some(f => f.kind === 'undated') || correction || chosen ?
+    period(leading, input.at, true) : undefined
+  // A later correction may follow an unrelated turn. With no ID,
+  // require one matching direction, amount and party, plus evidence
+  // for either the payment day or the name in this message.
+  if (!chosen && correction && picked?.person && picked.amount && data.facts.length === 1) {
+    const confirmedDay = dayReply(leading, input.at)
+    const party = line(picked.person)
+    const named = party.split(/\s+/).some(word => word.length >= 4 && quoted(message, word))
+    const matches = input.context.facts.filter(f => (f.kind === 'payment' || f.kind === 'undated') &&
+      f.flow === picked.kind && f.amount === minor(line(picked.amount)) && quoted(f.person ?? '', party) &&
+      (named && !when || confirmedDay && (f.kind === 'undated' || localDay(f.validFrom) === confirmedDay)))
+    if (matches.length === 1 && matches[0]) {
+      const match = matches[0]
+      if (confirmedDay && match.kind === 'payment' && (!picked.currency || match.currency === picked.currency)) return notes
+      picked.replaces = match.id
+      picked.action = 'change'
+    }
+  }
+  const ref = picked && resolve(line(picked.replaces))
+  const selected = ref && input.context.facts.find(f => f.id === ref && f.kind === 'undated')
+  const undated = selected ? [selected] : input.pending.filter(f => f.kind === 'undated')
   const explained = undated.length && data.facts.length <= 1 && (correction || !transfers.length &&
     data.facts.every(f => f.kind === 'event' && !f.person && !f.amount)) &&
     calendar?.from && calendar.from === calendar.until && calendar.from <= input.today && /\d/.test(leading) &&

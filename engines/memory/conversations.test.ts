@@ -1238,3 +1238,101 @@ replay('agency diary', 30, async (t, check) => {
   both(check, 'J English price', await ask('2027-06-21', 'what do I charge for workshops this month?', 'PRICE', 'workshops', 'topic'),
     s => s.includes('€30') && !/costa|12 seats|Milan/.test(s))
 })
+
+replay('lookup after edits, review and clarification', 13, async (t, check) => {
+  const anna = 'Anna Smith paid me 200 EUR today'
+  const jane = 'Anna Jones paid me 200 EUR today'
+  const paid = (text: string) => fact(text, '200', text.split(' paid')[0], 'income', 'today')
+  const collision = trial(t)
+  for (const text of [anna, jane]) {
+    await collision.send(20, text, [paid(text)])
+    if (text === anna) collision.accept()
+  }
+  const pending = collision.memory.suggestions()[0]!
+  assert.throws(() => collision.memory.decide(pending.id, 'accept', '2027-05-20: Anna Smith paid 200 EUR'), /already exists/)
+  check('edited name would duplicate another receipt', collision.memory.suggestions()[0]?.id === pending.id &&
+    collision.memory.facts().length === 2)
+
+  const names = trial(t)
+  await names.send(20, anna, [paid(anna)])
+  names.memory.decide(names.memory.suggestions()[0]!.id, 'accept', '2027-05-20: Anna Jones paid 250 EUR')
+  const nameQuery = async (name: string) => (await names.ask('What did ' + name + ' pay me?', marker('INCOME', name, 'party'))).answer
+  check('shared first name edit', !(await nameQuery('Anna Smith')).includes('250') && (await nameQuery('Anna Jones')).includes('250'))
+  const update = 'Anna Jones paid me 260 EUR, not 250'
+  await names.send(21, update, [fact(update, '260', 'Anna Jones', 'income', '',
+    { action: 'change', replaces: '1', text: 'Anna Jones paid 260 EUR' })], { type: 'correction' })
+  names.accept()
+  check('correction after name and amount edit', names.memory.facts().length === 1 && (await nameQuery('Anna Jones')).includes('260'))
+
+  for (const change of ['Map', 'Forget', 'second call', 'second connection']) {
+    const { memory, home, page, send, accept } = trial(t)
+    for (const text of [anna, jane]) { await send(20, text, [paid(text)]); accept() }
+    const changeData = () => {
+      const id = memory.facts().find(f => f.person === 'Anna Smith')!.id
+      if (change === 'Map') page('finance/income', memory.facts().find(f => f.person === 'Anna Jones')!.text)
+      else if (change === 'second connection') {
+        const second = new Memory(home)
+        try { second.forget(id) } finally { second.close() }
+      } else memory.forget(id)
+    }
+    const result = await send(21, 'What did I get in May?', () => {
+      if (change === 'second call') changeData()
+      return []
+    }, { operation: 'income', scope: 'all', period: 'in May' }, () => {
+      if (change !== 'second call') changeData()
+      return marker('INCOME', '', 'all', { period: 'in May' })
+    }, 'exam')
+    check('fresh snapshot ' + change, !result.answer.includes('Smith') && result.answer.includes('Jones'), result.answer)
+  }
+
+  const dario = trial(t)
+  const shoot = 'I paid Dario Pellegatta 300 for the photo shoot two days ago'
+  await dario.send('2027-06-09', shoot, [fact(shoot, '300', 'Dario Pellegatta', 'expense', 'two days ago')])
+  const another = 'got the 550 from Osteria Serra for june today'
+  await dario.send('2027-06-09', another, [fact(another, '550', 'Osteria Serra', 'income', 'today')])
+  const detail = 'the 300 was out, not in'
+  const result = await dario.send('2027-06-09', 'Monday, june 7. ' + detail, [
+    fact(detail, '300', 'Dario Pellegatta', 'expense', '', { action: 'change' })], { type: 'correction' })
+  check('C confirmation after another payment', !result.answer.includes('?') &&
+    dario.memory.facts().length === 2 && dario.memory.facts().some(f => f.flow === 'expense' &&
+      f.amount === '30000' && localDay(f.validFrom) === '2027-06-07'), result)
+
+  const late = trial(t)
+  const original = 'I paid Dario Pellegatta 300 for the photo shoot last week'
+  await late.send('2027-06-09', original, [fact(original, '300', 'Dario Pellegatta', 'expense', 'last week')])
+  await late.send('2027-06-09', another, [fact(another, '550', 'Osteria Serra', 'income', 'today')])
+  await late.send('2027-06-09', 'Monday, june 7. ' + detail, [
+    fact(detail, '300', 'Dario Pellegatta', 'expense', '', { action: 'change' })], { type: 'correction' })
+  check('C late answer without ID', late.memory.facts().some(f => f.kind === 'payment' && f.amount === '30000' &&
+    localDay(f.validFrom) === '2027-06-07') && late.memory.facts().length === 2, late.memory.facts())
+  const units = trial(t)
+  const retainer = 'Hotel Lantana paid 1100 EUR today'
+  await units.send(4, retainer, [fact(retainer, '1100', 'Hotel Lantana', 'income', 'today')])
+  units.accept()
+  const fix = "and Lantana's 1100 was dollars, not euro"
+  await units.send(14, fix, [fact(fix, '1100', 'Hotel Lantana', 'income', '', { action: 'change', currency: 'USD' })],
+    { type: 'correction' })
+  check('B currency correction without ID', units.memory.facts().length === 1 && units.memory.facts()[0]!.currency === 'USD' &&
+    localDay(units.memory.facts()[0]!.validFrom) === '2027-05-04')
+  const client = trial(t)
+  const offer = 'Casa Reyes (Autumn Reyes): retainer 700 a month.'
+  client.page('business/agency/retainers', 'Retainers: Hotel Domenica: Retainer: 900/month. ' + offer + ' Hotel Lantana: retainer 1,100 USD monthly.')
+  client.page('business/products/template-pack', 'Instagram template pack: template pack 39 EUR. Sold online, one-time purchase.')
+  const future = 'Autumn Reyes goes to 750 a month from July'
+  await client.send('2027-06-16', future, [fact(future, '750', 'Autumn Reyes', 'rate', '',
+    { about: 'map:business/agency/retainers', oldLine: offer, action: 'change' })])
+  client.accept()
+  both(check, 'E party and per-month lookup', await client.send('2027-06-21',
+    "what's autumn reyes paying me per month now, does it change?", [], { operation: 'recall' },
+    marker('PRICE', 'autumn reyes', 'party', { unit: 'month' })), includes('700', '2027-07-01', '750'))
+  both(check, 'HJ service pages', await client.send('2027-06-21', 'what are all my prices?', [], { operation: 'recall' },
+    marker('PRICE', '', 'all')), text => includes('900', '700', '39', '1,100')(text) && !/Retainers:|Sold online/.test(text))
+  const refund = trial(t)
+  const statement = 'I refunded two workshop seats to Osteria Serra, 50 euro, yesterday'
+  await refund.send('2027-06-15', statement, [fact(statement, '50', 'Osteria Serra', 'return')])
+  const clarify = 'the refund was yesterday, june 14, not today'
+  const reply = await refund.send('2027-06-15', clarify, [fact(clarify, '50', 'Osteria Serra', 'return', 'yesterday',
+    { action: 'change' })], { type: 'correction' })
+  check('B no needless question about already correct refund', !reply.answer.includes('?') &&
+    refund.memory.suggestions().length === 1 && refund.memory.suggestions()[0]?.afterText.startsWith('2027-06-14') === true, reply)
+})
