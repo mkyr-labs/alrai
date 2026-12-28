@@ -1,6 +1,6 @@
 import manifest from './plugin.json' with { type: 'json' }
 import { NoteChanged, open, prepare, type Change, type Note, type Summary } from './engine/markdown.ts'
-import { apply, list, pending, propose, take, withNotes, type Filters, type Request } from './engine/store.ts'
+import { apply, list, pending, propose, search, take, withNotes, type Filters, type Request } from './engine/store.ts'
 
 export { manifest }
 export type { Change, Filters, Note, Request, Summary }
@@ -54,10 +54,10 @@ export function notes(home: string, input: Input) {
   validate(input)
   if (input.command === 'read') return open(home, input.id, input.trash).note
   if (input.command === 'pending') return pending(home)
+  if (input.command === 'search') return search(home, input, input.query)
   return withNotes(home, db => {
     switch (input.command) {
       case 'list': return list(home, db, input)
-      case 'search': return list(home, db, input, input.query)
       case 'propose': {
         const { change } = input
         validate(change, true)

@@ -6,7 +6,7 @@ export type Note = {
   id: string, file: string, version: string, title: string, tags: string[],
   created: string | null, pinned: boolean, archived: boolean, trash: boolean, text: string, problem?: string
 }
-export type Summary = Omit<Note, 'text'> & { preview: string }
+export type Summary = Omit<Note, 'text'> & { preview: string, detail: string }
 export type Change =
   | { command: 'add', title: string, text?: string, tags?: string[] }
   | { command: 'edit', id: string, version: string, title?: string, text?: string, tags?: string[] }
@@ -19,7 +19,12 @@ export type Change =
   ))
 
 export function summary({ text, ...note }: Note): Summary {
-  return { ...note, preview: text.slice(0, 120).replace(/\s+/g, ' ').trim() }
+  const preview = text.slice(0, 600)
+    .replace(/^\s*(?:\|?[\s:|-]+\||[-=]{3,})\s*$/gm, ' ')
+    .replace(/^\s*(?:#{1,6}|[-*+>]|\d+[.)])\s+(?:\[[ xX]\]\s+)?/gm, '')
+    .replace(/!?\[([^\]]*)\]\([^)]*(?:\)|$)/g, '$1')
+    .replace(/[\x60*~]|_{2}/g, '').replace(/\|/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120)
+  return { ...note, preview, detail: preview }
 }
 
 export function label(value: string) {

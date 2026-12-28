@@ -19,7 +19,7 @@
     },
     "search": {
       "description": "Find all words across titles, tags and text, newest first. Includes archived notes by default.",
-      "tool": true, "requiresApproval": false,
+      "tool": true, "requiresApproval": false, "readOnly": true,
       "arguments": {
         "query": { "type": "string" },
         "tag": { "type": "string" },

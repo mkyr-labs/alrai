@@ -7,6 +7,7 @@ import { Markdown } from "./Markdown";
 import "./notes.css";
 
 type ScreenProps = {
+  target?: string;
   run(command: string, args?: Record<string, unknown>): Promise<unknown>;
   at: string; busy: boolean; Editor: EditorComponent;
   refresh(): Promise<void>;
@@ -22,7 +23,7 @@ const empty = {
   Trash: ["Trash is empty", "Notes you delete can be restored here."],
 };
 
-export default function Notes({ run, at, refresh, change, busy, setNotice, Editor }: ScreenProps) {
+export default function Notes({ run, target, at, refresh, change, busy, setNotice, Editor }: ScreenProps) {
   const [view, setView] = useState<View>("Active");
   const [query, setQuery] = useState("");
   const [tag, setTag] = useState("");
@@ -40,6 +41,15 @@ export default function Notes({ run, at, refresh, change, busy, setNotice, Edito
   const today = localDay(at);
   const trash = view === "Trash";
   const words = query.trim();
+
+  useEffect(() => {
+    if (!target) return;
+    let active = true;
+    run("read", { id: target }).then(item => {
+      if (active) reveal(item as Note);
+    }).catch(() => { if (active) setNotice("That note is no longer available."); });
+    return () => { active = false; };
+  }, [run, target]);
 
   useEffect(() => {
     const refetch = () => reload(n => n + 1);
@@ -75,6 +85,7 @@ export default function Notes({ run, at, refresh, change, busy, setNotice, Edito
       request.then(result => {
         if (!active) return;
         const notes = result as Summary[];
+        if (view === "Active") notes.sort((a, b) => Number(b.pinned) - Number(a.pinned));
         setRows(view === "Pinned" ? notes.filter(n => n.pinned) : notes);
         setListError(false);
       }).catch(() => { if (active) setListError(true); })
@@ -141,6 +152,7 @@ export default function Notes({ run, at, refresh, change, busy, setNotice, Edito
       await refresh();
     } else if (!await change(job)) return;
     if (undo || command === "restore") reveal(result);
+    else if (command === "pin" && view !== "Pinned") select(item.id);
     else if (command === "archive" || command === "delete" || (command === "pin" && view === "Pinned")) {
       select((items[index + 1] ?? items[index - 1])?.id ?? "");
       showDetail(false);

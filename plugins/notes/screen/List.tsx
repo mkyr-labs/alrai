@@ -22,6 +22,7 @@ export function Icon({ name }: { name: keyof typeof paths }) {
 }
 
 const shortDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric" });
+const fullDate = new Intl.DateTimeFormat("en-US", { month: "short", day: "numeric", year: "numeric" });
 const rowHeight = 72;
 
 // Keep a small buffer on both sides of the viewport, including during keyboard navigation.
@@ -69,10 +70,10 @@ export function List({ items, selected, choose, today }: {
             item.pinned && <Icon name="pin" />}
             <strong>{item.title}</strong>
             {day && <time dateTime={day}>{day === today ? "Today" : day.slice(0, 4) === today.slice(0, 4)
-              ? shortDate.format(new Date(item.created!)) : day}</time>}
+              ? shortDate.format(new Date(item.created!)) : fullDate.format(new Date(item.created!))}</time>}
           </div>
           <small className={item.problem ? "notes-alert" : ""}>{item.problem ? "Check the note header" :
-            item.preview.replace(/(?:^|\s)(?:#{1,6}|[-*+>])\s+/g, " ").replaceAll("**", "").trim() || "No text"}</small>
+            item.preview || "No text"}</small>
         </div>;
       })}
     </div>

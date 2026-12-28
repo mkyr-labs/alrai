@@ -55,57 +55,63 @@ export function take(db: DB, key: string): Change {
   return change
 }
 
-function refresh(home: string, db: DB, trash: boolean) {
+// Search never writes. Reuse matching index entries, but read changed or
+// unindexed Markdown in place. The next list call persists those changes.
+export function search(home: string, filters: Filters, query: string) {
+  const db = existsSync(pathIn(home, file)) ? database(home, file) : undefined
+  try {
+    const indexed = db?.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='notes'").get()
+    return list(home, indexed ? db : undefined, filters, query)
+  } finally { db?.close() }
+}
+
+export function list(home: string, db: DB | undefined, filters: Filters, query?: string): Summary[] {
+  const trash = filters.trash ?? false
+  const archived = filters.archived ?? (trash || query !== undefined ? undefined : false)
+  const terms = query === undefined ? [] : query.trim().toLowerCase().split(/\s+/)
+  if (terms[0] === '') throw new Error('Give a word or phrase to search for.')
+  const tag = filters.tag === undefined ? undefined : label(filters.tag).toLowerCase()
   const dir = folder(trash)
   const path = pathIn(home, dir)
-  const old = new Map(db.prepare('SELECT file,stamp FROM notes WHERE trash=?').all(+trash).map(r => [String(r.file), r.stamp]))
-  const put = db.prepare('INSERT OR REPLACE INTO notes VALUES (?,?,?,?,?,?,?,?)')
+  const cached = db?.prepare('SELECT file, stamp, sortKey, CASE WHEN NOT EXISTS ' +
+    '(SELECT 1 FROM json_each(?) WHERE instr(words, value)=0) THEN summary END AS hit FROM notes WHERE trash=?')
+    .all(JSON.stringify(terms), +trash)
+  const old = new Map(cached?.map(row => [String(row.file), row]))
+  const writer = query === undefined ? db : undefined
+  const put = writer?.prepare('INSERT OR REPLACE INTO notes VALUES (?,?,?,?,?,?,?,?)')
+  const results: { item: Summary, key: string }[] = []
   for (const entry of existsSync(path) ? readdirSync(path, { withFileTypes: true }) : []) {
     if (!entry.isFile() || !entry.name.endsWith('.md')) continue
     const file = dir + '/' + entry.name
     try {
-      // Check the directory once and never follow a linked file. open() checks
-      // the full path again before reading the contents of a changed note.
       const stat = lstatSync(join(path, entry.name), { bigint: true })
       if (!stat.isFile()) continue
-      const stamp = [stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
-      if (old.get(file) !== stamp) {
-        const { note, header } = open(home, entry.name.slice(0, -3), trash)
-        const words = [note.title, ...note.tags, note.text, note.problem && header].join(' ').toLowerCase()
-        // A frozen clock can give several notes the same creation instant.
-        // Break ties by file creation order, independent of the directory scan.
-        const sortKey = (note.created ?? '') + '/' + String(stat.birthtimeNs).padStart(20, '0')
-        put.run(file, +trash, stamp, sortKey, +note.archived, +note.pinned, JSON.stringify(summary(note)), words)
-      }
+      const stamp = ['2', stat.ino, stat.size, stat.mtimeNs, stat.ctimeNs].join('/')
+      const row = old.get(file)
       old.delete(file)
+      if (row?.stamp === stamp) {
+        if (row.hit) results.push({ item: JSON.parse(String(row.hit)), key: String(row.sortKey) })
+        continue
+      }
+      const { note, header } = open(home, entry.name.slice(0, -3), trash)
+      const words = [note.title, ...note.tags, note.text, note.problem && header].join(' ').toLowerCase()
+      // A frozen clock can give several notes the same creation instant.
+      const key = (note.created ?? '') + '/' + String(stat.birthtimeNs).padStart(20, '0')
+      const item = summary(note)
+      put?.run(file, +trash, stamp, key, +note.archived, +note.pinned, JSON.stringify(item), words)
+      if (terms.every(term => words.includes(term))) results.push({ item, key })
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ERR_SQLITE_ERROR') throw error
       console.warn('Skipped ' + file + '. ' + (error instanceof Error ? error.message : 'Check the file.'))
     }
   }
-  const remove = db.prepare('DELETE FROM notes WHERE file=?')
-  for (const file of old.keys()) remove.run(file)
-}
-
-export function list(home: string, db: DB, filters: Filters, query?: string): Summary[] {
-  const trash = filters.trash ?? false
-  const archived = filters.archived ?? (trash || query !== undefined ? undefined : false)
-  const words = query === undefined ? [] : query.trim().toLowerCase().split(/\s+/)
-  if (words[0] === '') throw new Error('Give a word or phrase to search for.')
-  const tag = filters.tag === undefined ? undefined : label(filters.tag).toLowerCase()
-  refresh(home, db, trash)
-  const conditions = ['trash=?']
-  const values: (number | string)[] = [+trash]
-  if (archived !== undefined) { conditions.push('archived=?'); values.push(+archived) }
-  if (filters.pinned !== undefined) { conditions.push('pinned=?'); values.push(+filters.pinned) }
-  if (words.length) {
-    conditions.push('NOT EXISTS (SELECT 1 FROM json_each(?) WHERE instr(words, value)=0)')
-    values.push(JSON.stringify(words))
-  }
-  const rows = db.prepare('SELECT summary FROM notes WHERE ' + conditions.join(' AND ') + ' ORDER BY sortKey DESC')
-    .all(...values)
-  return rows.map(row => JSON.parse(String(row.summary)) as Summary)
-    .filter(note => tag === undefined || note.tags.some(t => t.toLowerCase() === tag))
+  const remove = writer?.prepare('DELETE FROM notes WHERE file=?')
+  for (const file of old.keys()) remove?.run(file)
+  return results.sort((a, b) => a.key < b.key ? 1 : a.key > b.key ? -1 : 0)
+    .map(row => row.item)
+    .filter(note => (archived === undefined || note.archived === archived)
+      && (filters.pinned === undefined || note.pinned === filters.pinned)
+      && (tag === undefined || note.tags.some(t => t.toLowerCase() === tag)))
 }
 
 export function apply(home: string, db: DB, { before, note, raw }: ReturnType<typeof prepare>) {
