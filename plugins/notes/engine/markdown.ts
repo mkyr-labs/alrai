@@ -9,7 +9,7 @@ export type Note = {
 export type Summary = Omit<Note, 'text'> & { preview: string }
 export type Change =
   | { command: 'add', title: string, text?: string, tags?: string[] }
-  | { command: 'edit', id: string, version: string, title?: string, text?: string }
+  | { command: 'edit', id: string, version: string, title?: string, text?: string, tags?: string[] }
   | { command: 'append', id: string, version: string, text: string }
   | ({ id: string, version?: string } & (
     | { command: 'tag', tag: string, remove?: boolean }
@@ -130,9 +130,11 @@ export function prepare(home: string, change: Change) {
       break
     }
     case 'edit':
-      if (change.title === undefined && change.text === undefined) throw new Error('Give a new title or text.')
+      if (change.title === undefined && change.text === undefined && change.tags === undefined)
+        throw new Error('Give a new title, text or tags.')
       if (change.title !== undefined) note.title = label(change.title)
       if (change.text !== undefined) note.text = change.text
+      if (change.tags !== undefined) note.tags = tags(change.tags)
       break
     case 'append':
       if (typeof change.text !== 'string' || !change.text.trim()) throw new Error('Give the text to append.')

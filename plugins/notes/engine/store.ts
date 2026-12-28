@@ -22,20 +22,22 @@ export function withNotes<T>(home: string, run: (db: DB) => T) {
   } finally { db.close() }
 }
 
-export type Request = { id: string, summary: string, reused?: boolean }
+export type Request = { id: string, summary: string, reused?: boolean, session?: string, turn?: string }
 
 export function pending(home: string): Request[] {
   if (!existsSync(pathIn(home, file))) return []
   const db = database(home, file)
   try {
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type='table' AND name='requests'").get()) return []
-    return db.prepare('SELECT id,summary FROM requests ORDER BY rowid').all()
-      .map(row => ({ id: String(row.id), summary: String(row.summary) }))
+    return db.prepare(`SELECT id, summary, json_extract(proposal, '$.session') AS session,
+      json_extract(proposal, '$.turn') AS turn FROM requests ORDER BY rowid`).all()
+      .map(row => ({ id: String(row.id), summary: String(row.summary),
+        ...(row.session && row.turn ? { session: String(row.session), turn: String(row.turn) } : {}) }))
   } finally { db.close() }
 }
 
-export function propose(db: DB, change: Change, description: string): Request {
-  const proposal = JSON.stringify(change)
+export function propose(db: DB, change: Change, description: string, session?: string, turn?: string): Request {
+  const proposal = JSON.stringify({ ...change, session, turn })
   const normalized = JSON.parse(proposal)
   const rows = db.prepare('SELECT id,proposal FROM requests WHERE summary=?').all(description)
   const existing = rows.find(row => isDeepStrictEqual(JSON.parse(String(row.proposal)), normalized))
@@ -48,7 +50,8 @@ export function propose(db: DB, change: Change, description: string): Request {
 export function take(db: DB, key: string): Change {
   const row = db.prepare('DELETE FROM requests WHERE id=? RETURNING proposal').get(key)
   if (!row) throw new Error('That request is no longer waiting for approval.')
-  return JSON.parse(String(row.proposal))
+  const { session, turn, ...change } = JSON.parse(String(row.proposal))
+  return change
 }
 
 function refresh(home: string, db: DB, trash: boolean) {

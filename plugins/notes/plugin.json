@@ -47,13 +47,14 @@
       "required": ["title"]
     },
     "edit": {
-      "description": "Propose a new title or replace the entire text. Omit fields to keep them.",
+      "description": "Propose a new title or replace the entire text or tag list. Omit fields to keep them.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": { "type": "string" },
         "version": { "type": "string", "description": "Current version from read, list or search." },
         "title": { "type": "string" },
-        "text": { "type": "string" }
+        "text": { "type": "string" },
+        "tags": { "type": "array", "items": { "type": "string" } }
       },
       "required": ["id", "version"]
     },
@@ -120,7 +121,9 @@
       "description": "Queue a Notes change for member review.",
       "tool": false, "requiresApproval": false,
       "arguments": {
-        "change": { "type": "object" }
+        "change": { "type": "object" },
+        "session": { "type": "string" },
+        "turn": { "type": "string" }
       },
       "required": ["change"]
     },
