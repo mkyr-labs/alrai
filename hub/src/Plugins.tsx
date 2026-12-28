@@ -117,21 +117,22 @@ export function PluginScreen({ hub, plugin, setView }: { hub: Hub; plugin: Plugi
       close={() => confirmPurge(undefined)} save={async () => {
         const focusNext = focusAfterTrash(removal.id);
         let error = "Wait for the current change to finish.";
-        let notice = "Deleted for good.";
+        let info: string | undefined;
         const changed = await hub.change(async () => {
           try { await removal.purge(); }
           catch (e) {
             // The row may already have left Trash in another window. Finish
             // the same refresh before closing, without offering a second try.
             const message = errorText(e);
-            if (message === "Move it to Trash first.") notice = "This item is no longer in Trash.";
-            else if (message.startsWith("Item deleted.")) notice = message;
+            if (message === "Move it to Trash first.") info = "This item is no longer in Trash.";
+            else if (message.startsWith("Item deleted.")) info = message;
             else throw e;
           }
         }, "", message => { error = message; });
         if (!changed) throw new Error(error);
         removal.removed?.();
-        hub.setNotice(notice);
+        if (info) hub.setInfo(info);
+        else hub.setNotice("Deleted for good.");
         focusNext();
       }}>
       <p>“{removal.title}”{removal.related} will be removed for good. This can't be undone.</p>

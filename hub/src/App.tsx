@@ -112,8 +112,8 @@ export function App() {
       {error ? <div role="alert" className="toast">{error}
         {error.includes(planLimit) && <ManageUsage hub={hub} primary />}
         <button className="btn" onClick={() => setError("")}>Close</button></div>
-        : hub.notice && <div role="status" className="toast"><Icon name="check" />{hub.notice}
-            {hub.undo && <button className="btn" disabled={hub.busy} onClick={hub.undo}>Undo</button>}
+        : hub.notice && <div role="status" className="toast"><Icon name={hub.notice.icon} />{hub.notice.text}
+            {hub.notice.undo && <button className="btn" disabled={hub.busy} onClick={hub.notice.undo}>Undo</button>}
           </div>}
     </div>
   );
