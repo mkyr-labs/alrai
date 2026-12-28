@@ -34,7 +34,7 @@
       "arguments": {}, "required": []
     },
     "due": {
-      "description": "List follow-ups due today or overdue, oldest first.",
+      "description": "List open deals with follow-ups, deliveries or payments due today or overdue, oldest first.",
       "tool": false, "requiresApproval": false, "readOnly": true,
       "arguments": {}, "required": []
     },
@@ -104,12 +104,13 @@
       }, "required": ["id", "version"]
     },
     "move": {
-      "description": "Move a deal to a stage. Paid only changes the stage.",
+      "description": "Move a deal to a stage. Paid and lost clear the follow-up. No payments are recorded.",
       "tool": true, "requiresApproval": true,
       "arguments": {
         "id": {"type": "string"},
         "version": {"type": "integer", "minimum": 1, "description": "Version of the selected record."},
-        "stage": {"type": "string", "enum": ["lead", "talking", "agreed", "delivering", "delivered", "paid", "lost"]}
+        "stage": {"type": "string", "enum": ["lead", "talking", "agreed", "delivering", "delivered", "paid", "lost"]},
+        "followUp": {"type": "string", "description": "Optional follow-up date to restore when reopening."}
       }, "required": ["id", "version", "stage"]
     },
     "follow-up": {

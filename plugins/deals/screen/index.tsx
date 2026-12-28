@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { displayDate, displayTime, localDay } from "@alrai/kit/day";
 import {
-  amount, followUps, type Change, type ClientDetail, type ClientRow,
+  amount, dueDeals, type Change, type ClientDetail, type ClientRow,
   type Entry, type Group, type Stage,
 } from "../engine/fields";
 import { clientLabels, DealList, Icon, matches, Page, Search, Stages, title, type Actions } from "./Lists";
@@ -89,7 +89,7 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
   const lists = useMemo(() => {
     const clients = data?.clients ?? [];
     const deals = data?.groups.flatMap(g => g.deals) ?? [];
-    return { clients, deals, labels: clientLabels(clients), due: followUps(deals, today) };
+    return { clients, deals, labels: clientLabels(clients), due: dueDeals(deals, today) };
   }, [data, today]);
   const { clients, labels, deals, due } = lists;
   const filtered = useMemo(() => query && tab === "Clients"
@@ -146,7 +146,7 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
     openClient: id => navigate("Clients", id),
     follow: deal => open({ kind: "follow", deal }),
     move: (deal, stage) => apply({ command: "move", ...target(deal), stage }, "Moved to " + title(stage) + ".",
-      row => ({ command: "move", ...target(row), stage: deal.stage })),
+      row => ({ command: "move", ...target(row), stage: deal.stage, followUp: deal.followUp })),
     done: deal => apply({ command: "follow-up", ...target(deal), day: "" }, "Follow-up cleared.",
       row => ({ command: "follow-up", ...target(row), day: deal.followUp })),
   };
@@ -206,14 +206,14 @@ export default function Deals({ run, at, busy, refresh, change, setNotice, Edito
         {!isDue && <Stages groups={data.groups} stage={stage} select={setStage} />}
         <div className="dl-main">
           <div className="dl-bar">
-            <h2>{isDue ? "Follow-ups due" : stage ? title(stage) : "All deals"} <span>{shown.length}</span></h2>
+            <h2>{isDue ? "Deals due" : stage ? title(stage) : "All deals"} <span>{shown.length}</span></h2>
             <Search label="Find a deal or client" value={query} set={search} />
           </div>
-          {isDue && <p className="dl-hint">Due through {displayDate(today)} · Done clears the follow-up.</p>}
+          {isDue && <p className="dl-hint">Follow-ups, deliveries and payments through {displayDate(today)}. Change the stage when delivered or paid.</p>}
           {shown.length ? <Page rows={shown} key={query + "|" + stage + tab}>{rows =>
             <DealList rows={rows} actions={actions} mode={isDue ? "due" : "pipeline"} />}</Page>
             : query ? <Empty heading="No matching deals" hint="Try another name or deal title." />
-            : isDue ? <Empty heading="All caught up" hint="Follow-ups will appear here when they’re due." />
+            : isDue ? <Empty heading="All caught up" hint="Follow-ups, deliveries and payments appear here when due." />
             : <Empty heading={stage ? "No deals in this stage" : "No deals yet"} hint="Use New deal to add one." />}
         </div>
       </div>}

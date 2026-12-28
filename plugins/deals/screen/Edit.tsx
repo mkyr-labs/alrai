@@ -1,6 +1,6 @@
 import { useState, type ComponentType, type ReactNode } from "react";
 import {
-  decimal, matchName, stages, type Change, type Client, type ClientRow, type DealRow, type Entry, type Stage,
+  closed, decimal, matchName, stages, type Change, type Client, type ClientRow, type DealRow, type Entry, type Stage,
 } from "../engine/fields";
 import { Icon, matches, title } from "./Lists";
 
@@ -124,7 +124,7 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
     deliverBy !== deal.deliverBy || paymentDue !== deal.paymentDue || followUp !== deal.followUp
     : !!(subject || value || currency || deliverBy || paymentDue || followUp || query || selected && selected !== form.client || stage !== (form.stage || "lead"));
   function saveDeal() {
-    const fields = { title: subject, value, currency, deliverBy, paymentDue, followUp };
+    const fields = { title: subject, value, currency, deliverBy, paymentDue, followUp: closed(deal?.stage ?? stage) ? "" : followUp };
     if (deal) return save({ command: "edit", ...target(deal), ...fields }, "Deal updated.", row => ({
       command: "edit", ...target(row), title: deal.title, value: decimal(deal), currency: deal.currency,
       deliverBy: deal.deliverBy, paymentDue: deal.paymentDue, followUp: deal.followUp,
@@ -166,7 +166,7 @@ export function Edit({ Editor, form, clients, labels, save, close, busy }: {
     <div className="dl-fields dates">
       <Day label="Deliver by" value={deliverBy} set={setDelivery} />
       <Day label="Payment due" value={paymentDue} set={setPayment} />
-      {followDate}
+      {!closed(deal?.stage ?? stage) && followDate}
     </div>
     {deal && trash(deal)}
   </Editor>;

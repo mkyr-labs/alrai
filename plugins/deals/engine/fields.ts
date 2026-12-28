@@ -27,7 +27,7 @@ export type Change =
   | { command: 'client-edit' } & Target & Partial<ClientFields>
   | { command: 'add', title: string, client: string, stage?: Stage, version?: number } & Price & Dates
   | { command: 'edit', title?: string } & Target & Partial<Price> & Dates
-  | { command: 'move', stage: Stage } & Target
+  | { command: 'move', stage: Stage, followUp?: string } & Target
   | { command: 'follow-up', day: string } & Target
   | { command: 'log', client: string, note: string, version?: number }
   | { command: 'delete' | 'client-delete' | 'restore' } & Target
@@ -105,9 +105,22 @@ export function amount(money: Money) {
   return decimal(money) + ' ' + money.currency
 }
 
-export function followUps(rows: DealRow[], today: string) {
-  return rows.filter(d => d.followUp && d.followUp <= today)
-    .sort((a, b) => a.followUp.localeCompare(b.followUp))
+export const closed = (stage: Stage) => stage === 'paid' || stage === 'lost'
+
+export function deadlines(deal: Pick<Deal, 'stage' | keyof Dates>) {
+  if (closed(deal.stage)) return []
+  const dates = [
+    { label: 'Follow up', day: deal.followUp },
+    { label: 'Deliver', day: deal.stage === 'delivered' ? '' : deal.deliverBy },
+    { label: 'Payment', day: deal.paymentDue },
+  ]
+  return dates.filter(d => d.day).sort((a, b) => a.day.localeCompare(b.day))
+}
+
+export function dueDeals(rows: DealRow[], today: string) {
+  return rows.map(deal => ({ deal, day: deadlines(deal)[0]?.day ?? '' }))
+    .filter(d => d.day && d.day <= today)
+    .sort((a, b) => a.day.localeCompare(b.day)).map(d => d.deal)
 }
 
 export function pipeline(rows: DealRow[]): Group[] {

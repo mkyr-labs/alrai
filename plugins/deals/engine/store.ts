@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { isDeepStrictEqual } from 'node:util'
 import { database, id, localDay, now, pathIn, save, transaction } from '@alrai/kit'
 import {
-  amount, clientFields, date, DealsError, decimal, followUps, matchName, pipeline, price, stage, text,
+  amount, clientFields, closed, date, DealsError, decimal, dueDeals, matchName, pipeline, price, stage, text,
   type Change, type Client, type ClientRow, type Deal, type DealRow, type Entry, type Interaction, type Request,
 } from './fields.ts'
 
@@ -68,6 +68,11 @@ function dateSummary(fields: Pick<DealRow, 'deliverBy' | 'paymentDue' | 'followU
 function checkVersion(row: Entry, version?: number) {
   if (version !== undefined && version !== row.version)
     throw new DealsError('This record changed. Read the latest version and try again.')
+}
+
+function followDate(stage: Deal['stage'], day: string) {
+  if (day && closed(stage)) throw new DealsError('Reopen this deal before setting a follow-up.')
+  return date(day)
 }
 
 const exportSummary = 'Save deals, clients and interactions as CSV files on this PC. These files contain contact details and notes.'
@@ -142,11 +147,14 @@ class Store {
 
   deals(client?: string) {
     return this.rows<DealRow>(`SELECT d.*,c.name AS clientName FROM deals d JOIN clients c ON c.id=d.client
-      WHERE d.deletedAt IS NULL AND c.deletedAt IS NULL AND (?='' OR d.client=?) ORDER BY d.rowid`, client ?? '', client ?? '')
+      WHERE d.deletedAt IS NULL AND c.deletedAt IS NULL AND (?='' OR d.client=?)
+      ORDER BY d.stage IN ('paid','lost'), d.rowid`, client ?? '', client ?? '')
+      // Older versions allowed follow-ups to survive closing the deal.
+      .map(d => closed(d.stage) && d.followUp ? { ...d, followUp: '' } : d)
   }
 
   due(rows = this.deals()) {
-    return followUps(rows, this.today)
+    return dueDeals(rows, this.today)
   }
 
   // Names and titles identify deals in chat. Keep contact fields, notes and
@@ -245,9 +253,10 @@ class Store {
         return { change, summary: 'Log for ' + label(client) + ' · ' + note,
           apply: () => this.insert('i', { client: client.id, note }) }
       }
+      const initial = stage(input.stage ?? 'lead')
       const fields = { title: text(input.title, 'the deal title'), client: client.id,
-        ...price(input.value, input.currency), stage: stage(input.stage ?? 'lead'), stageSince: this.today,
-        deliverBy: date(input.deliverBy ?? ''), paymentDue: date(input.paymentDue ?? ''), followUp: date(input.followUp ?? '') }
+        ...price(input.value, input.currency), stage: initial, stageSince: this.today,
+        deliverBy: date(input.deliverBy ?? ''), paymentDue: date(input.paymentDue ?? ''), followUp: followDate(initial, input.followUp ?? '') }
       return { change, summary: ['Add ' + fields.title + ' for ' + label(client), amount(fields), fields.stage, dateSummary(fields)].join(' · '),
         apply: () => this.insert('d', fields) }
     }
@@ -276,11 +285,13 @@ class Store {
     if (!('title' in before)) throw new DealsError('Choose a deal from the pipeline.')
     if (input.command === 'move') {
       const next = stage(input.stage)
-      return { change, summary: 'Move ' + name + ' from ' + before.stage + ' to ' + next,
-        apply: () => this.update(before, { stage: next, stageSince: next === before.stage ? before.stageSince : this.today }) }
+      const followUp = followDate(next, input.followUp ?? (closed(next) || closed(before.stage) ? '' : before.followUp))
+      const reminder = followUp === before.followUp ? '' : followUp ? ' · Follow up ' + followUp : ' · Clear follow-up'
+      return { change, summary: 'Move ' + name + ' from ' + before.stage + ' to ' + next + reminder,
+        apply: () => this.update(before, { stage: next, followUp, stageSince: next === before.stage ? before.stageSince : this.today }) }
     }
     if (input.command === 'follow-up') {
-      const followUp = date(input.day)
+      const followUp = followDate(before.stage, input.day)
       return { change, summary: (followUp ? 'Follow up on ' + followUp + ' for ' : 'Clear the follow-up for ') + name,
         apply: () => this.update(before, { followUp }) }
     }
@@ -290,7 +301,7 @@ class Store {
     const fields = { title: text(input.title ?? before.title, 'the deal title'),
       ...(input.value === undefined ? {} : price(input.value, input.currency!)),
       deliverBy: date(input.deliverBy ?? before.deliverBy), paymentDue: date(input.paymentDue ?? before.paymentDue),
-      followUp: date(input.followUp ?? before.followUp) }
+      followUp: followDate(before.stage, input.followUp ?? (closed(before.stage) ? '' : before.followUp)) }
     return { change, summary: ['Edit ' + name, amount(before), dateSummary(before)].join(' · ') + ' → ' +
       [fields.title, amount({ ...before, ...fields }), dateSummary(fields)].join(' · '),
       apply: () => this.update(before, fields) }

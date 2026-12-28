@@ -1,4 +1,5 @@
 import { localDay } from '@alrai/kit'
+import { deadlines } from '../engine/fields.ts'
 import {
   amount, cliCommand, manifest, type ClientDetail, type ClientRow, type Deal, type DealRow,
   type Entry, type Group, type Input, type Interaction, type Request,
@@ -96,14 +97,15 @@ export function runDeals(home: string, args: string[], json: boolean) {
   if ('pipeline' in result && result.pipeline) {
     const groups = result.pipeline.filter(g => g.deals.length)
     const due = new Set(result.due)
-    return ['Today  ' + result.today, 'Follow-ups due  ' + due.size,
+    return ['Today  ' + result.today, 'Deals due  ' + due.size,
       ...groups.flatMap(g => [g.stage + '  ' + g.totals.map(t => t.amount).join(' · '),
-        ...g.deals.map(d => '  ' + [d.title, d.clientName, d.amount, due.has(d.id) && 'Follow up ' + d.followUp]
+        ...g.deals.map(d => '  ' + [d.title, d.clientName, d.amount, due.has(d.id) &&
+          deadlines(d).filter(item => item.day <= result.today).map(item => item.label + ' ' + item.day).join(' · ')]
           .filter(Boolean).join('  '))]),
       !groups.length && 'No deals yet.'].filter(Boolean).join('\n')
   }
   if ('deals' in result && result.deals) return result.deals.map(d =>
-    (d.followUp < result.today ? 'Overdue  ' : 'Today  ') + dealLine(d)).join('\n') || 'No follow-ups due.'
+    (deadlines(d)[0]!.day < result.today ? 'Overdue  ' : 'Today  ') + dealLine(d)).join('\n') || 'No deals due.'
   if ('file' in result) return result.message
   if ('cancelled' in result) return 'Cancelled.'
   if ('version' in result) return (result.deletedAt ? 'Moved to trash  ' : '') + line(result)

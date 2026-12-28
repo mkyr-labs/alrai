@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { displayDate } from "@alrai/kit/day";
-import { amount, matchName, stages, type ClientRow, type DealRow, type Group, type Stage } from "../engine/fields";
+import { amount, closed, deadlines, matchName, stages, type ClientRow, type DealRow, type Group, type Stage } from "../engine/fields";
 
 export function Icon({ name }: { name: "trash" | "search" | "export" | "person" | "company" | "calendar" | "edit" }) {
   const paths = {
@@ -95,12 +95,11 @@ export function DealList({ rows, actions, mode = "pipeline" }: {
   const { today, busy, edit, openClient, follow, move, done } = actions;
   return <div className={"dl-list dl-" + mode}>
     <div className="dl-row dl-labels"><span>Deal{mode !== "client" && " / Client"}</span>
-      <span>Value</span><span>Stage</span><span>Follow-up</span></div>
+      <span>Value</span><span>Stage</span><span>{mode === "due" ? "Due" : "Next date"}</span></div>
     {rows.map(d => {
-      const day = d.followUp;
+      const dates = deadlines(d);
+      const visible = mode === "due" ? dates.filter(item => item.day <= today) : dates.slice(0, 1);
       const client = actions.labels.get(d.client) ?? d.clientName;
-      const overdue = day && day < today;
-      const when = !day ? "Set date" : day === today ? "Today" : displayDate(day, today);
       return <div className="dl-row" key={d.id}>
         <div className="dl-subject">
           <button title={"Edit " + d.title} onClick={() => edit(d)}>{d.title}</button>
@@ -114,13 +113,18 @@ export function DealList({ rows, actions, mode = "pipeline" }: {
             {stages.map(s => <option value={s} key={s}>{title(s)}</option>)}
           </select>
         </label>
-        <button className={"dl-when" + (overdue ? " late" : day === today ? " today" : "")}
-          title={"Change follow-up for " + d.title} aria-label={"Follow-up for " + d.title + " · " + when}
-          onClick={() => follow(d)}>
-          {overdue && <small>Overdue</small>}
-          {!day && <Icon name="calendar" />}{when}
-        </button>
-        {mode === "due" && <button className="btn dl-done" title={"Clear follow-up for " + d.title} aria-label={"Done with follow-up for " + d.title}
+        <div className="dl-dates">
+          {visible.map(({ label, day }) =>
+            <button key={label} className={"dl-when" + (day < today ? " late" : day === today ? " today" : "")}
+              title={label + " · " + d.title} onClick={() => label === "Follow up" ? follow(d) : edit(d)}>
+              <b>{label}{day < today && " late"}</b>
+              <time dateTime={day}>{day === today ? "Today" : displayDate(day, today)}</time>
+            </button>)}
+          {!dates.length && !closed(d.stage) && <button className="dl-when" title={"Set follow-up for " + d.title}
+            onClick={() => follow(d)}><Icon name="calendar" />Set date</button>}
+        </div>
+        {mode === "due" && d.followUp && d.followUp <= today &&
+          <button className="btn dl-done" title={"Complete follow-up for " + d.title} aria-label={"Done with follow-up for " + d.title}
           disabled={busy} onClick={() => done(d)}>Done</button>}
       </div>;
     })}
