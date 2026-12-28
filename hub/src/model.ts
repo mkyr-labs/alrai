@@ -20,6 +20,7 @@ type Tab = keyof typeof tabs;
 
 export function useModel() {
   const [data, setData] = useState<Snapshot>();
+  const [refreshCount, setRefreshCount] = useState(0);
   const [error, setError] = useState("");
   const [notice, showNotice] = useState<{ text: string; undo?: () => void }>();
   const [scheduled, setScheduled] = useState<string[]>([]);
@@ -82,6 +83,7 @@ export function useModel() {
         episodes: next.episodes.map(e => ({ ...e, summary: memoryText(e.summary) })),
         suggestions: next.suggestions.map(s => ({ ...s, reason: memoryText(s.reason) })),
       });
+      setRefreshCount(count => count + 1);
     } catch (e) { setError(errorText(e)); }
   }, [session, planDay, planLink]);
 
@@ -177,12 +179,17 @@ export function useModel() {
 
   function open(address: string) {
     if (typeof address !== "string" || !data) return;
-    if (address.startsWith("chat:") && data.chats.some(c => c.address === address)) showChat(address.slice(5));
+    if (address === "approvals") navigate("approvals");
+    else if (address === "memory:") memory("facts");
+    else if (address.startsWith("chat:") && data.chats.some(c => c.address === address)) showChat(address.slice(5));
     else if (address.startsWith("map:") && address.length > 4) memory("map", address);
     else if (address.startsWith("memory:") && address.length > 7) memory("facts", address);
     else if (data.calendar && address.startsWith(data.calendar.id + ":")) {
       const target = address.slice(data.calendar.id.length + 1);
-      if (/^[12]\d{3}-\d\d-\d\d$/.test(target) && localDay(target + "T12:00:00") === target) {
+      if (target === "todos") {
+        openPlan();
+        setPlanView("To-dos");
+      } else if (/^[12]\d{3}-\d\d-\d\d$/.test(target) && localDay(target + "T12:00:00") === target) {
         openPlan();
         setPlanDay(target);
       } else if (/^[a-z][a-z0-9_-]*$/i.test(target)) {
@@ -290,7 +297,7 @@ export function useModel() {
       } catch { setError("Couldn’t save the dismissal. Please try again."); }
     },
     planDay, setPlanDay, planView, setPlanView, planFocus, setPlanFocus, openPlan,
-    data, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
+    data, refreshCount, page, navigate, open, memory, selected, tab, focus, display, setDisplay,
     busy, change, error, setError, notice: notice?.text, setNotice, status, title, date, path, refresh, draft, write,
     ask, session, showChat, input, send, stop, readiness, ready, recheck, checking, setupNeeded };
 }
