@@ -1,21 +1,16 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { useEffect, useState } from "react";
 import { useAppearance } from "./appearance";
 import { Chat } from "./Chat";
 import { Home } from "./Home";
 import { Approvals, Memory } from "./Memory";
 import { Icon } from "./Icon";
-import { day, tabs, useModel } from "./model";
+import { tabs, useModel } from "./model";
 import { initialSearch, isSection, pages, sections, type Page } from "./navigation";
 import { Palette } from "./Palette";
-import { Editor } from "./Review";
-import manifest from "@alrai/planner/manifest";
+import { PluginScreen } from "./Plugins";
 import { planLimit } from "@alrai/ai/catalog";
 import { ManageUsage } from "./SignIn";
 import { Settings } from "./Settings";
-
-// Only bundled screens are loadable. No arbitrary path or module from IPC.
-const screens = { "@alrai/planner/screen": lazy(() => import("@alrai/planner/screen")) };
-const Planner = screens[manifest.screen as keyof typeof screens];
 
 export function App() {
   const appearance = useAppearance();
@@ -42,7 +37,10 @@ export function App() {
     {error && <button className="btn" onClick={() => { setError(""); void model.refresh(); }}>Try again</button>}</div>;
 
   const hub = { ...model, data };
-  const count = data.suggestions.length + data.plan.pending.length;
+  const screens = data.plugins.filter(p => p.screen);
+  const plugin = screens.find(p => page === "plugin/" + p.id);
+  const sectionName = data.plugins.find(p => page === "settings/" + p.id)?.name;
+  const count = data.suggestions.length + data.pending.length;
   const approvalLabel = count ? count + (count === 1 ? " change needs" : " changes need") + " your OK" : "No pending approvals";
 
   function railButton(id: Page | "settings" | "chat") {
@@ -63,7 +61,11 @@ export function App() {
         {railButton("home")}
         {railButton("chat")}
         {railButton("memory")}
-        {railButton("planner")}
+        {screens.length > 0 && <div className="plugin-rail">{screens.map(({ id, name, icon }) =>
+          <button key={id} className="icon-button" aria-label={name} title={name}
+            aria-current={!full && plugin?.id === id ? "page" : undefined} onClick={() => navigate(`plugin/${id}`)}>
+            <Icon name="manage" path={icon} />
+          </button>)}</div>}
         <hr />
         {railButton("plugins")}
         <div className="space" />
@@ -73,10 +75,10 @@ export function App() {
       </nav>
       <header className="top">
         <div className="crumb">
-          <b>{full ? "Chat" : settings ? "Settings" : pages[page].title}</b>
-          {!full && page === "planner" && <><span>/</span><span>{hub.planView}</span></>}
+          <b>{full ? "Chat" : settings ? "Settings" : plugin?.name ?? pages[page as Page]?.title ?? "Home"}</b>
+          {!full && plugin && plugin.id === data.calendar?.id && <><span>/</span><span>{hub.planView}</span></>}
           {!full && (settings || page === "memory") &&
-            <><span>/</span><span>{settings ? sections[page].title : tabs[hub.tab]}</span></>}
+            <><span>/</span><span>{settings ? sectionName ?? sections[page as keyof typeof sections]?.title : tabs[hub.tab]}</span></>}
         </div>
         <button className="search" onClick={() => setSearch(true)} aria-haspopup="dialog" aria-keyshortcuts="Control+k">
           <Icon name="search" /><span>Search everything or ask Alrai</span><kbd className="key">Ctrl K</kbd>
@@ -94,30 +96,14 @@ export function App() {
           : page === "home" ? <Home hub={hub} />
           : page === "approvals" ? <Approvals hub={hub} />
           : page === "memory" ? <Memory hub={hub} />
-          : page === manifest.id && Planner ? <Suspense fallback={<section className="card loading">Opening Planner…</section>}>
-              {data.planError ? <section className="card placeholder"><p>{data.planError}</p>
-                <button className="btn" onClick={model.refresh}>Try again</button></section>
-              : <Planner plan={data.plan} at={data.at} selected={hub.planDay} select={hub.setPlanDay}
-                mode={hub.planView} switchMode={hub.setPlanView} focus={hub.planFocus} Editor={Editor}
-                busy={hub.busy} open={hub.setPlanFocus} close={() => hub.setPlanFocus(undefined)}
-                toggle={hub.toggleTask}
-                save={async change => {
-                  const result = await window.alrai.plan(change);
-                  if (result && change.command !== "delete" && (change.command !== "edit" || result.repeat === "none")) {
-                    hub.setPlanDay(result.day === day(data.at) ? "" : result.day);
-                    if (!result.day) hub.setPlanView("To-dos");
-                  }
-                  await hub.refresh();
-                  hub.setNotice(change.command === "delete" ? "Deleted." : "Saved to Planner.");
-                }} />}
-            </Suspense>
-          : <section className="card placeholder"><h1 className="page-title">{pages[page].title}</h1>
+          : plugin ? <PluginScreen key={plugin.id} hub={hub} plugin={plugin} />
+          : page === "plugins" ? <section className="card placeholder"><h1 className="page-title">{pages[page].title}</h1>
               <div className="empty"><Icon name={page} /><strong>{pages[page].heading}</strong>{pages[page].hint}</div>
-            </section>}
+            </section> : <Home hub={hub} />}
         <Chat hub={hub} />
       </main>
       {search && <Palette close={() => setSearch(false)} navigate={navigate} hub={hub} />}
-      {hub.reminders.length > 0 && <aside className="toast reminder" aria-label="Planner reminder">
+      {hub.reminders.length > 0 && <aside className="toast reminder" aria-label={data.calendar?.name + " reminder"}>
         <span role="status"><b>Reminder</b>{"\n"}{hub.reminders[0]?.body}</span>
         <button className="btn" onClick={hub.dismissReminder}>Dismiss{hub.reminders.length > 1 && " · " + hub.reminders.length}</button>
       </aside>}
@@ -125,7 +111,7 @@ export function App() {
         {error.includes(planLimit) && <ManageUsage hub={hub} primary />}
         <button className="btn" onClick={() => setError("")}>Close</button></div>
         : hub.notice && <div role="status" className="toast"><Icon name="check" />{hub.notice}
-            {hub.undo && <button className="btn" disabled={hub.busy} onClick={() => hub.toggleTask(hub.undo!, true)}>Undo</button>}
+            {hub.undo && <button className="btn" disabled={hub.busy} onClick={hub.undo}>Undo</button>}
           </div>}
     </div>
   );
