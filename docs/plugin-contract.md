@@ -113,6 +113,21 @@ and alerts through `reminders({ since?, catchUp })`. Its extra `calendar`
 prop carries the view, date, mode and focused item with their controls
 (see Planner’s `ScreenProps`). Other screens omit this flag.
 
+## Scheduled command
+
+The optional top-level `schedule` field in `plugin.json` names one local
+command. For example, use `"schedule": { "command": "tick", "every": "1m" }`.
+Declare `tick` under `commands` with `requiresApproval: false`, no required
+arguments and normally `tool: false`. Use a bare command name. Approval
+queue operations and commands requiring approval cannot be scheduled.
+
+The hub runs the command with no arguments after first paint, then every
+minute while open. A background worker runs schedules in order, skips
+overlapping ticks and logs failures without interrupting the member.
+The plugin checks whether work is due and prevents duplicates across
+restarts. Return `{ notice: "Your Daily brief is ready." }` for a normal
+plain-text notice, or omit `notice` to stay quiet.
+
 ## Chat, connectors and approvals
 
 Publish only `tool: true` commands to the model. Validate the same fields

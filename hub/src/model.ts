@@ -22,6 +22,7 @@ export function useModel() {
   const [data, setData] = useState<Snapshot>();
   const [error, setError] = useState("");
   const [notice, showNotice] = useState<{ text: string; undo?: () => void }>();
+  const [scheduled, setScheduled] = useState<string[]>([]);
   function setNotice(text: string, undo?: () => void) {
     showNotice(text ? { text, undo } : undefined);
   }
@@ -119,6 +120,18 @@ export function useModel() {
     const timer = setInterval(refresh, 60_000);
     return () => clearInterval(timer);
   }, [page, refresh, data?.calendar?.id]);
+
+  useEffect(() => {
+    const receive = (event: Event) => setScheduled(list => [...list, (event as CustomEvent<string>).detail]);
+    window.addEventListener("alrai-notice", receive);
+    return () => window.removeEventListener("alrai-notice", receive);
+  }, []);
+
+  useEffect(() => {
+    if (!data || error || notice || !scheduled.length) return;
+    setNotice(scheduled[0]);
+    setScheduled(list => list.slice(1));
+  }, [data, error, notice, scheduled]);
 
   useEffect(() => {
     if (!notice) return;
