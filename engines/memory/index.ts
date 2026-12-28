@@ -86,6 +86,12 @@ function paymentKey(item: Receipt, day: string) {
   return [item.flow, day, item.currency, item.amount, normalize(item.person || '')].join(' ').trimEnd()
 }
 
+// A card can suggest a unit for a new receipt. It is not evidence
+// against a matching debt or a receipt, even after a same/new question.
+function statedCurrency(item: Receipt) {
+  return item.currency && !item.text.includes(item.currency + usualCurrencyNote) ? item.currency : null
+}
+
 // Reserve a one-off debt for at most one receipt, after checking the
 // whole turn. Prefer an exact settlement over a nearby estimate. Never
 // let extraction order choose between equally plausible payments.
@@ -95,7 +101,7 @@ function linkDebt(debt: Fact, items: Observation[], all: Fact[]) {
   const eligible = candidates.filter(p => {
     if (!terms || debt.validUntil || normalize(debt.person ?? '') !== normalize(p.person ?? '') ||
         p.flow !== 'income' || !p.amount || p.intent === 'partial' ||
-        p.currency && terms.currency && p.currency !== terms.currency) return false
+        terms.currency && p.currency !== terms.currency && statedCurrency(p)) return false
     // A selected estimate without a payer needs independent evidence.
     // Require a shared phrase unique to this debt, never just a figure.
     if (!debt.person) {
@@ -118,7 +124,7 @@ function linkDebt(debt: Fact, items: Observation[], all: Fact[]) {
     const paid = BigInt(p.amount), expected = BigInt(terms.amount)
     if (paid * 5n < expected * 4n || paid * 5n > expected * 6n) return false
     if (paid !== expected && all.some(f => f.kind === 'unpaid' && !f.validUntil && f.id !== debt.id &&
-        f.person === debt.person && sameAmount({ amount: p.amount, currency: p.currency }, f.text))) return false
+        f.person === debt.person && sameAmount({ amount: p.amount, currency: statedCurrency(p) }, f.text))) return false
     // "1800 of 2000" identifies the face value as well as a part payment.
     return paid >= expected || !sameAmount({ amount: terms.amount, currency: null }, p.quote)
   })
@@ -128,7 +134,10 @@ function linkDebt(debt: Fact, items: Observation[], all: Fact[]) {
     if (choices.length === 1 && choices[0] === p) {
       p.action = 'change'
       p.about = debt.about
-      p.currency ||= terms?.currency ?? null
+      if (terms?.currency && !statedCurrency(p)) {
+        if (p.currency) p.text = p.text.replace(p.currency + usualCurrencyNote, terms.currency)
+        p.currency = terms.currency
+      }
       p.reason = 'Approving this payment will close the debt “' + debt.text + '”.'
     } else {
       p.action = 'add'
@@ -142,7 +151,7 @@ function linkDebt(debt: Fact, items: Observation[], all: Fact[]) {
 // different verb is not evidence that a second transaction took place.
 function sameReceipt(f: StoredReceipt, item: Receipt, day: string, together = false) {
   if (f.kind !== 'payment' || f.validUntil || f.flow !== item.flow || f.amount !== item.amount) return false
-  if (f.currency && item.currency && f.currency !== item.currency) return false
+  if (f.currency && f.currency !== item.currency && statedCurrency(item)) return false
   const old = normalize(f.person || ''), next = normalize(item.person || '')
   const name = old.length > next.length ? old : next
   const short = old.length > next.length ? next : old
@@ -490,7 +499,7 @@ export class Memory {
   // The missing fields can come from the repeat itself or the member's
   // answer to a same/new question. Keep the original day, item and ID.
   private confirmRepeat(turn: Turn, prior: Fact, receipt: Receipt) {
-    const unit = !prior.currency && receipt.currency
+    const unit = !prior.currency && statedCurrency(receipt)
     const name = prior.person && receipt.person && normalize(receipt.person).startsWith(normalize(prior.person) + ' ')
       ? receipt.person : undefined
     if (unit || name) {
@@ -514,7 +523,8 @@ export class Memory {
   private checkReceipt(turn: Turn, item: Observation, prior: Fact, ask: boolean) {
     const { person, amount, currency, flow, role, validFrom } = item
     const who = person ? (flow === 'expense' ? ' to ' : ' from ') + person : ''
-    const question = duplicateQuestion + display(amount!, currency ?? '') + who + ' as before, or a new payment?'
+    const unit = currency === prior.currency ? currency : statedCurrency(item)
+    const question = duplicateQuestion + display(amount!, unit ?? '') + who + ' as before, or a new payment?'
     const snapshot = JSON.stringify({ amount, currency, person, flow, role, validFrom: midnight(validFrom || localDay(turn.at)) })
     if (ask && this.confirmations(turn.session).some(s => s.status === 'unclear' &&
         s.beforeText === snapshot && s.afterText === item.text)) return prior.id

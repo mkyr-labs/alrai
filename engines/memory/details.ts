@@ -479,7 +479,7 @@ export function ground(item: Observation, input: Source) {
   }
   if (unitChange && transfer && item.currency && item.amount) {
     const original = receiptDescription(transfer.text, localDay(transfer.validFrom), at)
-    const changed = original.replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g,
+    const changed = original.replace(usualCurrencyNote, '').replace(/(?:[£€$]|\b[A-Z]{3}\s+)?\d+(?:[.,]\d+)*(?:\s+[A-Z]{3}\b)?/g,
       raw => numbers(raw)[0]?.amount === item.amount ? display(item.amount!, item.currency!) : raw)
     item.text = transfer.currency === item.currency ? original : changed
   }

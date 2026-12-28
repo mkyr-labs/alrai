@@ -4099,6 +4099,64 @@ replay('r10- sponsor minimums in the member’s own words', 6, async (t, check) 
   }
 })
 
+replay('r10- a default cannot change a debt, repeat or correction', 8, async (t, check) => {
+  const debt = trial(t)
+  debt.page('profile', 'Main currency: EUR')
+  const owed = 'Nike owes me 1,200 USD'
+  await debt.send(12, owed, [fact(owed, '1200', 'Nike', 'unpaid', '', { currency: 'USD', about: 'map:clients/nike' })])
+  debt.accept()
+  const paid = 'Nike paid me the 1,200'
+  await debt.send(13, paid, [fact(paid, '1200', 'Nike', 'income', '', { action: 'new' })])
+  const settlement = debt.memory.suggestions()[0]
+  check('card closes the USD debt', settlement?.action === 'change' && settlement.beforeText === owed &&
+    !/EUR|usual currency/.test(settlement.afterText), settlement)
+  debt.accept()
+  const settled = debt.memory.facts()
+  check('only the USD payment remains', settled.length === 1 && settled[0]?.kind === 'payment' &&
+    settled[0].currency === 'USD' && settled[0].amount === '120000', settled)
+
+  const bare = 'Nike paid me 500'
+  const receipt = (text = bare) => fact(text, '500', 'Nike', 'income', '', { action: 'new' })
+  for (const unit of ['USD', '', 'GBP']) {
+    const { memory, send, accept, page, home } = trial(t)
+    const main = () => page('profile', 'Main currency: EUR')
+    if (unit) main()
+    const first = unit === 'USD' ? bare + ' USD' : bare
+    await send(13, first, [receipt(first)])
+    if (unit === 'GBP') {
+      const card = memory.suggestions()[0]!
+      memory.decide(card.id, 'accept', card.afterText.replace('EUR', 'GBP'))
+    } else accept()
+    if (!unit) main()
+    const repeat = await send(13, bare, [receipt()])
+    check('ask before duplicating ' + (unit || 'unknown'), includes('same 500', 'or a new payment?')(repeat.answer) &&
+      memory.suggestions()[0]?.status === 'unclear' && memory.facts().length === 1, repeat.answer)
+    await send(13, 'Same one', [], { type: 'statement', confirmation: 'same' })
+    const line = readPage(home, 'map:finance/income')?.text ?? ''
+    check('same keeps ' + (unit || 'unknown'), memory.facts().length === 1 && (memory.facts()[0]?.currency ?? '') === unit &&
+      !memory.suggestions().length && line.includes(first) && line.includes(unit) && !/EUR|usual currency/.test(line), line)
+  }
+})
+
+replay('r10- chat can correct a waiting payment without keeping the default hint', 2, async (t, check) => {
+  const { send, memory, accept, home } = trial(t)
+  const main = 'My main currency is EUR.'
+  await send(12, main, [fact(main, '', '', 'currency', '', { currency: 'EUR', about: 'map:profile' })])
+  const paid = 'Nike paid me 500'
+  await send(13, paid, [fact(paid, '500', 'Nike')])
+  const original = memory.suggestions()[0]!
+  const correction = 'That was in GBP'
+  await send(13, correction, k => [fact(correction, '', '', 'income', '', { action: 'correction', currency: 'GBP',
+    replaces: k.find(f => f.kind === 'payment')!.id })], { type: 'correction' })
+  const card = memory.suggestions()[0]
+  check('same card, corrected unit', original.afterText.includes('EUR (your usual currency)') &&
+    card?.id === original.id && card.afterText.includes('£500') && !card.afterText.includes('usual currency'), card)
+  accept()
+  const line = readPage(home, 'map:finance/income')?.text ?? ''
+  check('corrected Map line', line.includes('£500') && !/EUR|usual currency/.test(line) &&
+    memory.facts().find(f => f.kind === 'payment')?.currency === 'GBP', line)
+})
+
 replay('Priya stated main currency and editable cards', 12, async (t, check) => {
   const { send, accept, memory, home } = trial(t)
   const note = 'Most of my money is EUR, only some US sponsors pay USD.'
