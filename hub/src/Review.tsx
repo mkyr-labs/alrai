@@ -2,12 +2,26 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Proposal } from "../shared";
 import { errorText, type Hub } from "./model";
 
+// Refocusing can jump to the caret when the member has scrolled away to read.
+function rememberPosition(dialog: HTMLDialogElement, field: HTMLElement | null) {
+  const top = dialog.scrollTop;
+  const text = field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement ? field : null;
+  const start = text?.selectionStart, end = text?.selectionEnd, direction = text?.selectionDirection;
+  const scroll = { top: field?.scrollTop, left: field?.scrollLeft };
+  return () => {
+    if (text && start != null && end != null) text.setSelectionRange(start, end, direction ?? undefined);
+    field?.scrollTo(scroll);
+    dialog.scrollTop = top;
+  };
+}
+
 export function Editor({ title, children, submit, close, save, danger, disabled, dirty }: {
   title: string; children: ReactNode; submit: string; close: () => void;
   save: () => Promise<void>; danger?: boolean; disabled?: boolean; dirty?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const lastField = useRef<HTMLElement | null>(null);
+  const restorePosition = useRef<(() => void) | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [discard, setDiscard] = useState(false);
@@ -17,9 +31,12 @@ export function Editor({ title, children, submit, close, save, danger, disabled,
   }
   function cancel() {
     if (busy) return;
-    if (!discard) rememberField();
-    if (dirty) setDiscard(!discard);
-    else close();
+    if (!dirty) return close();
+    if (!discard) {
+      rememberField();
+      restorePosition.current = rememberPosition(ref.current!, lastField.current);
+    }
+    setDiscard(!discard);
   }
   useLayoutEffect(() => {
     const dialog = ref.current!;
@@ -30,12 +47,12 @@ export function Editor({ title, children, submit, close, save, danger, disabled,
       if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
     };
   }, []);
-  // Keep the draft mounted so returning from the discard prompt also
-  // restores the cursor and selection in the field the member was editing.
   useLayoutEffect(() => {
     if (discard) return;
     const field = lastField.current?.isConnected ? lastField.current : ref.current?.querySelector<HTMLElement>("input,textarea");
-    field?.focus();
+    field?.focus({ preventScroll: !!restorePosition.current });
+    restorePosition.current?.();
+    restorePosition.current = null;
   }, [discard]);
   return <dialog className="card editor" ref={ref} aria-label={title}
     onKeyDown={e => {
