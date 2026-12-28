@@ -1,4 +1,4 @@
-import { lazy, Suspense, useMemo, type ComponentType } from "react";
+import { Component, lazy, Suspense, useMemo, type ComponentType, type ReactNode } from "react";
 import type { Snapshot } from "../shared";
 import type { Hub } from "./model";
 import { Editor } from "./Review";
@@ -28,6 +28,21 @@ function components<T>(files: Record<string, () => Promise<Module<T>>>) {
 const screens = components(import.meta.glob<Module<Props>>("../../plugins/*/screen/index.tsx"));
 const reviews = components(import.meta.glob<Module<Props & { item: Pending["item"] }>>("../../plugins/*/screen/Review.tsx"));
 
+// A failed lazy import or screen render must leave the rest of the hub usable.
+class PluginBoundary extends Component<{ name: string; children: ReactNode }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  render() {
+    if (this.state.failed) return <section className="card placeholder" role="alert">
+      <p>Couldn’t open {this.props.name}.</p>
+      <button className="btn" onClick={() => this.setState({ failed: false })}>Try again</button>
+    </section>;
+    return <Suspense fallback={<section className="card loading">Opening {this.props.name}…</section>}>
+      {this.props.children}
+    </Suspense>;
+  }
+}
+
 export function PluginScreen({ hub, plugin }: { hub: Hub; plugin: Plugin }) {
   const props = usePlugin(hub, plugin.id);
   const Screen = screens.get(plugin.id);
@@ -35,9 +50,7 @@ export function PluginScreen({ hub, plugin }: { hub: Hub; plugin: Plugin }) {
   if (props.calendar && hub.data.planError) return <section className="card placeholder">
     <p>{hub.data.planError}</p><button className="btn" onClick={hub.refresh}>Try again</button>
   </section>;
-  return <Suspense fallback={<section className="card loading">Opening {plugin.name}…</section>}>
-    <Screen {...props} />
-  </Suspense>;
+  return <PluginBoundary name={plugin.name}><Screen {...props} /></PluginBoundary>;
 }
 
 export function PluginReview({ hub, request }: { hub: Hub; request: Pending }) {
@@ -45,7 +58,7 @@ export function PluginReview({ hub, request }: { hub: Hub; request: Pending }) {
   const props = usePlugin(hub, plugin);
   const custom = hub.data.plugins.find(p => p.id === plugin)?.review;
   const Card = custom === "@alrai/" + plugin + "/screen/Review" && reviews.get(plugin);
-  if (Card) return <Suspense fallback={<p>Opening {name}…</p>}><Card {...props} item={item} /></Suspense>;
+  if (Card) return <PluginBoundary name={name}><Card {...props} item={item} /></PluginBoundary>;
   const { run, busy, change } = props;
   return <section className="card approval plan-review">
     <h3 className="caption">Needs your OK · {name}</h3>
