@@ -80,6 +80,7 @@ type ScreenProps = {
   run(command: string, args?: Record<string, unknown>): Promise<unknown>
   open(address: string): void
   at: string
+  refreshCount: number
   busy: boolean
   refresh(): Promise<void>
   change(job: () => Promise<unknown>, message?: string, onError?: (message: string) => void): Promise<boolean>
@@ -91,7 +92,9 @@ type ScreenProps = {
 }
 ```
 
-`at` is the current ISO timestamp. Call `run("say", { word: "Hello" })`
+`at` is the current ISO timestamp. `refreshCount` increases after each successful
+hub refresh, including focus and approval changes. Use it to reload live data
+even when the pretend clock is frozen. Call `run("say", { word: "Hello" })`
 without a plugin ID. A member’s explicit save or action is approval for
 that command. Never run changes on mount or from model output. Use
 `change(() => run(...), "Saved.")` for a button that should lock during
@@ -101,7 +104,8 @@ buttons. `Editor` handles form errors and closing. After a successful
 Reload your screen’s own data as needed. Never import hub code, use
 `window.alrai`, or reach into another plugin.
 
-Use `open(address)` for a navigation link. Use `planner:<id>` for an item,
+Use `open(address)` for a navigation link. Use `approvals` for Needs your OK,
+`planner:todos` for Planner’s to-dos, `memory:` for Alrai’s memory, `planner:<id>` for an item,
 `planner:YYYY-MM-DD` for a local calendar day, `memory:<id>` for a fact or
 summary, `map:<path>` for a page and `chat:<session>` for an existing chat.
 For example, `open("planner:2026-12-28")` opens that day. This prop only
