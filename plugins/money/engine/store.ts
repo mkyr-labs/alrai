@@ -6,7 +6,7 @@ import type { Csv } from './csv.ts'
 export type Change = ({ command: 'add' } & Add)
   | ({ command: 'edit', id: string, version: number } & Partial<Add>)
   | { command: 'delete' | 'restore', id: string, version: number }
-export type Import = { command: 'import' } & Csv
+export type Import = { command: 'import', review?: string } & Csv
 export type Export = { command: 'export' } & Period
 export type Write = Change | Import | Export
 export type Origin = { session?: string, turn?: string }
@@ -81,6 +81,16 @@ export class Store {
       .run(key, item.day, BigInt(item.amountMinor), item.currency, item.direction, item.kind, item.status,
         item.category, item.party, item.note, source)
     return { ...item, id: key, version: 1, trashed: false }
+  }
+
+  undoImport(ids: string[]) {
+    const remove = this.db.prepare(`UPDATE entries SET trashed=1,version=2
+      WHERE id=? AND version=1 AND trashed=0 AND source IS NOT NULL`)
+    for (const key of ids) {
+      if (!remove.run(key).changes)
+        throw new Error('An imported entry has changed. Nothing was moved to the trash.')
+    }
+    return { trashed: ids.length }
   }
 
   apply(change: Change, { before, after } = this.preview(change)): Entry {

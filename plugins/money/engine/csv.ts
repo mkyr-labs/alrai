@@ -180,7 +180,9 @@ export function preview(batch: Batch, existing: (Omit<Fields, 'amount'> & { id: 
   const duplicates = rows.filter(row => row.duplicate).length
   const skipped = rows.filter(row => row.skip).length
   const inCount = rows.filter(row => row.direction === 'in').length
-  return { dateOrder: batch.dateOrder, decimal: batch.decimal, unusedColumns: batch.unusedColumns,
+  // Keep choices can change after the member has checked these rows, but the matches cannot.
+  const review = createHash('sha256').update(JSON.stringify([batch.rows, rows.map(row => row.duplicate)])).digest('hex')
+  return { review, dateOrder: batch.dateOrder, decimal: batch.decimal, unusedColumns: batch.unusedColumns,
     inCount, outCount: rows.length - inCount, rows, duplicates, skipped, newEntries: rows.length - skipped }
 }
 

@@ -9,11 +9,12 @@ export { FormatQuestion, manifest }
 export type * from './engine/ledger.ts'
 export type { Change, Csv, Question, Request, Write }
 export type Preview = ReturnType<typeof preview>
-export type Imported = { imported: number, duplicates: number }
+export type Imported = { imported: number, duplicates: number, ids?: string[] }
 export type Exported = { path: string, exported: number }
 type List = { command: 'list', trash?: boolean } & Period
 type Totals = { command: 'totals', by?: Group } & Period
 export type Input = List | Totals | Write | ({ command: 'preview' } & Csv)
+  | { command: 'undoImport', ids: string[] }
   | ({ command: 'propose', change: Write } & Origin) | { command: 'pending' }
   | { command: 'approve', id: string } | { command: 'cancel', id: string }
 
@@ -30,6 +31,11 @@ function check(input: Input) {
     if (key === 'command') continue
     const arg = args[key]
     if (!Object.hasOwn(args, key) || !arg) throw new Error('Check the fields for this Money command.')
+    if (arg.type === 'array') {
+      if (!Array.isArray(value) || !value.length || value.some(id => typeof id !== 'string'))
+        throw new Error('Choose an import to undo.')
+      continue
+    }
     if (arg.type === 'integer' ? !Number.isSafeInteger(value) || Number(value) < 1 : typeof value !== arg.type || value === null)
       throw new Error(`Check the value for ${key}.`)
     if (arg.enum && !arg.enum.includes(String(value))) throw new Error(`For ${key}, choose ${arg.enum.join(' or ')}.`)
@@ -64,13 +70,16 @@ function prepare(home: string, store: Store, change: Write, parsed?: Batch) {
   if (change.command === 'import') {
     const batch = parsed ?? parseCsv(change)
     const result = preview(batch, store.sources())
+    if (change.review !== undefined && change.review !== result.review)
+      throw new Error('The ledger changed. Review the file again before importing.')
     return {
       summary: 'Import CSV. ' + describePreview(result),
       apply() {
+        const ids: string[] = []
         batch.rows.forEach(({ item, source }, i) => {
-          if (!result.rows[i]!.skip) store.insert(item, source)
+          if (!result.rows[i]!.skip) ids.push(store.insert(item, source).id)
         })
-        return { imported: result.newEntries, duplicates: result.skipped }
+        return { imported: ids.length, duplicates: result.skipped, ...(change.review ? { ids } : {}) }
       },
     }
   }
@@ -100,6 +109,7 @@ export function money(home: string, input: Totals): ReturnType<typeof totals>
 export function money(home: string, input: Change): Entry
 export function money(home: string, input: { command: 'preview' } & Csv): Preview | Question
 export function money(home: string, input: Import): Imported
+export function money(home: string, input: { command: 'undoImport', ids: string[] }): { trashed: number }
 export function money(home: string, input: Export): Exported
 export function money(home: string, input: { command: 'propose', change: Write } & Origin): Request & { reused?: boolean }
 export function money(home: string, input: { command: 'pending' }): Request[]
@@ -131,6 +141,7 @@ export function money(home: string, input: Input) {
   const change = input.command === 'propose' ? input.change : input
   const batch = change.command === 'import' ? parseCsv(change) : undefined
   return withLedger(home, today, store => {
+    if (input.command === 'undoImport') return store.undoImport(input.ids)
     if (input.command === 'cancel') {
       store.take(input.id)
       return { cancelled: input.id }
