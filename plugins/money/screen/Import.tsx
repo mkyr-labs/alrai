@@ -132,8 +132,7 @@ export function Import({ run, change, busy, finish }: Pick<ScreenProps, "run" | 
             setResult({ needs: "columns", question: "Which columns does your bank use?", columns: preview.headers })
           }}>Change columns</button>
         </div>}
-        {!!preview.unusedColumns.length && <p className="money-warning">
-          Money won’t import {preview.unusedColumns.map(name => "“" + name + "”").join(", ")}. Check which payments came in and which went out.</p>}
+        {preview.directionWarning && <p className="money-warning">{preview.directionWarning}</p>}
         {(input.positive || preview.rows.some(row => row.suggestion)) && <div className="money-options">
           {input.positive && <button className="btn" disabled={locked} onClick={() => {
             const { positive, refunds, ...rest } = input

@@ -58,7 +58,9 @@ function columns(header: string[], data: string[][], input: Csv, home: string) {
   }
   let date = find('day', 'date', 'transactiondate', 'bookingdate')
   let amount = find('amount', 'value')
-  let note = find('note', 'description', 'memo', 'details')
+  const party = find('party', 'payee', 'counterparty', 'merchant')
+  let description = find('description', 'memo', 'details')
+  const note = find('note', 'purpose', 'paymentpurpose', 'verwendungszweck', 'zahlungszweck')
   let currency = find('currency', 'currencycode')
   const debit = find('debit', 'moneyout', 'withdrawal')
   const credit = find('credit', 'moneyin', 'deposit')
@@ -78,18 +80,18 @@ function columns(header: string[], data: string[][], input: Csv, home: string) {
     }
     date = header.indexOf(mapping.dateColumn)
     amount = header.indexOf(mapping.amountColumn)
-    if (mapping.descriptionColumn !== undefined) note = mapping.descriptionColumn ? header.indexOf(mapping.descriptionColumn) : -1
+    if (mapping.descriptionColumn !== undefined) description = mapping.descriptionColumn ? header.indexOf(mapping.descriptionColumn) : -1
     if (mapping.currencyColumn !== undefined) currency = mapping.currencyColumn ? header.indexOf(mapping.currencyColumn) : -1
-    const mapped = [date, amount, note, currency].filter(i => i >= 0)
-    if (date < 0 || amount < 0 || (mapping.descriptionColumn && note < 0) || (mapping.currencyColumn && currency < 0)
+    const mapped = [date, amount, description, currency].filter(i => i >= 0)
+    if (date < 0 || amount < 0 || (mapping.descriptionColumn && description < 0) || (mapping.currencyColumn && currency < 0)
       || new Set(mapped).size !== mapped.length)
       throw new FormatQuestion('columns', 'Choose a different column for each field.', header)
   }
   if (amount >= 0 && (debit >= 0 || credit >= 0))
     throw new Error('Use either Amount or Debit and Credit in the CSV.')
   const col = { date, amount, debit, credit, currency, direction: find('direction'),
-    kind: find('kind'), status: find('status'), category: find('category'), party: find('party', 'payee', 'counterparty', 'merchant'),
-    note, bankId: find('transactionid'), moneyId: find('moneyid') }
+    kind: find('kind'), status: find('status'), category: find('category'), party: party < 0 ? description : party,
+    note: note < 0 && party >= 0 ? description : note, bankId: find('transactionid'), moneyId: find('moneyid') }
   return { col, mapping, remember() { if (mapping && input.dateColumn) save(file, JSON.stringify(mapping)) } }
 }
 
@@ -127,7 +129,13 @@ export function parseCsv(input: Csv, home: string) {
   if (!first || !data.length) throw new Error(notBank)
   const { col, mapping, remember } = columns(first, data, input, home)
   const used = new Set(Object.values(col))
-  const unusedColumns = first.filter((name, i) => !used.has(i) && !/^(value[ _-]?date|balance|reference)$/i.test(name))
+  const unusedColumns = first.filter((name, i) => !used.has(i) &&
+    /^(type|transactiontype|paymenttype|sign|flow|drcr|crdr|dc|debitcredit|creditdebit|creditdebitindicator|sollhaben|buchungsart)$/i
+      .test(name.replace(/[\s/_-]/g, '')))
+  const directionWarning = unusedColumns.length
+    ? 'Check which payments came in and which went out because Money doesn’t use ' +
+      unusedColumns.map(name => '“' + name + '”').join(' or ') + '.'
+    : ''
   const rows = data.map((row, i) => {
     const record = i + 2
     if (row.length !== first.length) throw new Error(`Check the number of columns in CSV row ${record}. Quote amounts that contain the separator.`)
@@ -161,7 +169,7 @@ export function parseCsv(input: Csv, home: string) {
   if ((!positiveOnly && (input.positive || refunds.size)) || [...refunds].some(n => n < 2 || n > rows.length + 1))
     throw new Error('Only change directions for rows in an all-positive statement.')
   return {
-    dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns, positiveOnly,
+    dateOrder, decimal: integers ? 'whole numbers' : format, unusedColumns, directionWarning, positiveOnly,
     suggestCategories: input.suggestCategories, mapping, remember, headers: first,
     keep: input.keep?.split(',').map(Number) ?? [], skip: input.skip?.split(',').map(Number) ?? [],
     rows: rows.map(({ row, record, raw, direction }) => {
@@ -264,6 +272,7 @@ export function preview(batch: Batch, existing: Saved[]) {
   // Keep choices can change after the member has checked these rows, but the matches cannot.
   const review = createHash('sha256').update(JSON.stringify([batch.rows, rows.map(row => [row.match, row.suggestion])])).digest('hex')
   return { review, dateOrder: batch.dateOrder, decimal: batch.decimal, unusedColumns: batch.unusedColumns,
+    directionWarning: batch.directionWarning,
     positiveOnly: batch.positiveOnly, mapping: batch.mapping, headers: batch.headers,
     inCount, outCount: rows.length - inCount, rows, duplicates, skipped, newEntries: rows.length - skipped }
 }
