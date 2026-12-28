@@ -71,14 +71,16 @@ export class Store {
       (Pick<Fields, 'currency' | 'direction' | 'kind' | 'party' | 'category'> & { source: string | null })[]
     const last = rows.find(row => !row.source) ?? rows[0]
     if (!last) return
-    const { currency, direction, kind } = last
+    const ordinary = rows.filter(row => row.kind === 'income' || row.kind === 'spending')
+    const kind = (ordinary.find(row => !row.source) ?? ordinary[0])?.kind ?? 'income'
+    const direction = kind === 'income' ? 'in' as const : 'out' as const
     const payees = new Map<string, string>()
     const categories = new Set<string>()
     for (const { party, category } of rows) {
       if (party && !payees.get(party)) payees.set(party, category)
       if (category) categories.add(category)
     }
-    return { currency, direction, kind, payees: [...payees], categories: [...categories] }
+    return { currency: last.currency, direction, kind, payees: [...payees], categories: [...categories] }
   }
 
   preview(change: Change) {
