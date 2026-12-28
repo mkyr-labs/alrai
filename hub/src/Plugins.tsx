@@ -18,7 +18,7 @@ function usePlugin(hub: Hub, id: string) {
     mode: hub.planView, switchMode: hub.setPlanView, focus: hub.planFocus,
     open: hub.setPlanFocus, close: () => hub.setPlanFocus(undefined),
   } : undefined;
-  return { run, at: data.at, busy, change, refresh, setNotice, Editor, calendar };
+  return { run, open: hub.open, at: data.at, busy, change, refresh, setNotice, Editor, calendar };
 }
 
 type Module<T> = { default: ComponentType<T> };

@@ -90,7 +90,7 @@ function httpProvider(id: ApiId | 'local', names: ModelNames, base: string, auth
       let status = 0
       const result = await models.complete(models.getModel(id, names[task])!, {
         systemPrompt: local && task === 'chat'
-          ? 'You can only reply in this chat. For a new detail, acknowledge it briefly. Never promise to contact people, send messages, update files or perform actions.'
+          ? 'For a new detail, acknowledge it briefly. You may request listed plugin commands as instructed. Only report an action as complete when its result confirms success. A queued change is still awaiting approval. Never promise actions outside the listed commands.'
           : undefined,
         messages: [{ role: 'user', content: prompt, timestamp: Date.now() }],
       }, {
