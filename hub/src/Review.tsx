@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Proposal } from "../shared";
 import { errorText, type Hub } from "./model";
 
@@ -15,13 +15,24 @@ export function Editor({ title, children, submit, close, save, danger, disabled,
     if (dirty) setDiscard(!discard);
     else close();
   }
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialog = ref.current!;
+    const opener = document.activeElement;
     dialog.showModal();
     dialog.querySelector<HTMLElement>("input,textarea")?.focus();
-    return () => dialog.close();
+    return () => {
+      dialog.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
   }, []);
   return <dialog className="card editor" ref={ref} aria-label={title}
+    onKeyDown={e => {
+      // Chromium can send a non-cancelable dialog cancel event on repeated Escape.
+      // Handle the key first so a dirty editor never closes behind React's back.
+      if (e.key !== "Escape" || e.nativeEvent.isComposing || e.defaultPrevented) return;
+      e.preventDefault();
+      if (!e.repeat) cancel();
+    }}
     onCancel={e => { e.preventDefault(); cancel(); }}>
     {discard ? <div className="discard">
       <h2>Discard your changes?</h2>
